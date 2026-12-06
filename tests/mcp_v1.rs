@@ -3712,11 +3712,9 @@ fn mcp_stack_easystack_matches_the_cli() {
         swap_paths(&cli_bl_stdout, &cli_repo_root, "OUT")
     );
     assert_eq!(mcp_bl_body["entries"], 1);
-    assert!(
-        mcp_repo_root
-            .join("easystacks/software.example.org/2026.06/eessi-2026.06-eb-5.4.1-2025b.yml")
-            .is_file()
-    );
+    assert!(mcp_repo_root
+        .join("easystacks/software.example.org/2026.06/eessi-2026.06-eb-5.4.1-2025b.yml")
+        .is_file());
 }
 
 #[test]
