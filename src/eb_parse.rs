@@ -414,14 +414,10 @@ impl<'a> Parser<'a> {
                 break;
             }
             if self.at_control_keyword() {
-                // `if ARCH == 'x86_64':` is how a recipe adds a dependency or
-                // a source name for one architecture, and the `else` is the
-                // name used on every other architecture. Kaleido's wheel and
-                // Go's tarball are selected that way. The guard was
-                // unmodeled, which dropped the assignment, and a `sources`
-                // line that then names the missing variable cannot be planned
-                // with.
-                if self.take_arch_branch() {
+                // `if ARCH == 'x86_64':` and decidable guards over parsed
+                // recipe variables (e.g. `if 'gpu' in local_extras:`) are how
+                // recipes conditionally append dependencies or sources.
+                if self.take_known_branch() {
                     continue;
                 }
                 self.skip_compound_or_line();
@@ -478,26 +474,26 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// Enter the `if` / `elif` / `else` arm that applies to this architecture.
+    /// Enter the `if` / `elif` / `else` arm that holds for this recipe.
     ///
-    /// Returns false, with the cursor unmoved, when the statement is not an
-    /// `ARCH` comparison this parser can decide. The caller then skips the
-    /// whole compound, which is what a guard written for something other
-    /// than the architecture needs.
+    /// Returns false, with the cursor unmoved, when the statement is not a
+    /// branch condition this parser can decide (`ARCH` comparisons or
+    /// boolean/membership/equality predicates over already-assigned recipe
+    /// variables). The caller then skips the whole compound.
     ///
     /// A true arm is left for the main loop to parse. A false arm is
     /// skipped, and so is every later `elif` that is also false. `else`
     /// runs only when no earlier arm matched. A true `if` does not consume
     /// the `else`: the main loop skips that compound on the next iteration,
-    /// so the other architecture's assignment is not also applied.
-    fn take_arch_branch(&mut self) -> bool {
+    /// so the other branch's assignment is not also applied.
+    fn take_known_branch(&mut self) -> bool {
         let Some(header) = self.peek_header() else {
             return false;
         };
         if !header.starts_with("if ") {
             return false;
         }
-        let Some(holds) = arch_header_holds(&header, &self.arch) else {
+        let Some(holds) = self.branch_header_holds(&header) else {
             return false;
         };
         self.consume_line();
@@ -510,12 +506,12 @@ impl<'a> Parser<'a> {
             let Some(header) = self.peek_header() else {
                 break;
             };
-            if header == "else:" {
+            if strip_trailing_py_comment(&header).trim() == "else:" {
                 self.consume_line();
                 return true;
             }
             if header.starts_with("elif ") {
-                let Some(holds) = arch_header_holds(&header, &self.arch) else {
+                let Some(holds) = self.branch_header_holds(&header) else {
                     break;
                 };
                 self.consume_line();
@@ -528,6 +524,123 @@ impl<'a> Parser<'a> {
             break;
         }
         true
+    }
+
+    fn branch_header_holds(&self, header: &str) -> Option<bool> {
+        if let Some(holds) = arch_header_holds(header, &self.arch) {
+            return Some(holds);
+        }
+        let stripped = strip_trailing_py_comment(header);
+        let trimmed = stripped.trim();
+        let body = trimmed.strip_suffix(':')?.trim();
+        let cond = body
+            .strip_prefix("if ")
+            .or_else(|| body.strip_prefix("elif "))?
+            .trim();
+        if cond.is_empty() {
+            return None;
+        }
+        let mut sub = Parser::new(cond, &self.arch);
+        sub.env = self.env.clone();
+        sub.env
+            .entry("ARCH".into())
+            .or_insert_with(|| Value::Str(self.arch.clone()));
+        let val = sub.parse_cond_or().ok()?;
+        sub.skip_ws();
+        if sub.pos != sub.src.len() {
+            return None;
+        }
+        value_truthy(&val)
+    }
+
+    fn eat_kw(&mut self, kw: &[u8]) -> bool {
+        self.skip_ws();
+        let rest = &self.src[self.pos..];
+        if !rest.starts_with(kw) {
+            return false;
+        }
+        let next = self.src.get(self.pos + kw.len()).copied();
+        if next.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            return false;
+        }
+        self.pos += kw.len();
+        true
+    }
+
+    fn parse_cond_or(&mut self) -> Result<Value, String> {
+        let mut left = self.parse_cond_and()?;
+        while self.eat_kw(b"or") {
+            let right = self.parse_cond_and()?;
+            let lhs = value_truthy(&left).ok_or_else(|| self.err("untruthy lhs in 'or'"))?;
+            let rhs = value_truthy(&right).ok_or_else(|| self.err("untruthy rhs in 'or'"))?;
+            left = Value::Bool(lhs || rhs);
+        }
+        Ok(left)
+    }
+
+    fn parse_cond_and(&mut self) -> Result<Value, String> {
+        let mut left = self.parse_cond_not()?;
+        while self.eat_kw(b"and") {
+            let right = self.parse_cond_not()?;
+            let lhs = value_truthy(&left).ok_or_else(|| self.err("untruthy lhs in 'and'"))?;
+            let rhs = value_truthy(&right).ok_or_else(|| self.err("untruthy rhs in 'and'"))?;
+            left = Value::Bool(lhs && rhs);
+        }
+        Ok(left)
+    }
+
+    fn parse_cond_not(&mut self) -> Result<Value, String> {
+        if self.eat_kw(b"not") {
+            let inner = self.parse_cond_not()?;
+            let b = value_truthy(&inner).ok_or_else(|| self.err("untruthy operand in 'not'"))?;
+            return Ok(Value::Bool(!b));
+        }
+        self.parse_cond_cmp()
+    }
+
+    fn parse_cond_cmp(&mut self) -> Result<Value, String> {
+        let left = self.parse_cond_atom()?;
+        self.skip_ws();
+        if self.src[self.pos..].starts_with(b"==") {
+            self.pos += 2;
+            let right = self.parse_cond_atom()?;
+            return Ok(Value::Bool(left == right));
+        }
+        if self.src[self.pos..].starts_with(b"!=") {
+            self.pos += 2;
+            let right = self.parse_cond_atom()?;
+            return Ok(Value::Bool(left != right));
+        }
+        if self.eat_kw(b"in") {
+            let right = self.parse_cond_atom()?;
+            return Ok(Value::Bool(value_in(&left, &right)?));
+        }
+        let saved = self.pos;
+        if self.eat_kw(b"not") {
+            if self.eat_kw(b"in") {
+                let right = self.parse_cond_atom()?;
+                return Ok(Value::Bool(!value_in(&left, &right)?));
+            }
+            self.pos = saved;
+        }
+        Ok(left)
+    }
+
+    fn parse_cond_atom(&mut self) -> Result<Value, String> {
+        self.skip_ws();
+        if self.peek() == Some(b'(') {
+            let saved = self.pos;
+            self.pos += 1;
+            if let Ok(val) = self.parse_cond_or() {
+                self.skip_ws();
+                if self.peek() == Some(b')') {
+                    self.pos += 1;
+                    return Ok(val);
+                }
+            }
+            self.pos = saved;
+        }
+        self.parse_expr()
     }
 
     /// The current line, trimmed, without consuming it.
@@ -1073,7 +1186,7 @@ impl<'a> Parser<'a> {
             // joining across a newline there would swallow the next statement.
             let join_strings = matches!(left, Value::Str(_))
                 && (self.depth > 0 || !crossed_line)
-                && (matches!(self.peek(), Some(b'\'' | b'"')) || self.starts_prefixed_string());
+                && self.string_prefix().is_some();
             if join_strings {
                 let right = self.parse_postfix()?;
                 left = match (left, right) {
@@ -1159,11 +1272,17 @@ impl<'a> Parser<'a> {
         let Some(c) = self.peek() else {
             return Err(self.err("expected expression, got EOF"));
         };
+        if let Some((prefix_len, is_f, is_r)) = self.string_prefix() {
+            return if is_f {
+                self.parse_fstring()
+            } else if is_r {
+                self.pos += prefix_len;
+                self.parse_string_with_raw(true)
+            } else {
+                self.parse_string()
+            };
+        }
         match c {
-            b'f' | b'F' | b'r' | b'R' if self.starts_prefixed_string() => {
-                self.parse_prefixed_string()
-            }
-            b'\'' | b'"' => self.parse_string(),
             b'[' => self.parse_list(),
             b'(' => self.parse_tuple_or_group(),
             b'{' => self.parse_dict(),
@@ -1267,47 +1386,53 @@ impl<'a> Parser<'a> {
         sub.parse_expr()
     }
 
-    /// Whether what follows is a prefixed (`r`, `f`, `fr`, `rf`) string literal
-    /// rather than an identifier beginning with `r` or `f`.
-    fn starts_prefixed_string(&self) -> bool {
-        let Some(first) = self.src.get(self.pos) else {
-            return false;
-        };
-        let is_f = |b: u8| matches!(b, b'f' | b'F');
-        let is_r = |b: u8| matches!(b, b'r' | b'R');
-        if !(is_f(*first) || is_r(*first)) {
-            return false;
+    /// Recognize a bare, raw, formatted, or raw-formatted string prefix.
+    ///
+    /// Returns `(prefix_len, is_fstring, is_raw)` when a quote follows.
+    fn string_prefix(&self) -> Option<(usize, bool, bool)> {
+        let quote = |idx: usize| matches!(self.src.get(idx), Some(b'\'' | b'"'));
+        match self.src.get(self.pos) {
+            Some(b'\'' | b'"') => Some((0, false, false)),
+            Some(b'r' | b'R') => {
+                if quote(self.pos + 1) {
+                    Some((1, false, true))
+                } else if matches!(self.src.get(self.pos + 1), Some(b'f' | b'F'))
+                    && quote(self.pos + 2)
+                {
+                    Some((2, true, true))
+                } else {
+                    None
+                }
+            }
+            Some(b'f' | b'F') => {
+                if quote(self.pos + 1) {
+                    Some((1, true, false))
+                } else if matches!(self.src.get(self.pos + 1), Some(b'r' | b'R'))
+                    && quote(self.pos + 2)
+                {
+                    Some((2, true, true))
+                } else {
+                    None
+                }
+            }
+            _ => None,
         }
-        if matches!(self.src.get(self.pos + 1), Some(b'\'' | b'"')) {
-            return true;
-        }
-        let Some(second) = self.src.get(self.pos + 1) else {
-            return false;
-        };
-        let valid_pair = (is_f(*first) && is_r(*second)) || (is_r(*first) && is_f(*second));
-        valid_pair && matches!(self.src.get(self.pos + 2), Some(b'\'' | b'"'))
     }
 
-    /// Parse `r'...'`, `f'...'`, `fr'...'`, or `rf'...'` string literals.
+    /// An f-string, with `{expr}` filled from what the file has defined.
     ///
-    /// Only a bare name or expression inside `{...}` is substituted in f-strings;
-    /// raw prefixes preserve backslashes verbatim.
-    fn parse_prefixed_string(&mut self) -> Result<Value, String> {
-        let mut is_f = false;
-        let mut is_r = false;
-        while let Some(b) = self.peek() {
-            if matches!(b, b'f' | b'F') {
-                is_f = true;
-                self.pos += 1;
-            } else if matches!(b, b'r' | b'R') {
-                is_r = true;
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
-        let Value::Str(raw) = self.parse_string_with_raw(is_r)? else {
-            return Err(self.err("prefixed string body is not a string"));
+    /// 221 recipes use one and 47 put it in a field that decides identity or
+    /// dependencies, so a parser that stops at the `f` reads those as having
+    /// no version at all. A format spec or a conversion is an error rather
+    /// than a guess, because a silently mis-rendered version is worse than a
+    /// recipe that is skipped.
+    fn parse_fstring(&mut self) -> Result<Value, String> {
+        let (prefix_len, is_f, is_raw) = self
+            .string_prefix()
+            .ok_or_else(|| self.err("expected f-string"))?;
+        self.pos += prefix_len;
+        let Value::Str(raw) = self.parse_string_with_raw(is_raw)? else {
+            return Err(self.err("f-string body is not a string"));
         };
         if !is_f {
             return Ok(Value::Str(raw));
@@ -1327,7 +1452,7 @@ impl<'a> Parser<'a> {
             if opener == "}" {
                 return Err(self.err("unmatched } in f-string"));
             }
-            let Some(end) = tail.find('}') else {
+            let Some(end) = find_fstring_field_end(tail) else {
                 return Err(self.err("unterminated { in f-string"));
             };
             let expr = tail[1..end].trim();
@@ -1863,16 +1988,55 @@ fn dict_method(entries: &[(String, Value)], name: &str, args: &[Value]) -> Resul
     }
 }
 
-/// Whether `{field}` carries a conversion or a format spec at bracket depth 0.
+/// Find the matching `}` for an f-string field starting at index 0 of `tail`.
+///
+/// Tracks nested braces and quoted strings so dict literals and string
+/// arguments containing `}` do not terminate the field early.
+fn find_fstring_field_end(tail: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escape = false;
+    for (idx, c) in tail.char_indices().skip(1) {
+        if let Some(q) = quote {
+            if escape {
+                escape = false;
+            } else if c == '\\' {
+                escape = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            '{' => depth += 1,
+            '}' => {
+                if depth == 0 {
+                    return Some(idx);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether an f-string field carries a `!conversion` or `:format_spec`.
 ///
 /// `{local_hash[:8]}` is a slice. `{value:.2f}` and `{value!s}` would change
 /// the text, and guessing at either would put a wrong value in a field.
 fn field_has_format_spec(field: &str) -> bool {
     let mut depth = 0i32;
     let mut quote: Option<char> = None;
+    let mut escape = false;
     for c in field.chars() {
         if let Some(q) = quote {
-            if c == q {
+            if escape {
+                escape = false;
+            } else if c == '\\' {
+                escape = true;
+            } else if c == q {
                 quote = None;
             }
             continue;
@@ -2215,6 +2379,67 @@ fn unquote_py(text: &str) -> Option<&str> {
     }
 }
 
+fn strip_trailing_py_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_s = false;
+    let mut in_d = false;
+    let mut escape = false;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if in_s {
+            if b == b'\\' {
+                escape = true;
+            } else if b == b'\'' {
+                in_s = false;
+            }
+        } else if in_d {
+            if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                in_d = false;
+            }
+        } else if b == b'\'' {
+            in_s = true;
+        } else if b == b'"' {
+            in_d = true;
+        } else if b == b'#' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn value_truthy(val: &Value) -> Option<bool> {
+    match val {
+        Value::Bool(b) => Some(*b),
+        Value::Str(s) => Some(!s.is_empty()),
+        Value::Int(i) => Some(*i != 0),
+        Value::None => Some(false),
+        Value::List(items) | Value::Tuple(items) => Some(!items.is_empty()),
+        Value::Dict(entries) => Some(!entries.is_empty()),
+    }
+}
+
+fn value_in(needle: &Value, haystack: &Value) -> Result<bool, String> {
+    match haystack {
+        Value::List(items) | Value::Tuple(items) => Ok(items.iter().any(|item| item == needle)),
+        Value::Str(s) => match needle {
+            Value::Str(sub) => Ok(s.contains(sub.as_str())),
+            other => Err(format!(
+                "'in <str>' requires string left operand, got {other:?}"
+            )),
+        },
+        Value::Dict(entries) => match needle {
+            Value::Str(key) => Ok(entries.iter().any(|(k, _)| k == key)),
+            _ => Ok(false),
+        },
+        other => Err(format!("unsupported 'in' container: {other:?}")),
+    }
+}
+
 /// Whether `if ARCH == 'x86_64':`, `elif ARCH != "aarch64":` or
 /// `if ARCH in ('aarch64', 'riscv64'):` is true for `arch`.
 ///
@@ -2222,7 +2447,7 @@ fn unquote_py(text: &str) -> Option<&str> {
 /// can decide. Spelling aliases (`aarch64` / `AArch64`, `POWER`) count as
 /// the same machine.
 fn arch_header_holds(header: &str, arch: &str) -> Option<bool> {
-    let header = header.trim();
+    let header = strip_trailing_py_comment(header).trim();
     let header = header.strip_suffix(':')?.trim();
     let rest = header
         .strip_prefix("if ")
@@ -4317,18 +4542,36 @@ fn candidate_matches_dep_core(
         && !got_vs.is_empty()
         && crate::version::requirement_is_exact(&req)
         && matches_req(&format!("{stem}{got_vs}"), &req);
-    if !stem_match && !combined_match {
+    let module_ver = if crate::hierarchy::is_system_toolchain(&c.toolchain) {
+        format!("{stem}{got_vs}")
+    } else {
+        format!(
+            "{stem}-{}-{}{got_vs}",
+            c.toolchain.name, c.toolchain.version
+        )
+    };
+    let full_module_match = dep.toolchain.is_none()
+        && dep.versionsuffix.is_none()
+        && crate::version::requirement_is_exact(&req)
+        && matches_req(&module_ver, &req);
+    if !stem_match && !combined_match && !full_module_match {
         return false;
     }
     if let Some(tc) = &dep.toolchain {
         return crate::hierarchy::toolchains_match(&c.toolchain, tc);
     }
+    // A version that spells the whole toolchain-suffixed module names one
+    // build, wherever it sits, as `build_order::within_generation` accepts;
+    // SYSTEM still needs a SYSTEM recipe, as there.
+    if full_module_match && module_ver != stem {
+        return hierarchy.is_none_or(|h| {
+            crate::hierarchy::bare_dependency_allows_system(&h.parent, &c.toolchain)
+        });
+    }
     // Implicit dependencies minimize within the generation, but do not fall
     // through to SYSTEM unless the recipe itself uses SYSTEM.
     if let Some(h) = hierarchy {
-        return h.contains(&c.toolchain)
-            && (crate::hierarchy::is_system_toolchain(&h.parent)
-                || !crate::hierarchy::is_system_toolchain(&c.toolchain));
+        return h.admits_bare_dependency_candidate(&c.toolchain);
     }
     true
 }
@@ -5446,6 +5689,61 @@ dependencies = [('Java', '21', '', SYSTEM)]\nmoduleclass = 'devel'\n";
         let parsed = resolve_easyconfig_str(rdkit).expect("RDKit f-strings");
         assert_eq!(parsed.source_files[0].filename, "Release_2026_03_4.tar.gz");
         assert_eq!(parsed.source_files[1].filename, "INCHI-1-SRC.zip");
+    }
+
+    #[test]
+    fn raw_strings_and_rf_fstrings_preserve_backslashes_and_parse() {
+        let rf_src = "name = 'Demo'\nversion = '1.2'\n\
+                      toolchain = {'name': 'foss', 'version': '2026.1'}\n\
+                      local_raw = r'{not_interpolated}\\n'\n\
+                      local_rf = rf'prefix-{version}\\n'\n\
+                      local_esc = r'a\\'b'\n\
+                      sources = [rf'demo-{version}.tar.gz', r'raw-' 'pkg.tar.gz']\n";
+        let mut parser = Parser::new(rf_src, "x86_64");
+        parser.parse_file().expect("parse rf and raw strings");
+        assert!(
+            parser.skipped.is_empty(),
+            "rf/raw statements should not be skipped: {:?}",
+            parser.skipped
+        );
+        assert_eq!(
+            parser.env.get("local_raw").and_then(Value::as_str),
+            Some(r"{not_interpolated}\n")
+        );
+        assert_eq!(
+            parser.env.get("local_rf").and_then(Value::as_str),
+            Some(r"prefix-1.2\n")
+        );
+        assert_eq!(
+            parser.env.get("local_esc").and_then(Value::as_str),
+            Some(r"a\'b")
+        );
+        let parsed = resolve_easyconfig_str(rf_src).expect("resolve rf and raw sources");
+        assert_eq!(parsed.source_files.len(), 2);
+        assert_eq!(parsed.source_files[0].filename, "demo-1.2.tar.gz");
+        assert_eq!(parsed.source_files[1].filename, "raw-pkg.tar.gz");
+    }
+
+    #[test]
+    fn fstring_fields_support_nested_dicts_and_quoted_braces() {
+        let nested_dict = "name = 'Demo'\nversion = '1.0'\n\
+                           toolchain = SYSTEM\n\
+                           sources = [f\"demo-{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ARCH] }.tar.gz\"]\n";
+        let x86 = resolve_easyconfig_str_for_arch(nested_dict, "x86_64")
+            .expect("nested dict in f-string on x86_64");
+        assert_eq!(x86.source_files.len(), 1);
+        assert_eq!(x86.source_files[0].filename, "demo-amd64.tar.gz");
+        let arm = resolve_easyconfig_str_for_arch(nested_dict, "aarch64")
+            .expect("nested dict in f-string on aarch64");
+        assert_eq!(arm.source_files.len(), 1);
+        assert_eq!(arm.source_files[0].filename, "demo-arm64.tar.gz");
+
+        let quoted_brace = "name = 'Demo'\nversion = '1.0'\n\
+                            toolchain = SYSTEM\n\
+                            sources = [f\"demo-{version.replace('.', '}')}.tar.gz\"]\n";
+        let parsed = resolve_easyconfig_str(quoted_brace).expect("quoted } in f-string");
+        assert_eq!(parsed.source_files.len(), 1);
+        assert_eq!(parsed.source_files[0].filename, "demo-1}0.tar.gz");
     }
 
     /// EvidentialGene indexes a month table with `int()`. Geant4 and PovChem

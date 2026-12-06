@@ -99,7 +99,7 @@ enum Command {
     )]
     Ledger {
         #[command(subcommand)]
-        command: LedgerCommand,
+        command: Box<LedgerCommand>,
     },
     /// Serve each CLI workflow over stdio, including pr-overlap, rebuild-set,
     /// component-reach, and easyblock-reach.
@@ -725,6 +725,128 @@ enum LedgerCommand {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Ingest an EESSI bot build tarball (or unpacked directory) into the ledger.
+    ///
+    /// Scans `modules/all/<Name>/<Version>.lua` and `software/<Name>/<Version>/easybuild/*.eb`
+    /// inside `--tarball`, merges optional `.meta.txt` / JSON provenance from `--meta`,
+    /// and appends one `install` record per module with a deterministic `build.event_id`.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack ledger ingest-bot --log ledger/2026.06.jsonl --tarball eessi-2026.06-software-linux-x86_64-amd-zen4.tar.gz --meta eessi-2026.06.meta.txt --stack 2026.06 --prefix /cvmfs/software.example.org"
+    )]
+    IngestBot {
+        /// The JSON Lines log. Created when absent.
+        #[arg(long)]
+        log: PathBuf,
+        /// EESSI bot tarball (`.tar.gz`, `.tgz`, `.tar.zst`, `.tar`) or unpacked directory.
+        #[arg(long)]
+        tarball: PathBuf,
+        /// Optional `.meta.txt` or JSON metadata file alongside the tarball.
+        #[arg(long)]
+        meta: Option<PathBuf>,
+        /// Stack identifier (`2026.06`).
+        #[arg(long)]
+        stack: String,
+        /// Microarchitecture target (`x86_64/amd/zen4`). Inferred from tarball paths when omitted.
+        #[arg(long)]
+        target: Option<String>,
+        /// Actor writing the record.
+        #[arg(long, default_value = "eessi-bot-software-layer")]
+        actor: String,
+        /// CVMFS mount prefix (`/cvmfs/software.example.org`, `/cvmfs/software.eessi.io`).
+        #[arg(long, default_value = "/cvmfs/software.eessi.io")]
+        prefix: String,
+        /// Optional execution route (`native`, `kvm`, `qemu`).
+        #[arg(long)]
+        route: Option<String>,
+        /// Optional reason text.
+        #[arg(long)]
+        reason: Option<String>,
+        /// Optional RFC 3339 UTC timestamp override.
+        #[arg(long)]
+        ts: Option<String>,
+        /// Refuse the append unless the log is still at this head's size and root.
+        #[arg(long)]
+        expect_head: Option<PathBuf>,
+        /// Ed25519 PKCS#8 PEM key that signs the new head. Refused inside the log's directory.
+        #[arg(long, requires = "head_out")]
+        key: Option<PathBuf>,
+        /// File for the signed head after the append.
+        #[arg(long, requires = "key")]
+        head_out: Option<PathBuf>,
+        /// The tile log directory. Defaults to the log's path with `.tiles`.
+        #[arg(long)]
+        tiles: Option<PathBuf>,
+        /// Checkpoint origin for the tile log. Defaults to `eb-stack-ledger/<stack>/<year>`.
+        #[arg(long, requires = "key")]
+        origin: Option<String>,
+        /// Print the appended records as a JSON array.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record a module migration from a site GPFS tree to a CVMFS repository.
+    ///
+    /// Verifies that any given `--moved-from` or `--moved-to` record id exists in `--log`.
+    /// When `--from-location` is passed without `--moved-from`, appends the `retire` record
+    /// for `--from-location` first and links its id as `moved_from` on the `move` record.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack ledger move --log ledger/2026.06.jsonl --stack 2026.06 --target x86_64/amd/zen4 --module QuantumESPRESSO/7.5-foss-2026.1 --actor site-maintainer --from-location /opt/site/software/QuantumESPRESSO/7.5-foss-2026.1 --location /cvmfs/software.example.org/2026.06/software/linux/x86_64/amd/zen4/software/QuantumESPRESSO/7.5-foss-2026.1 --moved-to 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    )]
+    Move {
+        /// The JSON Lines log. Created when absent.
+        #[arg(long)]
+        log: PathBuf,
+        /// Stack identifier (`2026.06`).
+        #[arg(long)]
+        stack: String,
+        /// Microarchitecture target (`x86_64/amd/zen4`).
+        #[arg(long)]
+        target: String,
+        /// Module identifier (`QuantumESPRESSO/7.5-foss-2026.1`).
+        #[arg(long)]
+        module: String,
+        /// Actor writing the record.
+        #[arg(long)]
+        actor: String,
+        /// New CVMFS location of the module.
+        #[arg(long)]
+        location: String,
+        /// Old site GPFS location; when given without `--moved-from`, a `retire` record is appended first.
+        #[arg(long)]
+        from_location: Option<String>,
+        /// Existing `retire` or prior `install` record id (64-hex) in `--log`.
+        #[arg(long)]
+        moved_from: Option<String>,
+        /// Existing destination `install` record id (64-hex) in `--log`.
+        #[arg(long)]
+        moved_to: Option<String>,
+        /// Optional reason text.
+        #[arg(long)]
+        reason: Option<String>,
+        /// Optional execution route (`native`, `kvm`, `qemu`).
+        #[arg(long)]
+        route: Option<String>,
+        /// Optional RFC 3339 UTC timestamp override.
+        #[arg(long)]
+        ts: Option<String>,
+        /// Refuse the append unless the log is still at this head's size and root.
+        #[arg(long)]
+        expect_head: Option<PathBuf>,
+        /// Ed25519 PKCS#8 PEM key that signs the new head. Refused inside the log's directory.
+        #[arg(long, requires = "head_out")]
+        key: Option<PathBuf>,
+        /// File for the signed head after the append.
+        #[arg(long, requires = "key")]
+        head_out: Option<PathBuf>,
+        /// The tile log directory. Defaults to the log's path with `.tiles`.
+        #[arg(long)]
+        tiles: Option<PathBuf>,
+        /// Checkpoint origin for the tile log. Defaults to `eb-stack-ledger/<stack>/<year>`.
+        #[arg(long, requires = "key")]
+        origin: Option<String>,
+        /// Print the appended records as a JSON array.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1105,6 +1227,16 @@ enum RecipeCommand {
         /// Print what would change and do not write.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Hidden helper: export parsed recipe metadata and nearest-hierarchy deps as JSON.
+    #[command(hide = true)]
+    ParityAudit {
+        /// Easyconfig tree root.
+        #[arg(long)]
+        easyconfigs: PathBuf,
+        /// Optional file of newline-separated recipe paths (relative to `--easyconfigs` or absolute).
+        #[arg(long)]
+        recipes_file: Option<PathBuf>,
     },
 }
 
@@ -1741,6 +1873,13 @@ enum StackCommand {
         /// ORCA, and Gurobi.
         #[arg(long)]
         licensed_file: Option<PathBuf>,
+        /// Optional ledger NDJSON log used to verify `# moved: <ledger-record-id>` annotations.
+        #[arg(long)]
+        ledger: Option<PathBuf>,
+        /// Require every active line that is not licensed, noarch, or `# keep:` to carry
+        /// `# blocker: <ticket> <reason>` (Phase 8 shrink-Jenkins gate).
+        #[arg(long)]
+        require_route: bool,
         /// Print the report as JSON. Same as `--format json`.
         #[arg(long, conflicts_with = "format")]
         json: bool,
@@ -2159,12 +2298,17 @@ enum StackCommand {
     /// Write the lock as an EasyBuild easystack, the format `eb --easystack`
     /// consumes and EESSI's software layer is built from.
     #[command(
-        after_long_help = "Examples:\n  eb-stack stack easystack --lock stack.lock.json --out stack.yml\n  eb-stack stack easystack --lock stack.lock.json --eessi-version 2026.06 --easybuild-version 5.4.1 --generation 2026.1 --out-dir software-layer"
+        after_long_help = "Examples:\n  eb-stack stack easystack --lock stack.lock.json --out stack.yml\n  eb-stack stack easystack --lock stack.lock.json --eessi-version 2026.06 --easybuild-version 5.4.1 --generation 2026.1 --out-dir software-layer\n  eb-stack stack easystack --build-list Site-2026.eb --route cvmfs --exclude-site-only --eessi-version 2026.06 --easybuild-version 5.4.1 --generation 2026.1 --repository software.example.org --out-dir software-layer"
     )]
     Easystack {
-        /// Stack lock JSON written by `stack solve`.
-        #[arg(long)]
-        lock: PathBuf,
+        /// Stack lock JSON written by `stack solve` (mutually exclusive with `--build-list`).
+        #[arg(long, conflicts_with = "build_lists")]
+        lock: Option<PathBuf>,
+        /// Jenkins build list to convert directly into an easystack, preserving EasyBuild
+        /// flags (`--from-commit`, `--from-pr`, `--include-easyblocks-from-*`, `--accept-eula-for`, ...)
+        /// under `options:`. Repeatable.
+        #[arg(long = "build-list")]
+        build_lists: Vec<PathBuf>,
         /// Easystack YAML to write.
         #[arg(long, default_value = "stack.yml")]
         out: PathBuf,
@@ -2173,7 +2317,19 @@ enum StackCommand {
         /// `--option CUDA-12.8.0.eb:accept-eula-for=CUDA`. Repeatable.
         #[arg(long = "option")]
         options: Vec<String>,
-        /// Write EESSI software-layer easystacks for this EESSI version
+        /// Filter `--build-list` entries by `# route: <value>` (`cvmfs`, `eessi`, `software.example.org`, `software.eessi.io`).
+        #[arg(long)]
+        route: Option<String>,
+        /// Exclude site/GPFS-only entries (`# keep:`, `# route: gpfs|noarch`, `--installpath*`, `--hook*`) when reading `--build-list`.
+        #[arg(long)]
+        exclude_site_only: bool,
+        /// Extra group-restricted package name to exclude when reading `--build-list`. Repeatable.
+        #[arg(long = "licensed")]
+        licensed: Vec<String>,
+        /// File of group-restricted package names to exclude when reading `--build-list`.
+        #[arg(long)]
+        licensed_file: Option<PathBuf>,
+        /// Write EESSI/site software-layer easystacks for this EESSI version
         /// instead of one `--out` file: one file per EasyBuild release and
         /// generation, `001-system` for toolchain-free recipes, `accel/nvidia/`
         /// for CUDA builds. Needs `--easybuild-version`, `--generation`, `--out-dir`.
@@ -2185,6 +2341,9 @@ enum StackCommand {
         /// Toolchain generation of the entries, `2026.1`.
         #[arg(long, requires = "eessi_version")]
         generation: Option<String>,
+        /// CVMFS repository directory under `easystacks/` (`software.eessi.io`, `software.example.org`).
+        #[arg(long, default_value = "software.eessi.io", requires = "eessi_version")]
+        repository: String,
         /// Software-layer root to write the EESSI easystacks under.
         #[arg(long, requires = "eessi_version")]
         out_dir: Option<PathBuf>,
@@ -2443,7 +2602,7 @@ fn dispatch() -> Result<()> {
         Command::Target { command } => run_target(command),
         Command::Campaign { command } => run_campaign(command),
         Command::Repro { command } => run_repro(command),
-        Command::Ledger { command } => run_ledger(command),
+        Command::Ledger { command } => run_ledger(*command),
         Command::Mcp { workspace } => {
             if let Some(workspace) = workspace {
                 std::env::set_var("EB_STACK_WORKSPACE", &workspace);
@@ -2578,6 +2737,86 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
                 mode,
                 tiles,
                 origin,
+            })?;
+            print!("{}", report.stdout);
+        }
+        LedgerCommand::IngestBot {
+            log,
+            tarball,
+            meta,
+            stack,
+            target,
+            actor,
+            prefix,
+            route,
+            reason,
+            ts,
+            expect_head,
+            key,
+            head_out,
+            tiles,
+            origin,
+            json,
+        } => {
+            let report = ledger::ingest_bot(&ledger::IngestBotRequest {
+                log,
+                tarball,
+                meta,
+                stack,
+                target,
+                actor,
+                prefix,
+                route,
+                reason,
+                ts,
+                expect_head,
+                key,
+                head_out,
+                tiles,
+                origin,
+                json,
+            })?;
+            print!("{}", report.stdout);
+        }
+        LedgerCommand::Move {
+            log,
+            stack,
+            target,
+            module,
+            actor,
+            location,
+            from_location,
+            moved_from,
+            moved_to,
+            reason,
+            route,
+            ts,
+            expect_head,
+            key,
+            head_out,
+            tiles,
+            origin,
+            json,
+        } => {
+            let report = ledger::move_module(&ledger::MoveRequest {
+                log,
+                stack,
+                target,
+                module,
+                actor,
+                location,
+                from_location,
+                moved_from,
+                moved_to,
+                reason,
+                route,
+                ts,
+                expect_head,
+                key,
+                head_out,
+                tiles,
+                origin,
+                json,
             })?;
             print!("{}", report.stdout);
         }
@@ -3453,6 +3692,109 @@ fn run_recipe(command: RecipeCommand) -> Result<()> {
             }
             Ok(())
         }
+        RecipeCommand::ParityAudit {
+            easyconfigs,
+            recipes_file,
+        } => {
+            let tree = parse_easyconfig_trees(&[easyconfigs.as_path()])
+                .map_err(|error| anyhow::Error::msg(error).context("--easyconfigs"))?;
+            let canon_root =
+                std::fs::canonicalize(&easyconfigs).unwrap_or_else(|_| easyconfigs.clone());
+            let index = eb_stack::build_order::ParityTreeIndex::new(&tree.candidates);
+            let mut by_canon = std::collections::HashMap::new();
+            for candidate in &tree.candidates {
+                let path = Path::new(&candidate.easyconfig_path);
+                let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                by_canon.insert(canon, candidate);
+            }
+            let targets: Vec<PathBuf> = match recipes_file {
+                Some(file) => {
+                    let body = std::fs::read_to_string(&file)
+                        .with_context(|| format!("--recipes-file {}", file.display()))?;
+                    body.lines()
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                        .map(|line| {
+                            let p = Path::new(line);
+                            if p.is_absolute() {
+                                p.to_path_buf()
+                            } else {
+                                canon_root.join(p)
+                            }
+                        })
+                        .collect()
+                }
+                None => tree
+                    .candidates
+                    .iter()
+                    .map(|c| PathBuf::from(&c.easyconfig_path))
+                    .collect(),
+            };
+            let mut recipes = Vec::with_capacity(targets.len());
+            for target in &targets {
+                let canon_target = std::fs::canonicalize(target).unwrap_or_else(|_| target.clone());
+                let rel = canon_target
+                    .strip_prefix(&canon_root)
+                    .unwrap_or(&canon_target)
+                    .to_string_lossy()
+                    .into_owned();
+                let reporting = eb_stack::resolve_easyconfig_file_reporting(&canon_target);
+                let (candidate_owned, skipped_statements) = match reporting {
+                    Ok((ec, skipped)) => (Some(ec.to_candidate()), skipped),
+                    Err(err) => {
+                        recipes.push(serde_json::json!({
+                            "rel": rel,
+                            "ok": false,
+                            "error": err.to_string(),
+                            "dropped_exts": false,
+                            "skipped_statements": [],
+                        }));
+                        continue;
+                    }
+                };
+                let candidate = by_canon
+                    .get(&canon_target)
+                    .copied()
+                    .or(candidate_owned.as_ref())
+                    .expect("resolved candidate");
+                let dropped_exts = skipped_statements.iter().any(|statement| {
+                    statement.text.contains("exts_list") || statement.message.contains("exts_list")
+                });
+                let skipped_strings: Vec<String> =
+                    skipped_statements.iter().map(ToString::to_string).collect();
+                let mod_name = eb_stack::build_order::module_name(
+                    &eb_stack::build_order::ModuleKey::of(candidate),
+                );
+                let deps = index.resolve_candidate_deps(candidate);
+                recipes.push(serde_json::json!({
+                    "rel": rel,
+                    "ok": true,
+                    "error": serde_json::Value::Null,
+                    "name": candidate.name,
+                    "version": candidate.version,
+                    "versionprefix": candidate.versionprefix.as_deref().unwrap_or(""),
+                    "versionsuffix": candidate.versionsuffix.as_deref().unwrap_or(""),
+                    "toolchain": {
+                        "name": candidate.toolchain.name,
+                        "version": candidate.toolchain.version,
+                    },
+                    "module_name": mod_name,
+                    "exts_count": candidate.exts_list.len(),
+                    "dropped_exts": dropped_exts,
+                    "skipped_statements": skipped_strings,
+                    "deps": deps,
+                }));
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "tree_candidates": tree.candidates.len(),
+                    "tree_skipped_count": tree.skipped.len(),
+                    "recipes": recipes,
+                }))?
+            );
+            Ok(())
+        }
     }
 }
 
@@ -3722,6 +4064,8 @@ fn run_stack(command: StackCommand) -> Result<()> {
             family_lock,
             licensed,
             licensed_file,
+            ledger,
+            require_route,
             json,
             format,
             strict,
@@ -3734,6 +4078,8 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 family_locks: family_lock,
                 licensed,
                 licensed_file,
+                ledger,
+                require_route,
                 json,
                 format: format.to_lib(),
                 strict,
@@ -4194,11 +4540,17 @@ fn run_stack(command: StackCommand) -> Result<()> {
         }
         StackCommand::Easystack {
             lock,
+            build_lists,
             out,
             options,
+            route,
+            exclude_site_only,
+            licensed,
+            licensed_file,
             eessi_version,
             easybuild_version,
             generation,
+            repository,
             out_dir,
         } => {
             let report = match (eessi_version, easybuild_version, generation, out_dir) {
@@ -4206,16 +4558,31 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     eb_stack::workflows::stack_easystack_eessi(
                         &eb_stack::workflows::StackEasystackEessiRequest {
                             lock,
+                            build_lists,
                             out_dir,
                             eessi_version,
                             easybuild_version,
                             generation,
+                            repository,
                             options,
+                            route,
+                            exclude_site_only,
+                            licensed,
+                            licensed_file,
                         },
                     )?
                 }
                 _ => eb_stack::workflows::stack_easystack(
-                    &eb_stack::workflows::StackEasystackRequest { lock, out, options },
+                    &eb_stack::workflows::StackEasystackRequest {
+                        lock,
+                        build_lists,
+                        out,
+                        options,
+                        route,
+                        exclude_site_only,
+                        licensed,
+                        licensed_file,
+                    },
                 )?,
             };
             print!("{}", report.stdout);

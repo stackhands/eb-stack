@@ -369,14 +369,21 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_easystack",
-            "Write a stack lock as the YAML `eb --easystack` reads, with the same per-file options as `stack easystack`.",
-            &[("lock", "string")],
+            "Write a stack lock or annotated Jenkins build list as the YAML `eb --easystack` reads, with the same per-file options and repository layout as `stack easystack`.",
+            &[],
             &[
+                ("lock", "string"),
+                ("build_list", "array"),
                 ("out", "string"),
                 ("option", "array"),
+                ("route", "string"),
+                ("exclude_site_only", "boolean"),
+                ("licensed", "array"),
+                ("licensed_file", "string"),
                 ("eessi_version", "string"),
                 ("easybuild_version", "string"),
                 ("generation", "string"),
+                ("repository", "string"),
                 ("out_dir", "string"),
             ],
         ),
@@ -407,7 +414,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_provided",
-            "Fail when a build list names software a baseline already provides, as `stack provided` does. The comparison is the package name, ignoring version and toolchain. allow keeps a second version. A line also fails when its toolchain is not the foss-2026.1 hierarchy or GCCcore-15.2.0 below it, when it sets --hooks or --hook, or when its name is only in family_lock (the message names that lock). licensed and licensed_file warn about group-restricted names. format is text, github, or json. A hit, an unparsed line, a toolchain, a hooks flag, or a family-lock name is a tool error. A licensed warning is not, unless strict is true.",
+            "Fail when a build list names software a baseline already provides, as `stack provided` does. The comparison is the package name, ignoring version and toolchain. allow or `# keep: <ticket> <reason>` keeps a second version. A line also fails when its toolchain is not the foss-2026.1 hierarchy or GCCcore-15.2.0 below it, when it sets --hooks or --hook, when its name is only in family_lock, when a migration directive is malformed, when ledger is set and `# moved:` cites an unknown record id, or when require_route is true and an active non-licensed non-noarch non-kept line lacks `# blocker:`. licensed and licensed_file warn about group-restricted names. format is text, github, or json.",
             &[("build_list", "array_min1")],
             &[
                 ("installed", "array"),
@@ -416,6 +423,8 @@ fn tool_catalog() -> Vec<Value> {
                 ("family_lock", "array"),
                 ("licensed", "array"),
                 ("licensed_file", "string"),
+                ("ledger", "string"),
+                ("require_route", "boolean"),
                 ("json", "boolean"),
                 ("format", "string"),
                 ("strict", "boolean"),
@@ -687,7 +696,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool(
             "eb_campaign_finding_claim",
-            "Claim one open campaign finding for an OMP worker.",
+            "Claim one open campaign finding for a worker.",
             &[("state", "string"), ("id", "string"), ("owner", "string")],
         ),
         tool_with_optional(
@@ -870,7 +879,66 @@ fn tool_catalog() -> Vec<Value> {
                 ("out", "string"),
             ],
         ),
+        tool_with_optional(
+            "eb_ledger_ingest_bot",
+            "Ingest an EESSI bot build tarball or unpacked directory into the software ledger, appending one canonical `install` record per module. Same as `ledger ingest-bot`.",
+            &[
+                ("log", "string"),
+                ("tarball", "string"),
+                ("stack", "string"),
+            ],
+            &[
+                ("meta", "string"),
+                ("target", "string"),
+                ("actor", "string"),
+                ("prefix", "string"),
+                ("route", "string"),
+                ("reason", "string"),
+                ("ts", "string"),
+                ("expect_head", "string"),
+                ("key", "string"),
+                ("head_out", "string"),
+                ("tiles", "string"),
+                ("origin", "string"),
+                ("json", "boolean"),
+            ],
+        ),
+        tool_with_optional(
+            "eb_ledger_move",
+            "Record a module migration from a site GPFS tree to a CVMFS repository, verifying referenced record ids and optionally appending the source `retire` record first. Same as `ledger move`.",
+            &[
+                ("log", "string"),
+                ("stack", "string"),
+                ("target", "string"),
+                ("module", "string"),
+                ("actor", "string"),
+                ("location", "string"),
+            ],
+            &[
+                ("from_location", "string"),
+                ("moved_from", "string"),
+                ("moved_to", "string"),
+                ("reason", "string"),
+                ("route", "string"),
+                ("ts", "string"),
+                ("expect_head", "string"),
+                ("key", "string"),
+                ("head_out", "string"),
+                ("tiles", "string"),
+                ("origin", "string"),
+                ("json", "boolean"),
+            ],
+        ),
     ];
+    if let Some(easystack) = tools
+        .iter_mut()
+        .find(|tool| tool["name"] == "eb_stack_easystack")
+    {
+        easystack["inputSchema"]["anyOf"] = json!([
+            {"required": ["lock"]},
+            {"required": ["build_list"]}
+        ]);
+    }
     if let Some(lint) = tools
         .iter_mut()
         .find(|tool| tool["name"] == "eb_recipe_lint")
@@ -1024,6 +1092,8 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_ledger_anchor" => ledger_maintenance_tool(name, arguments),
         "eb_ledger_verify_anchors" => ledger_maintenance_tool(name, arguments),
         "eb_ledger_project" => ledger_maintenance_tool(name, arguments),
+        "eb_ledger_ingest_bot" => ledger_ingest_bot_tool(arguments),
+        "eb_ledger_move" => ledger_move_tool(arguments),
         _ => Err(format!("unknown tool: {name}")),
     }
 }
@@ -3352,6 +3422,8 @@ fn stack_provided_tool(arguments: &Value) -> Result<Value, String> {
         family_locks: optional_paths(arguments, "family_lock")?,
         licensed: string_array(arguments, "licensed")?,
         licensed_file: optional_path(arguments, "licensed_file"),
+        ledger: optional_path(arguments, "ledger"),
+        require_route: optional_bool(arguments, "require_route"),
         json,
         format,
         strict: optional_bool(arguments, "strict"),
@@ -3370,6 +3442,9 @@ fn stack_provided_tool(arguments: &Value) -> Result<Value, String> {
         "hooks": report.hooks.len(),
         "family": report.family.len(),
         "licensed": report.licensed.len(),
+        "kept": report.kept.len(),
+        "moved": report.moved.len(),
+        "annotations": report.annotations.len(),
     }))
 }
 
@@ -3788,22 +3863,41 @@ fn stack_bot_classify_tool(arguments: &Value) -> Result<Value, String> {
 
 fn stack_easystack_tool(arguments: &Value) -> Result<Value, String> {
     let options = string_array(arguments, "option")?;
+    let lock = optional_path(arguments, "lock");
+    let build_lists = optional_paths(arguments, "build_list")?;
+    let route = optional_string(arguments, "route");
+    let exclude_site_only = optional_bool(arguments, "exclude_site_only");
+    let licensed = string_array(arguments, "licensed")?;
+    let licensed_file = optional_path(arguments, "licensed_file");
+    let repository =
+        optional_string(arguments, "repository").unwrap_or_else(|| "software.eessi.io".into());
     let report = match optional_string(arguments, "eessi_version") {
         Some(eessi_version) => {
             crate::workflows::stack_easystack_eessi(&crate::workflows::StackEasystackEessiRequest {
-                lock: required_path(arguments, "lock")?,
+                lock,
+                build_lists,
                 out_dir: required_path(arguments, "out_dir")?,
                 eessi_version,
                 easybuild_version: required_string(arguments, "easybuild_version")?,
                 generation: required_string(arguments, "generation")?,
+                repository,
                 options,
+                route,
+                exclude_site_only,
+                licensed,
+                licensed_file,
             })
         }
         None => crate::workflows::stack_easystack(&crate::workflows::StackEasystackRequest {
-            lock: required_path(arguments, "lock")?,
+            lock,
+            build_lists,
             out: optional_path(arguments, "out")
                 .unwrap_or_else(|| PathBuf::from(crate::workflows::STACK_EASYSTACK_OUT)),
             options,
+            route,
+            exclude_site_only,
+            licensed,
+            licensed_file,
         }),
     }
     .map_err(workflow_error)?;
@@ -4044,6 +4138,68 @@ fn ledger_maintenance_tool(name: &str, arguments: &Value) -> Result<Value, Strin
     let text = maintenance::dumps(&value, None);
     value["text"] = Value::from(text);
     Ok(value)
+}
+
+fn ledger_ingest_bot_tool(arguments: &Value) -> Result<Value, String> {
+    let report = crate::ledger::ingest_bot(&crate::ledger::IngestBotRequest {
+        log: required_path(arguments, "log")?,
+        tarball: required_path(arguments, "tarball")?,
+        meta: optional_path(arguments, "meta"),
+        stack: required_string(arguments, "stack")?,
+        target: optional_string(arguments, "target"),
+        actor: optional_string(arguments, "actor")
+            .unwrap_or_else(|| "eessi-bot-software-layer".to_string()),
+        prefix: optional_string(arguments, "prefix")
+            .unwrap_or_else(|| "/cvmfs/software.eessi.io".to_string()),
+        route: optional_string(arguments, "route"),
+        reason: optional_string(arguments, "reason"),
+        ts: optional_string(arguments, "ts"),
+        expect_head: optional_path(arguments, "expect_head"),
+        key: optional_path(arguments, "key"),
+        head_out: optional_path(arguments, "head_out"),
+        tiles: optional_path(arguments, "tiles"),
+        origin: optional_string(arguments, "origin"),
+        json: optional_bool(arguments, "json"),
+    })
+    .map_err(workflow_error)?;
+    let ids: Vec<&str> = report.appended.iter().map(|r| r.id.as_str()).collect();
+    Ok(json!({
+        "text": report.stdout,
+        "count": report.appended.len(),
+        "ids": ids,
+    }))
+}
+
+fn ledger_move_tool(arguments: &Value) -> Result<Value, String> {
+    let report = crate::ledger::move_module(&crate::ledger::MoveRequest {
+        log: required_path(arguments, "log")?,
+        stack: required_string(arguments, "stack")?,
+        target: required_string(arguments, "target")?,
+        module: required_string(arguments, "module")?,
+        actor: required_string(arguments, "actor")?,
+        location: required_string(arguments, "location")?,
+        from_location: optional_string(arguments, "from_location"),
+        moved_from: optional_string(arguments, "moved_from"),
+        moved_to: optional_string(arguments, "moved_to"),
+        reason: optional_string(arguments, "reason"),
+        route: optional_string(arguments, "route"),
+        ts: optional_string(arguments, "ts"),
+        expect_head: optional_path(arguments, "expect_head"),
+        key: optional_path(arguments, "key"),
+        head_out: optional_path(arguments, "head_out"),
+        tiles: optional_path(arguments, "tiles"),
+        origin: optional_string(arguments, "origin"),
+        json: optional_bool(arguments, "json"),
+    })
+    .map_err(workflow_error)?;
+    Ok(json!({
+        "text": report.stdout,
+        "retired_id": report.retired.as_ref().map(|r| r.id.as_str()),
+        "id": report.moved.id,
+        "index": report.moved.index,
+        "size": report.moved.head.size,
+        "root": report.moved.head.root,
+    }))
 }
 
 #[cfg(not(unix))]

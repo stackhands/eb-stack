@@ -11,7 +11,7 @@
 
 A plan is not a build. `package plan` and `package bump` can establish only **resolves**. `campaign run` owns **builds** and **binary-verified**.
 
-The GitHub release and the crates.io package are 0.9.1 and carry every command here except those the changelog lists as unreleased.
+The GitHub release and the crates.io package are 0.10.0 and carry every command here except those the changelog lists as unreleased.
 
 ## When EasyBuild alone is enough
 
@@ -85,10 +85,10 @@ stops while reading the crate index: the Cargo feature `edition2024` is
 not stabilized. `rustup toolchain install stable` and `rustup default
 stable` provide a new enough compiler.
 
-The GitHub release is 0.9.1, with installers and archives for Linux
+The GitHub release is 0.10.0, with installers and archives for Linux
 (x86-64, aarch64), macOS and Windows, and `eb-stack --version` prints
-`0.9.1` for it, as a build of this tree does. `cargo install eb_stack
---locked` builds the same 0.9.1 from crates.io.
+`0.10.0` for it, as a build of this tree does. `cargo install eb_stack
+--locked` builds the same 0.10.0 from crates.io.
 
 `cargo binstall` is not part of a Rust install. `cargo binstall
 eb_stack` fails with `no such command: binstall` until that program is
@@ -104,7 +104,7 @@ install -Dm755 target/release/eb-stack ~/.local/bin/eb-stack
 ```
 
 Add `~/.local/bin` to `PATH`. `eb-stack --version` then prints
-`eb-stack 0.9.1`. The test suite is `cargo test --locked`, in
+`eb-stack 0.10.0`. The test suite is `cargo test --locked`, in
 [Tests](#tests). It is not required before the first solve.
 
 Build the Rust binary on a suitable build host. EasyBuild installs belong on the target selected by the public target configuration, not necessarily on the machine running the CLI.
@@ -188,7 +188,7 @@ than guessed dependencies.
 
 Parser notes are informational. Planning consumes only typed residual records,
 so a note about successfully materializing dynamic source logic cannot
-accidentally enqueue Hermes work. Genuine residuals carry a category, severity,
+accidentally enqueue lead work. Genuine residuals carry a category, severity,
 summary, and optional evidence and source provenance.
 
 Conda revision numbers and compiler/stdlib/cross-build template requirements
@@ -350,19 +350,19 @@ The runnable local target defaults to two parallel EasyBuild jobs so memory-heav
 
 For a local public example, build `skills/new-package/container/rocky9/Containerfile`, populate `/tmp/eb-stack/robot`, and use `examples/targets/local-podman.toml`. Keep bundles below `/tmp/eb-stack/bundles` so host and container paths match.
 
-Hermes and OMP name campaign roles, not required orchestration software.
-Hermes is the single owner that reads typed findings, applies repairs, and
-retries through the requested claim rung. OMP workers are optional concurrent
+The lead and the workers are campaign roles, not required orchestration software.
+The lead is the single owner that reads typed findings, applies repairs, and
+retries through the requested claim rung. Workers are optional concurrent
 participants that coordinate exclusively through finding ownership.
 
-Campaign failures persist as typed findings. OMP workers coordinate repairs through owned queue operations:
+Campaign failures persist as typed findings. Workers coordinate repairs through owned queue operations:
 
 ```sh
 eb-stack campaign finding claim --state /tmp/eon.campaign.json \
-  --id attempt:1:finding:1 --owner omp-worker-1
+  --id attempt:1:finding:1 --owner worker-1
 
 eb-stack campaign finding resolve --state /tmp/eon.campaign.json \
-  --id attempt:1:finding:1 --owner omp-worker-1 \
+  --id attempt:1:finding:1 --owner worker-1 \
   --action "corrected package configuration" \
   --evidence "recipe check exits successfully" \
   --change examples/packages/eon.toml
@@ -438,7 +438,8 @@ recipe file tools.
 - `eb_repro_summary`;
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`, `eb_ledger_find`,
   `eb_ledger_show`, `eb_ledger_verify`, `eb_ledger_backfill`,
-  `eb_ledger_anchor`, `eb_ledger_verify_anchors`, `eb_ledger_project`.
+  `eb_ledger_anchor`, `eb_ledger_verify_anchors`, `eb_ledger_project`,
+  `eb_ledger_ingest_bot`, `eb_ledger_move`.
 
 `eb_recipe_edit` replaces an exact string and does not write a repeated match
 unless `replace_all` is set. `eb_recipe_check` requires at least one
@@ -459,7 +460,7 @@ Two produce recipes, three gate them, three carry them somewhere, one repairs th
 
 Produce:
 
-- [New package](skills/new-package/SKILL.md): conda-forge/Spack to profiles to bundle to Hermes/OMP campaign.
+- [New package](skills/new-package/SKILL.md): conda-forge/Spack to profiles to bundle to lead/worker campaign.
 - [Annual bump](skills/annual-bump/SKILL.md): EasyBuild recipe to SBOM + Resolvo bump bundle to campaign.
 
 Gate, before anything is built or pushed:

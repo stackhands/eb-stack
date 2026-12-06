@@ -540,14 +540,25 @@ fn within_generation<'a>(
     all: &[Candidate],
     dep: &DepReq,
 ) -> Vec<&'a Candidate> {
-    if dep.toolchain.is_none() && !crate::hierarchy::is_system_toolchain(&recipe.toolchain) {
-        admissible.retain(|candidate| !crate::hierarchy::is_system_toolchain(&candidate.toolchain));
+    if dep.toolchain.is_none() {
+        admissible.retain(|candidate| {
+            crate::hierarchy::bare_dependency_allows_system(&recipe.toolchain, &candidate.toolchain)
+        });
     }
     let Some(best) = admissible.iter().map(|c| distance(c, recipe, all)).min() else {
         return admissible;
     };
     if best == usize::MAX && dep.toolchain.is_none() {
-        return Vec::new();
+        let spells_module = dep.version_req.strip_prefix("==").is_some_and(|pinned| {
+            let wanted = format!("{pinned}{}", dep.versionsuffix.as_deref().unwrap_or(""));
+            admissible.iter().any(|c| {
+                let mv = module_version(c);
+                mv == wanted && mv != c.install_version_stem()
+            })
+        });
+        if !spells_module {
+            return Vec::new();
+        }
     }
     admissible.retain(|c| distance(c, recipe, all) == best);
     admissible
@@ -1611,6 +1622,76 @@ pub fn runtime_edges(order: &[Candidate]) -> HashMap<String, Vec<String>> {
         );
     }
     edges
+}
+
+/// One dependency resolution record emitted for EasyBuild parity checks.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ParityDepResolution {
+    /// Dependency section: `"runtime"` or `"build"`.
+    pub kind: &'static str,
+    /// Dependency package name.
+    pub name: String,
+    /// Requested version string.
+    pub version_req: String,
+    /// Optional versionsuffix constraint.
+    pub versionsuffix: Option<String>,
+    /// Resolved dependency toolchain name, or the tuple's own toolchain.
+    /// Empty when neither is known.
+    pub toolchain_name: String,
+    /// Resolved dependency toolchain version. Empty when [`Self::toolchain_name`] is.
+    pub toolchain_version: String,
+    /// Selected dependency module name (`Name/full_version`), if found.
+    pub resolved_module: Option<String>,
+    /// Whether the dependency is an EasyBuild external module. eb-stack
+    /// refuses a recipe that lists one (`EXTERNAL_MODULE` does not parse),
+    /// so every record it emits is an in-tree resolution and says so; the
+    /// comparator never has to guess it from the dependency's identity.
+    pub external_module: bool,
+}
+
+/// Pre-indexed candidate table for resolving dependencies across a tree.
+pub struct ParityTreeIndex<'a> {
+    all: &'a [Candidate],
+    by_name: HashMap<&'a str, Vec<&'a Candidate>>,
+}
+
+impl<'a> ParityTreeIndex<'a> {
+    /// Index `candidates` by package name once for repeated parity lookups.
+    pub fn new(candidates: &'a [Candidate]) -> Self {
+        Self {
+            all: candidates,
+            by_name: index_by_name(candidates),
+        }
+    }
+
+    /// Resolve every runtime and build dependency of `candidate` at its
+    /// nearest toolchain hierarchy level.
+    pub fn resolve_candidate_deps(&self, candidate: &Candidate) -> Vec<ParityDepResolution> {
+        let mut out =
+            Vec::with_capacity(candidate.dependencies.len() + candidate.builddependencies.len());
+        for (kind, deps) in [
+            ("runtime", &candidate.dependencies),
+            ("build", &candidate.builddependencies),
+        ] {
+            for dep in deps {
+                let matched = resolve_dep(&self.by_name, candidate, dep, Choice::Newest, self.all);
+                let toolchain = matched
+                    .map(|found| &found.toolchain)
+                    .or(dep.toolchain.as_ref());
+                out.push(ParityDepResolution {
+                    kind,
+                    name: dep.name.clone(),
+                    version_req: dep.version_req.clone(),
+                    versionsuffix: dep.versionsuffix.clone(),
+                    toolchain_name: toolchain.map(|tc| tc.name.clone()).unwrap_or_default(),
+                    toolchain_version: toolchain.map(|tc| tc.version.clone()).unwrap_or_default(),
+                    resolved_module: matched.map(|found| module_name(&ModuleKey::of(found))),
+                    external_module: false,
+                });
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]

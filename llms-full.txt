@@ -33,10 +33,10 @@ This file is the manual in one document. The short index is llms.txt.
   Site administrators building a stack start with
   [Installation](https://eb-stack.rgoswami.me/install.html.md) and [Get started](https://eb-stack.rgoswami.me/get-started.html.md),
   then the how-to guides in the sidebar (annual bump, new package, shard,
-  campaign repair). The GitHub release is 0.9.1, with archives for Linux
+  campaign repair). The GitHub release is 0.10.0, with archives for Linux
   (x86-64, aarch64), macOS, and Windows. `cargo install eb_stack --locked`
-  builds that same 0.9.1 from crates.io. `eb-stack --version` prints
-  `eb-stack 0.9.1`.
+  builds that same 0.10.0 from crates.io. `eb-stack --version` prints
+  `eb-stack 0.10.0`.
 
   Contributors start at [Contributing](https://eb-stack.rgoswami.me/contributing.html.md): Rust 1.90,
   `cargo test --locked`, and the Org-to-Sphinx build. The generated Rust API
@@ -101,13 +101,13 @@ pixi run -e docs docbld
 # Get started
 
 This path is for a site administrator. It uses a checkout of the
-repository and `eb-stack` 0.9.1 on `PATH`. The fixtures in the checkout
+repository and `eb-stack` 0.10.0 on `PATH`. The fixtures in the checkout
 are the inputs. [Installation](https://eb-stack.rgoswami.me/install.html.md) is how the binary
 gets onto `PATH`. A full EasyBuild campaign is the
 [tutorial](https://eb-stack.rgoswami.me/tutorial.html.md). People changing the tool start at
 [Contributing](https://eb-stack.rgoswami.me/contributing.html.md).
 
-The commands below were run with the 0.9.1 binary. `--version` prints
+The commands below were run with the 0.10.0 binary. `--version` prints
 the version the binary was built as.
 
 # Confirm the binary
@@ -117,7 +117,7 @@ eb-stack --version
 ```
 
 ```
-eb-stack 0.9.1
+eb-stack 0.10.0
 ```
 
 # Inspect a conda-forge recipe
@@ -215,8 +215,8 @@ The exit status is 78. Exit statuses for the rest of the CLI are in the
 
 # Installation
 
-`eb-stack` 0.9.1 is the crates.io package `eb_stack` and the GitHub
-release `v0.9.1`. The binary name is `eb-stack`. A release archive is a prebuilt binary. Building from a checkout, or
+`eb-stack` 0.10.0 is the crates.io package `eb_stack` and the GitHub
+release `v0.10.0`. The binary name is `eb-stack`. A release archive is a prebuilt binary. Building from a checkout, or
 `cargo install eb_stack --locked`, needs Rust 1.90 or newer: that floor is `rust-version` in
 the root `Cargo.toml`. `rustup toolchain install stable` provides a
 new enough compiler.
@@ -233,8 +233,8 @@ hosts with different glibc releases. The GNU Linux archive remains available
 for hosts whose glibc satisfies its linkage requirements.
 
 ```bash
-curl -fsSL -O https://github.com/stackhands/eb-stack/releases/download/v0.9.1/eb_stack-x86_64-unknown-linux-musl.tar.xz
-curl -fsSL -O https://github.com/stackhands/eb-stack/releases/download/v0.9.1/eb_stack-x86_64-unknown-linux-musl.tar.xz.sha256
+curl -fsSL -O https://github.com/stackhands/eb-stack/releases/download/v0.10.0/eb_stack-x86_64-unknown-linux-musl.tar.xz
+curl -fsSL -O https://github.com/stackhands/eb-stack/releases/download/v0.10.0/eb_stack-x86_64-unknown-linux-musl.tar.xz.sha256
 sha256sum -c eb_stack-x86_64-unknown-linux-musl.tar.xz.sha256
 tar -xf eb_stack-x86_64-unknown-linux-musl.tar.xz
 ```
@@ -252,18 +252,18 @@ The shell installer picks the archive for the host:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf \
-  https://github.com/stackhands/eb-stack/releases/download/v0.9.1/eb_stack-installer.sh \
+  https://github.com/stackhands/eb-stack/releases/download/v0.10.0/eb_stack-installer.sh \
   | sh
 eb-stack --version
 ```
 
-The script prints `downloading eb_stack 0.9.1` and the target triple,
+The script prints `downloading eb_stack 0.10.0` and the target triple,
 then `installing to` the Cargo bin directory (`$CARGO_HOME/bin`, or
 ~`/.cargo/bin` when `CARGO_HOME` is unset), then `everything's installed!`.
 `eb-stack --version` prints:
 
 ```
-eb-stack 0.9.1
+eb-stack 0.10.0
 ```
 
 Add that bin directory to `PATH` when it is absent from the shell's `PATH`.
@@ -274,8 +274,8 @@ The checksum file from the release is a `sha256sum` line. The archive
 contains `eb-stack`, `LICENSE`, `README.md`, and `CHANGELOG.md`.
 
 ```bash
-curl -fsSL -O https://github.com/stackhands/eb-stack/releases/download/v0.9.1/eb_stack-x86_64-unknown-linux-gnu.tar.xz
-curl -fsSL -O https://github.com/stackhands/eb-stack/releases/download/v0.9.1/eb_stack-x86_64-unknown-linux-gnu.tar.xz.sha256
+curl -fsSL -O https://github.com/stackhands/eb-stack/releases/download/v0.10.0/eb_stack-x86_64-unknown-linux-gnu.tar.xz
+curl -fsSL -O https://github.com/stackhands/eb-stack/releases/download/v0.10.0/eb_stack-x86_64-unknown-linux-gnu.tar.xz.sha256
 sha256sum -c eb_stack-x86_64-unknown-linux-gnu.tar.xz.sha256
 tar -xJf eb_stack-x86_64-unknown-linux-gnu.tar.xz
 ./eb_stack-x86_64-unknown-linux-gnu/eb-stack --version
@@ -283,7 +283,7 @@ tar -xJf eb_stack-x86_64-unknown-linux-gnu.tar.xz
 
 ```
 eb_stack-x86_64-unknown-linux-gnu.tar.xz: OK
-eb-stack 0.9.1
+eb-stack 0.10.0
 ```
 
 The checksum file records the SHA-256 of the archive for the selected release.
@@ -299,7 +299,7 @@ that directory to the user `Path`.
 
 ```bash
 curl -fsSL -o eb_stack-x86_64-pc-windows-msvc.zip \
-  https://github.com/stackhands/eb-stack/releases/download/v0.9.1/eb_stack-x86_64-pc-windows-msvc.zip
+  https://github.com/stackhands/eb-stack/releases/download/v0.10.0/eb_stack-x86_64-pc-windows-msvc.zip
 unzip -l eb_stack-x86_64-pc-windows-msvc.zip
 ```
 
@@ -322,8 +322,8 @@ cargo install eb_stack --locked
 eb-stack --version
 ```
 
-`cargo install` builds the 0.9.1 crate. The resulting `eb-stack --version`
-prints `eb-stack 0.9.1`, the same string as the GitHub release binary.
+`cargo install` builds the 0.10.0 crate. The resulting `eb-stack --version`
+prints `eb-stack 0.10.0`, the same string as the GitHub release binary.
 `cargo binstall` is a separate program. Stock Cargo on this host
 answers:
 
@@ -348,7 +348,7 @@ eb-stack --version
 A release build of this tree prints:
 
 ```
-eb-stack 0.9.1
+eb-stack 0.10.0
 ```
 
 `=`/.local/bin` has to be on `PATH`. The test suite is `cargo test
@@ -688,7 +688,7 @@ eb-stack campaign run \
   --state /tmp/eb-stack/bundles/gromacs-2024a.campaign.json
 ```
 
-Hermes owns the retry loop. OMP workers claim findings and repair according to
+The lead owns the retry loop. Workers claim findings and repair according to
 class:
 
 | Class | Repair surface |
@@ -1138,7 +1138,7 @@ Use a runtime-specific `EASYBUILD_INSTALLPATH`, `work_root`, and `tmp_root` so
 host-linked modules cannot leak into a container build. A shared
 `EASYBUILD_SOURCEPATH` is safe for source archives.
 
-# Run the Hermes/OMP repair loop
+# Run the lead/worker repair loop
 
 ```bash
 eb-stack campaign run \
@@ -1148,7 +1148,7 @@ eb-stack campaign run \
   --state /tmp/eb-stack/bundles/eon.campaign.json
 ```
 
-Hermes owns the campaign loop. OMP workers claim typed findings, repair the
+The lead owns the campaign loop. Workers claim typed findings, repair the
 manifest/profile/recipe/target layer appropriate to the class, record evidence,
 and rerun the campaign. Build compatibility claims are not proof: configure,
 compile, link, test, install, and sanity failures stay empirical findings until
@@ -1881,14 +1881,14 @@ directory.
 
 # Claim the finding
 
-Use a stable worker name. Claims prevent Hermes and OMP workers from applying
+Use a stable worker name. Claims prevent the lead and workers from applying
 different repairs to the same evidence:
 
 ```bash
 eb-stack campaign finding claim \
   --state /tmp/eb-stack/bundles/eon-repair.campaign.json \
   --id attempt:1:finding:1 \
-  --owner hermes
+  --owner lead
 ```
 
 The same owner may claim again safely. Another owner receives an ownership
@@ -1955,14 +1955,14 @@ every changed artifact:
 eb-stack campaign finding resolve \
   --state /tmp/eb-stack/bundles/eon-repair.campaign.json \
   --id attempt:1:finding:1 \
-  --owner hermes \
+  --owner lead \
   --action "point the EasyBuild command at the program the target image provides" \
   --evidence "target doctor easybuild check names the missing program" \
   --change examples/targets/local-podman.toml
 ```
 
 The resolution is an audit record. The finding status becomes `resolved`
-and the owner stays `hermes`.
+and the owner stays `lead`.
 
 # Retry the same state
 
@@ -6704,11 +6704,11 @@ Flags and exit status stay in the [command-line reference](https://eb-stack.rgos
   5.4.0, or 5.4.1, each tied to the fixture that page records. Those
   version strings are not substitutes for one another.
 
-- Hermes :: The campaign role that classifies findings, applies repairs,
+- Lead :: The campaign role that classifies findings, applies repairs,
   and retries through the requested claim. Not a program that must be
   installed beside `eb-stack`.
 
-- OMP :: On a campaign, an optional worker that claims one finding and
+- Worker :: On a campaign, an optional worker that claims one finding and
   records the repair. This is not the OpenMP runtime. OpenMP, written in
   full, is a toolchain feature on a recipe.
 
@@ -6798,6 +6798,8 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `ledger anchor` | Sign today's head and add it to a directory of immutable daily anchors |
 | `ledger verify-anchors` | Prove the chain of daily anchors against the log |
 | `ledger project` | Write per-package JSON and Markdown history from a log whose signed head covers every record |
+| `ledger ingest-bot` | Ingest an EESSI bot build tarball or directory into canonical `install` records |
+| `ledger move` | Record a module migration to a CVMFS repository with verified `moved_from` / `moved_to` links |
 | `mcp [--workspace]` | Serve each CLI workflow over stdio, including `pr-overlap`, `rebuild-set`, `component-reach`, and `easyblock-reach`, with recipe file tools rooted at `--workspace` |
 | `easyblock-reach` | Report easyconfigs and installed modules reached by an easyblock or framework change |
 
@@ -7218,9 +7220,11 @@ eb-stack stack order \
   [--hashes-out /tmp/hashes.txt]
 
 eb-stack stack easystack \
-  --lock /tmp/stack.lock.json \
+  (--lock /tmp/stack.lock.json | --build-list SITE.list...) \
+  [--route REPO] [--exclude-site-only] \
+  [--licensed NAME]... [--licensed-file NAMES.txt] \
   [--out stack.yml | --eessi-version 2026.06 --easybuild-version 5.4.1 \
-   --generation 2026.1 --out-dir SOFTWARE_LAYER] \
+   --generation 2026.1 [--repository software.eessi.io] --out-dir SOFTWARE_LAYER] \
   [--option FILE.eb:OPTION=VALUE]...
 
 eb-stack stack gap \
@@ -7241,6 +7245,7 @@ eb-stack stack provided \
   [--family-lock LOCK.json]... \
   [--allow NAME]... \
   [--licensed NAME]... [--licensed-file NAMES.txt] \
+  [--ledger LEDGER.jsonl] [--require-route] \
   [--format text|github|json] [--json] [--strict]
 
 eb-stack stack shadow \
@@ -8757,6 +8762,24 @@ eb-stack ledger verify-anchors \
 eb-stack ledger project \
   --log /ABS/ledger.jsonl --head /ABS/HEAD.json --public-key /ABS/KEY.pub \
   --out /ABS/history
+
+eb-stack ledger ingest-bot \
+  --log ledger/2026.06.jsonl --tarball ARTIFACT.tar.zst --stack 2026.06 \
+  [--meta ARTIFACT.meta.txt] [--target x86_64/amd/zen4] \
+  [--actor eessi-bot-software-layer] [--prefix /ABS/prefix] \
+  [--route native] [--reason TEXT] [--ts RFC3339] \
+  [--expect-head HEAD.json] [--key KEY.pem --head-out HEAD.json [--origin ORIGIN]] \
+  [--tiles DIR] [--json]
+
+eb-stack ledger move \
+  --log ledger/2026.06.jsonl --stack 2026.06 --target x86_64/amd/zen4 \
+  --module QuantumESPRESSO/7.5-foss-2026.1 --actor site-maintainer \
+  --location /ABS/dest/QuantumESPRESSO/7.5-foss-2026.1 \
+  [--from-location /ABS/site/QuantumESPRESSO/7.5-foss-2026.1] \
+  [--moved-from HEX64] [--moved-to HEX64] \
+  [--reason TEXT] [--route native] [--ts RFC3339] \
+  [--expect-head HEAD.json] [--key KEY.pem --head-out HEAD.json [--origin ORIGIN]] \
+  [--tiles DIR] [--json]
 ```
 
 A ledger is one append-only JSON Lines file per stack. Each line is one
@@ -9104,7 +9127,7 @@ plus sandboxed recipe and easyblock tools:
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`,
   `eb_ledger_find`, `eb_ledger_show`, `eb_ledger_verify`,
   `eb_ledger_backfill`, `eb_ledger_anchor`, `eb_ledger_verify_anchors`,
-  `eb_ledger_project`.
+  `eb_ledger_project`, `eb_ledger_ingest_bot`, `eb_ledger_move`.
 
 `eb_recipe_read`, `eb_recipe_list`, `eb_recipe_edit`, `eb_recipe_write`, and
 `eb_recipe_grep` resolve every path inside that root. A `..` component, an
@@ -9509,7 +9532,7 @@ absolute path there.
 
 # Tools
 
-The catalog has 65 tools. `tools/list` returns one tool for each CLI
+The catalog has 67 tools. `tools/list` returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. `mcp` publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The `text` field
@@ -9568,6 +9591,8 @@ name in the schema `tools/list` returns. The
 | `ledger anchor` | `eb_ledger_anchor` |
 | `ledger verify-anchors` | `eb_ledger_verify_anchors` |
 | `ledger project` | `eb_ledger_project` |
+| `ledger ingest-bot` | `eb_ledger_ingest_bot` |
+| `ledger move` | `eb_ledger_move` |
 | `easyblock-reach` | `eb_easyblock_reach` |
 | `pr-overlap` | `eb_pr_overlap` |
 | `rebuild-set` | `eb_rebuild_set` |
@@ -10209,11 +10234,11 @@ misspelled target names and missing layers without starting a build.
 
 A campaign turns a resolved package bundle into empirical build and binary
 evidence on one named target. The JSON state is durable, resumable, and the
-coordination surface for Hermes and OMP workers.
+coordination surface for the lead and workers.
 
-Hermes and OMP are role names rather than required orchestration software.
-Hermes is the single campaign owner that classifies findings, applies or
-coordinates repairs, and retries through the requested claim rung. OMP workers
+The lead and the workers are role names rather than required orchestration software.
+The lead is the single campaign owner that classifies findings, applies or
+coordinates repairs, and retries through the requested claim rung. Workers
 are optional concurrent participants; their only shared coordination surface
 is finding ownership in the campaign state.
 
@@ -10370,7 +10395,7 @@ Claim an open finding before changing state shared with another worker:
 eb-stack campaign finding claim \
   --state /tmp/campaign.json \
   --id attempt:2:finding:1 \
-  --owner omp-worker-1
+  --owner worker-1
 ```
 
 Claims are exclusive. Reclaiming with the same owner is idempotent; a different
@@ -10382,7 +10407,7 @@ Record the repair and its evidence:
 eb-stack campaign finding resolve \
   --state /tmp/campaign.json \
   --id attempt:2:finding:1 \
-  --owner omp-worker-1 \
+  --owner worker-1 \
   --action "corrected the container runtime environment" \
   --evidence "target doctor and the isolated command exit successfully" \
   --change examples/targets/site.example.toml
@@ -10408,7 +10433,7 @@ class-to-artifact troubleshooting table. The protocol is:
 8. Rerun the full campaign state until every requested recipe and verification
    command succeeds.
 
-Hermes owns this whole loop. OMP workers use finding ownership to divide
+The lead owns this whole loop. Workers use finding ownership to divide
 residual diagnosis without racing on the state file. The executable procedures
 are [new package](https://github.com/stackhands/eb-stack/blob/main/skills/new-package/SKILL.md)
 and [annual bump](https://github.com/stackhands/eb-stack/blob/main/skills/annual-bump/SKILL.md).
@@ -11647,8 +11672,8 @@ A campaign with no verification commands may establish **builds** but leaves
   configuration.
 - Empirical failures and repair evidence belong in campaign state.
 
-This structure lets Hermes own the build-evaluation loop without turning every
-failure into unstructured prompt text. OMP workers can coordinate by finding
+This structure lets the lead own the build-evaluation loop without turning every
+failure into unstructured prompt text. Workers can coordinate by finding
 class and ownership while preserving the exact command and evidence.
 
 # Architecture
@@ -11835,7 +11860,7 @@ compact evidence, typed findings, ownership, resolutions, and the three claims.
 Spawn, controller interruption, and exit failures are data, not lost control
 flow. They are classified as transport, executor, runtime, interrupted,
 checksum, patch, dependency, configure, compile, link, test, install, sanity,
-resource, timeout, or unknown findings. Hermes drives retries; OMP workers
+resource, timeout, or unknown findings. The lead drives retries; workers
 coordinate through claim/resolve operations.
 
 # API surface
@@ -12309,8 +12334,8 @@ EB_EASYCONFIGS="$EB_EASYCONFIGS" \
 
 Unresolved dependencies and unsatisfiable locked pins fail the planning
 command. Build-compatible claims that fail configure, compile, link, test,
-install, or sanity become typed campaign findings. Hermes owns the full repair
-loop; OMP workers claim findings, repair the evidence-supported layer, record
+install, or sanity become typed campaign findings. The lead owns the full repair
+loop; workers claim findings, repair the evidence-supported layer, record
 the resolution, and rerun the campaign.
 
 # Next steps
@@ -12797,7 +12822,7 @@ eb-stack --version
 ```
 
 ```text
-eb-stack 0.9.1
+eb-stack 0.10.0
 ```
 
 The how-tos name the flags for each command:
@@ -13748,7 +13773,7 @@ table. `reverse=0` again, for the same reason as the CMakeMake run.
 
 # The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 65 tools. `tools/list` prints
+The Model Context Protocol (MCP) catalog has 67 tools. `tools/list` prints
 their names:
 
 ```bash
@@ -13823,9 +13848,11 @@ eb_ledger_backfill
 eb_ledger_anchor
 eb_ledger_verify_anchors
 eb_ledger_project
+eb_ledger_ingest_bot
+eb_ledger_move
 ```
 
-That is 65 tools.
+That is 67 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 `eb_stack_sbom` reads the Cbc lock:
@@ -13931,7 +13958,7 @@ layer. Public files contain reusable package intent and target topology.
 
 # Releasing
 
-Version source of truth is `version` in root `Cargo.toml` (currently **0.9.1**).
+Version source of truth is `version` in root `Cargo.toml` (currently **0.10.0**).
 
 `cog bump` cuts a release, on a branch named `chore/release-X.Y.Z`. `cog.toml`
 runs `tools/release-prepare` before the bump commit: towncrier builds
@@ -13952,8 +13979,8 @@ to crates.io.
 
 # Changelog
 
-Cargo, CITATION, and Sphinx report **0.9.1**. The notes for every release
-since 0.3.0, 0.4.0 through 0.9.1, are the sections of
+Cargo, CITATION, and Sphinx report **0.10.0**. The notes for every release
+since 0.3.0, 0.4.0 through 0.10.0, are the sections of
 [CHANGELOG.md](https://github.com/stackhands/eb-stack/blob/main/CHANGELOG.md).
 
 The version-one design provides:

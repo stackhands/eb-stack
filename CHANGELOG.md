@@ -4,6 +4,48 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.10.0 - 2026-12-05
+
+### Added
+
+- `scripts/parity_audit.py --baseline` compares a run with a recorded set of expected mismatches, by recipe and field, and fails on any new or no-longer-occurring one; `--write-baseline` records it.
+- `stack provided` parses migration directives (`# keep: <id> <reason>`, `# route: <repo>`, `# blocker: <id> <reason>`, `# moved: <64-hex-id> [dest]`), preserves them across `stack sections`, verifies `# moved:` record ids against `--ledger`, and enforces explicit `# blocker:` routing on remaining site lines under `--require-route`. `stack easystack` accepts `--build-list`, `--repository`, `--route`, `--exclude-site-only`, `--licensed`, and `--licensed-file` to emit CVMFS repository easystacks directly from annotated build lists. `ledger ingest-bot` and `ledger move` (with `eb_ledger_ingest_bot` and `eb_ledger_move`) append canonical signed `install`, `retire`, and linked `move` records for bot tarballs and module migrations.
+
+### Fixed
+
+- Allow within_generation and candidate_matches_dep to resolve dependencies whose exact version string spells a toolchain-suffixed module identity on a SYSTEM recipe.
+- Compare parity-audit dependencies by name, version, and toolchain.
+- Decode easyblock class names with EasyBuild's own `decode_class_name`, so the parity audit targets recipes such as `FFTW.MPI` whose easyblock class name encodes punctuation.
+- Evaluate decidable predicates over parsed recipe variables in conditional easyconfig branches so conditional += dependencies such as cuQuantum in PennyLane are preserved.
+- Every `recipe parity-audit` dependency record now carries an `external_module` marker, and the parity comparator requires it. An external module that eb-stack resolves to an in-tree build is reported instead of matched by identity.
+- F-string fields holding an inline dict lookup or a quoted closing brace now parse, because field scanning balances nested braces and skips quoted strings.
+- Fail the parity audit when EasyBuild's `set_up_configuration` raises, instead of continuing on a partial configuration.
+- Fix `recipe check` rejecting a full toolchain-suffixed module version such as `5.3.0-GCCcore-13.3.0`. `build_order` already accepted it, and SYSTEM recipes like sentieon-genomics depend on it.
+- Leave external-module dependencies out of both sides of the parity audit.
+- Lock the parity audit's EasyBuild install, including the setuptools build backend, to exact versions with sha256 hashes and install it with `--require-hashes`.
+- Order gfbf before gompi when deriving foss toolchain hierarchies from the easyconfig tree to match EasyBuild get_toolchain_hierarchy and shipped foss fixtures.
+- Parity audits report a dependency whose toolchain is empty and a dependency only eb-stack resolves, instead of skipping them, and a real EasyBuild run covers a GCCcore dependency and an empty toolchain.
+- Pin the EasyBuild framework and easyblocks versions the parity audit installs.
+- Prepare targeted easyblocks as `eb --module-only --force` does, with `post_init` and the run-step templates, before the parity audit writes their modules.
+- Recognize SYSTEM toolchain and GCCcore-based compiler recipes in derive_hierarchy_by_walking for sparse trees without toolchain users, and resolve split version plus versionsuffix compiler definitions.
+- Reject bare module-version dependencies that resolve only at SYSTEM.
+- When an easyblock or easyconfig raises `SystemExit`, `scripts/parity_audit.py` records an EasyBuild error for that recipe. The audit then writes its report and exits non-zero, instead of stopping early with the easyblock's exit status.
+- `scripts/parity_audit.py` compares generated module loads without regard to order, since a recipe that gives its dependencies as a set gets them written in hash order.
+- `scripts/parity_audit.py` now runs the easyblock of every targeted recipe: it writes the module with `make_module_step(fake=True)` and compares the module name, module loads and `EBVERSION` with what eb-stack resolved. `--include-easyblocks` adds site easyblocks to discovery and to EasyBuild. A bare `python` run by an easyblock, as `PythonPackage` does, resolves to the audit's own interpreter.
+
+### Documentation
+
+- Campaign roles are named the lead and workers in the README, manual, skills and MCP tool text.
+
+### Changed
+
+- Add the reproducible EasyBuild parity audit script under scripts/ together with its generated-fixture integration test and hidden recipe parity-audit export subcommand.
+- Build the early ToolA parity comparator tests from the shared truth, stack and runner helpers.
+- CI audits a pinned easybuild-easyconfigs corpus (the v5.4.2 release commit, seed 20261120, 100 sampled recipes plus every targeted one) with `scripts/parity-audit-corpus.sh`, from a cached shallow fetch of that commit, and compares the result with `scripts/parity-audit-corpus-baseline.json`.
+- Exclude vendored parity fixtures from the site-name CI guard.
+- Raise the default parity audit sample to 2000 seeded recipes, and find the easyblocks that hook module naming, version templates or toolchains by parsing them.
+
+
 ## 0.9.1 - 2026-11-24
 
 ### Fixed
