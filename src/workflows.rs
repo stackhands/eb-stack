@@ -306,9 +306,9 @@ pub struct StackEasystackRequest {
     pub out: PathBuf,
     /// Per-easyconfig options, each `<file.eb>:<option>=<value>`.
     pub options: Vec<String>,
-    /// Optional `# route: <value>` filter when reading `build_lists`.
+    /// Optional ``# route: <value>`` filter when reading ``build_lists``.
     pub route: Option<String>,
-    /// Exclude site/GPFS-only entries (`# keep:`, `# route: gpfs|noarch`, `--installpath*`, `--hook*`).
+    /// Exclude site/GPFS-only entries (keep, gpfs/noarch routes, installpath, or hook flags).
     pub exclude_site_only: bool,
     /// Extra group-restricted package names to exclude when reading `build_lists`.
     pub licensed: Vec<String>,
@@ -353,9 +353,9 @@ pub struct StackEasystackEessiRequest {
     pub repository: String,
     /// Per-easyconfig options, each `<file.eb>:<option>=<value>`.
     pub options: Vec<String>,
-    /// Optional `# route: <value>` filter when reading `build_lists`.
+    /// Optional ``# route: <value>`` filter when reading ``build_lists``.
     pub route: Option<String>,
-    /// Exclude site/GPFS-only entries (`# keep:`, `# route: gpfs|noarch`, `--installpath*`, `--hook*`).
+    /// Exclude site/GPFS-only entries (keep, gpfs/noarch routes, installpath, or hook flags).
     pub exclude_site_only: bool,
     /// Extra group-restricted package names to exclude when reading `build_lists`.
     pub licensed: Vec<String>,
