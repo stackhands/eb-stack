@@ -438,7 +438,8 @@ recipe file tools.
 - `eb_repro_summary`;
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`, `eb_ledger_find`,
   `eb_ledger_show`, `eb_ledger_verify`, `eb_ledger_backfill`,
-  `eb_ledger_anchor`, `eb_ledger_verify_anchors`, `eb_ledger_project`.
+  `eb_ledger_anchor`, `eb_ledger_verify_anchors`, `eb_ledger_project`,
+  `eb_ledger_ingest_bot`, `eb_ledger_move`.
 
 `eb_recipe_edit` replaces an exact string and does not write a repeated match
 unless `replace_all` is set. `eb_recipe_check` requires at least one

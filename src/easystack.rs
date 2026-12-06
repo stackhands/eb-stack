@@ -290,7 +290,7 @@ pub struct FilenameToolchain {
 /// EasyBuild writes `<name>-<version>-<toolchain>-<toolchainversion><suffix>.eb`.
 /// The name ends before the first dash-separated part that opens with a digit.
 /// A version that does not open with one (`buildenv-default-foss-2025b.eb`,
-/// `OpenFOAM-v2506-foss-2025a.eb`) is the part right before the toolchain.
+/// `OpenFOAM-rel2506-foss-2025a.eb`) is the part right before the toolchain.
 pub fn filename_toolchain(file: &str) -> Option<FilenameToolchain> {
     let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
     let stem = base.strip_suffix(".eb").unwrap_or(base);
@@ -316,12 +316,28 @@ pub fn filename_toolchain(file: &str) -> Option<FilenameToolchain> {
 }
 
 impl EessiLayout {
-    /// The easystack path, relative to the software-layer root, for one easyconfig.
+    /// The easystack path, relative to the software-layer root, for one easyconfig
+    /// under `easystacks/software.eessi.io/<version>/`.
     ///
     /// Errors when the file names a toolchain outside this generation: placing
     /// it would put a 2025b recipe into a 2026.1 file.
     pub fn path_for(&self, file: &str) -> Result<String, String> {
-        let base = format!("easystacks/software.eessi.io/{}", self.eessi_version);
+        self.path_for_repository(file, "software.eessi.io")
+    }
+
+    /// The easystack path, relative to the software-layer root, for one easyconfig
+    /// under `easystacks/<repository>/<version>/` (for example `software.example.org` or
+    /// `software.eessi.io`).
+    pub fn path_for_repository(&self, file: &str, repository: &str) -> Result<String, String> {
+        let repo = {
+            let trimmed = repository.trim().trim_matches('/');
+            if trimmed.is_empty() {
+                "software.eessi.io"
+            } else {
+                trimmed
+            }
+        };
+        let base = format!("easystacks/{repo}/{}", self.eessi_version);
         let sub = if file.contains("-CUDA-") {
             "accel/nvidia/"
         } else {
@@ -358,13 +374,24 @@ pub fn eessi_easystacks(
     options: &EasystackOptions,
     layout: &EessiLayout,
 ) -> Result<BTreeMap<String, String>, String> {
+    eessi_easystacks_for_repository(paths, options, layout, "software.eessi.io")
+}
+
+/// Split easyconfig paths into easystack files under `easystacks/<repository>/<version>/`,
+/// keeping the given order inside each file.
+pub fn eessi_easystacks_for_repository(
+    paths: &[&str],
+    options: &EasystackOptions,
+    layout: &EessiLayout,
+    repository: &str,
+) -> Result<BTreeMap<String, String>, String> {
     let mut grouped: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for path in paths {
         let Some(file) = easyconfig_filename(path) else {
             continue;
         };
         grouped
-            .entry(layout.path_for(&file)?)
+            .entry(layout.path_for_repository(&file, repository)?)
             .or_default()
             .push(path);
     }
@@ -372,6 +399,83 @@ pub fn eessi_easystacks(
         .into_iter()
         .map(|(target, files)| (target, easystack_from_paths(&files, options)))
         .collect())
+}
+
+/// Filter and option-extraction rules when converting a Jenkins build list
+/// directly into an EasyBuild easystack (`stack easystack --build-list`).
+#[derive(Debug, Clone, Default)]
+pub struct BuildListEasystackFilter {
+    /// Optional `# route: <value>` filter (`"cvmfs"`, `"eessi"`, `"software.example.org"`, `"software.eessi.io"`).
+    /// When set, only active lines whose `# route:` matches are included.
+    pub route: Option<String>,
+    /// Exclude lines that are site/GPFS-only (`# keep:`, `# route: gpfs`, `# route: noarch`,
+    /// `--installpath*`, `--hook*`, local `--include-easyblocks`).
+    pub exclude_site_only: bool,
+    /// Group-restricted package names (lowercased) to exclude from the easystack.
+    pub licensed: std::collections::BTreeSet<String>,
+}
+
+fn canonical_route(route: &str) -> String {
+    match route.trim().to_ascii_lowercase().as_str() {
+        "eessi" | "software.eessi.io" => "eessi".to_string(),
+        "gpfs" => "gpfs".to_string(),
+        "noarch" => "noarch".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Read a Jenkins build list and extract `(easyconfig_files, easystack_options)`
+/// ready for [`easystack_from_paths`] or [`eessi_easystacks_for_repository`].
+///
+/// Per-line EasyBuild flags (`--from-commit`, `--from-pr`,
+/// `--include-easyblocks-from-commit`, `--include-easyblocks-from-pr`,
+/// `--accept-eula-for`, `--cuda-sanity-check-accept-missing-ptx`, `--try-*`,
+/// `--filter-deps`, ...) are preserved under `options:`; Jenkins pipeline
+/// flags (`--include-systems`, `--exclude-systems`, `--rebuild`, `-f`, `--force`,
+/// `--installpath*`, `--hook*`, `--include-easyblocks`) are stripped.
+pub fn build_list_to_easystack_inputs(
+    text: &str,
+    filter: &BuildListEasystackFilter,
+) -> (Vec<String>, EasystackOptions) {
+    let (entries, _) = crate::jenkins::parse_annotated_build_list(text);
+    let mut paths = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut options = EasystackOptions::new();
+    let wanted_route = filter.route.as_deref().map(canonical_route);
+
+    for entry in entries.into_iter().filter(|e| !e.commented) {
+        let Some(filename) = easyconfig_filename(&entry.file) else {
+            continue;
+        };
+        if let Some(pkg) = crate::gap::software_name(&filename) {
+            if filter.licensed.contains(&pkg.to_lowercase()) {
+                continue;
+            }
+        }
+        let entry_route = entry.route.as_deref().map(canonical_route);
+        if let Some(wanted) = &wanted_route {
+            if entry_route.as_deref() != Some(wanted.as_str()) {
+                continue;
+            }
+        }
+        if filter.exclude_site_only {
+            let route_site_only = matches!(entry_route.as_deref(), Some("gpfs" | "noarch"));
+            if entry.keep.is_some()
+                || route_site_only
+                || crate::jenkins::has_site_only_flags(&entry.flags)
+            {
+                continue;
+            }
+        }
+        let line_opts = crate::jenkins::easystack_options_from_flags(&entry.flags);
+        if !line_opts.is_empty() {
+            options.entry(filename).or_default().extend(line_opts);
+        }
+        if seen.insert(entry.file.clone()) {
+            paths.push(entry.file);
+        }
+    }
+    (paths, options)
 }
 
 #[cfg(test)]
@@ -451,8 +555,8 @@ mod tests {
             owned("buildenv", "default", "foss-2025b")
         );
         assert_eq!(
-            split("OpenFOAM-v2506-foss-2025a.eb"),
-            owned("OpenFOAM", "v2506", "foss-2025a")
+            split("OpenFOAM-rel2506-foss-2025a.eb"),
+            owned("OpenFOAM", "rel2506", "foss-2025a")
         );
         assert_eq!(split("Julia-1.13.2.eb"), None);
         assert_eq!(split("Maven-3.9.11-Java-21.eb"), None);
@@ -643,5 +747,31 @@ mod lock_tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn build_list_to_easystack_inputs_preserves_eb_flags_and_filters_site_only() {
+        let text = "\
+# route: cvmfs
+QuantumESPRESSO-7.5-foss-2026.1.eb --from-commit=953321cef7def8a07ac690c9c528ce859f3e9702 --include-systems=x86_64
+# keep: SITE-100 custom site hook
+OpenMPI-5.0.10-GCC-15.2.0.eb --hooks=/opt/site/hooks/mpi.py --include-systems=x86_64
+# route: cvmfs
+VASP-6.5.1-foss-2026.1.eb --include-systems=x86_64
+# route: eessi
+FFTW-3.3.10-gompi-2026.1.eb --include-systems=x86_64
+";
+        let filter = BuildListEasystackFilter {
+            route: Some("cvmfs".into()),
+            exclude_site_only: true,
+            licensed: ["vasp".to_string()].into_iter().collect(),
+        };
+        let (paths, opts) = build_list_to_easystack_inputs(text, &filter);
+        assert_eq!(paths, vec!["QuantumESPRESSO-7.5-foss-2026.1.eb"]);
+        assert_eq!(
+            opts["QuantumESPRESSO-7.5-foss-2026.1.eb"]["from-commit"],
+            "953321cef7def8a07ac690c9c528ce859f3e9702"
+        );
+        assert!(!opts["QuantumESPRESSO-7.5-foss-2026.1.eb"].contains_key("include-systems"));
     }
 }

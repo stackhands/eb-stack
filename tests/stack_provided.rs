@@ -217,3 +217,162 @@ code-server-4.99.0-GCCcore-15.2.0.eb
     assert!(stdout.contains("title=toolchain::"), "{stdout}");
     assert!(stderr.contains("group-restricted"), "{stderr}");
 }
+
+#[test]
+fn migration_annotations_easystack_from_build_list_and_ledger_move_roundtrip() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = dir.path().join("records.ndjson");
+    let bot_dir = dir.path().join("bot-unpacked");
+    let mod_dir =
+        bot_dir.join("2026.06/software/linux/x86_64/amd/zen4/modules/all/QuantumESPRESSO");
+    let eb_dir = bot_dir.join(
+        "2026.06/software/linux/x86_64/amd/zen4/software/QuantumESPRESSO/7.5-foss-2026.1/easybuild",
+    );
+    std::fs::create_dir_all(&mod_dir).unwrap();
+    std::fs::create_dir_all(&eb_dir).unwrap();
+    std::fs::write(
+        mod_dir.join("7.5-foss-2026.1.lua"),
+        "whatis('QuantumESPRESSO 7.5')\n",
+    )
+    .unwrap();
+    std::fs::write(
+        eb_dir.join("QuantumESPRESSO-7.5-foss-2026.1.eb"),
+        "name = 'QuantumESPRESSO'\nversion = '7.5'\n",
+    )
+    .unwrap();
+
+    let ingest = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .current_dir(root())
+        .args(["ledger", "ingest-bot", "--log"])
+        .arg(&log)
+        .arg("--tarball")
+        .arg(&bot_dir)
+        .args([
+            "--stack",
+            "2026.06",
+            "--prefix",
+            "/cvmfs/software.example.org",
+            "--json",
+        ])
+        .output()
+        .expect("ledger ingest-bot");
+    assert!(
+        ingest.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ingest.stdout),
+        String::from_utf8_lossy(&ingest.stderr)
+    );
+    let ingested_json: serde_json::Value = serde_json::from_slice(&ingest.stdout).unwrap();
+    let install_id = ingested_json[0]["id"].as_str().unwrap().to_string();
+
+    let moved = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .current_dir(root())
+        .args(["ledger", "move", "--log"])
+        .arg(&log)
+        .args([
+            "--stack",
+            "2026.06",
+            "--target",
+            "x86_64/amd/zen4",
+            "--module",
+            "QuantumESPRESSO/7.5-foss-2026.1",
+            "--actor",
+            "site-maintainer",
+            "--from-location",
+            "/opt/site/RHEL9/EB_production/2026/software/QuantumESPRESSO/7.5-foss-2026.1",
+            "--location",
+            "/cvmfs/software.example.org/2026.06/software/linux/x86_64/amd/zen4/software/QuantumESPRESSO/7.5-foss-2026.1",
+            "--moved-to",
+        ])
+        .arg(&install_id)
+        .arg("--json")
+        .output()
+        .expect("ledger move");
+    assert!(
+        moved.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&moved.stdout),
+        String::from_utf8_lossy(&moved.stderr)
+    );
+    let moved_json: serde_json::Value = serde_json::from_slice(&moved.stdout).unwrap();
+    let move_id = moved_json[1]["id"].as_str().unwrap().to_string();
+
+    let list = dir.path().join("site.list");
+    std::fs::write(
+        &list,
+        format!(
+            "# keep: ISSUE-100 site-tuned GROMACS variant\n\
+GROMACS-2026.0-foss-2026.1.eb\n\
+# route: surf\n\
+# blocker: PR-200 waiting on Stratum 0 merge\n\
+code-server-4.99.0-GCCcore-15.2.0.eb --from-commit=953321cef7def8a07ac690c9c528ce859f3e9702 --include-systems=x86_64\n\
+# route: gpfs\n\
+VASP-6.4.3-foss-2026.1.eb --include-systems=x86_64\n\
+# moved: {move_id} software.example.org\n\
+# QuantumESPRESSO-7.5-foss-2026.1.eb --include-systems=x86_64\n"
+        ),
+    )
+    .unwrap();
+
+    let provided = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .current_dir(root())
+        .args(["stack", "provided", "--build-list"])
+        .arg(&list)
+        .arg("--baseline-lock")
+        .arg(root().join("tests/provided_fixtures/baseline.lock.json"))
+        .arg("--licensed")
+        .arg("VASP")
+        .arg("--ledger")
+        .arg(&log)
+        .arg("--require-route")
+        .output()
+        .expect("stack provided");
+    let stdout = String::from_utf8(provided.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&provided.stderr);
+    assert!(provided.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("kept=1 moved=1 annotations=0"), "{stdout}");
+
+    let easystack_dir = dir.path().join("software-layer");
+    let es = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .current_dir(root())
+        .args(["stack", "easystack", "--build-list"])
+        .arg(&list)
+        .args([
+            "--route",
+            "surf",
+            "--exclude-site-only",
+            "--licensed",
+            "VASP",
+            "--eessi-version",
+            "2026.06",
+            "--easybuild-version",
+            "5.4.1",
+            "--generation",
+            "2026.1",
+            "--repository",
+            "software.example.org",
+            "--out-dir",
+        ])
+        .arg(&easystack_dir)
+        .output()
+        .expect("stack easystack");
+    assert!(
+        es.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&es.stdout),
+        String::from_utf8_lossy(&es.stderr)
+    );
+    let written = easystack_dir
+        .join("easystacks/software.example.org/2026.06/eessi-2026.06-eb-5.4.1-2026.1.yml");
+    let yaml = std::fs::read_to_string(&written).expect("read easystack");
+    assert!(
+        yaml.contains("code-server-4.99.0-GCCcore-15.2.0.eb:"),
+        "{yaml}"
+    );
+    assert!(
+        yaml.contains("from-commit: 953321cef7def8a07ac690c9c528ce859f3e9702"),
+        "{yaml}"
+    );
+    assert!(!yaml.contains("VASP"), "{yaml}");
+    assert!(!yaml.contains("GROMACS"), "{yaml}");
+}

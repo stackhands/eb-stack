@@ -6798,6 +6798,8 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `ledger anchor` | Sign today's head and add it to a directory of immutable daily anchors |
 | `ledger verify-anchors` | Prove the chain of daily anchors against the log |
 | `ledger project` | Write per-package JSON and Markdown history from a log whose signed head covers every record |
+| `ledger ingest-bot` | Ingest an EESSI bot build tarball or directory into canonical `install` records |
+| `ledger move` | Record a module migration to a CVMFS repository with verified `moved_from` / `moved_to` links |
 | `mcp [--workspace]` | Serve each CLI workflow over stdio, including `pr-overlap`, `rebuild-set`, `component-reach`, and `easyblock-reach`, with recipe file tools rooted at `--workspace` |
 | `easyblock-reach` | Report easyconfigs and installed modules reached by an easyblock or framework change |
 
@@ -7218,9 +7220,11 @@ eb-stack stack order \
   [--hashes-out /tmp/hashes.txt]
 
 eb-stack stack easystack \
-  --lock /tmp/stack.lock.json \
+  (--lock /tmp/stack.lock.json | --build-list SITE.list...) \
+  [--route REPO] [--exclude-site-only] \
+  [--licensed NAME]... [--licensed-file NAMES.txt] \
   [--out stack.yml | --eessi-version 2026.06 --easybuild-version 5.4.1 \
-   --generation 2026.1 --out-dir SOFTWARE_LAYER] \
+   --generation 2026.1 [--repository software.eessi.io] --out-dir SOFTWARE_LAYER] \
   [--option FILE.eb:OPTION=VALUE]...
 
 eb-stack stack gap \
@@ -7241,6 +7245,7 @@ eb-stack stack provided \
   [--family-lock LOCK.json]... \
   [--allow NAME]... \
   [--licensed NAME]... [--licensed-file NAMES.txt] \
+  [--ledger LEDGER.jsonl] [--require-route] \
   [--format text|github|json] [--json] [--strict]
 
 eb-stack stack shadow \
@@ -8757,6 +8762,24 @@ eb-stack ledger verify-anchors \
 eb-stack ledger project \
   --log /ABS/ledger.jsonl --head /ABS/HEAD.json --public-key /ABS/KEY.pub \
   --out /ABS/history
+
+eb-stack ledger ingest-bot \
+  --log ledger/2026.06.jsonl --tarball ARTIFACT.tar.zst --stack 2026.06 \
+  [--meta ARTIFACT.meta.txt] [--target x86_64/amd/zen4] \
+  [--actor eessi-bot-software-layer] [--prefix /ABS/prefix] \
+  [--route native] [--reason TEXT] [--ts RFC3339] \
+  [--expect-head HEAD.json] [--key KEY.pem --head-out HEAD.json [--origin ORIGIN]] \
+  [--tiles DIR] [--json]
+
+eb-stack ledger move \
+  --log ledger/2026.06.jsonl --stack 2026.06 --target x86_64/amd/zen4 \
+  --module QuantumESPRESSO/7.5-foss-2026.1 --actor site-maintainer \
+  --location /ABS/dest/QuantumESPRESSO/7.5-foss-2026.1 \
+  [--from-location /ABS/site/QuantumESPRESSO/7.5-foss-2026.1] \
+  [--moved-from HEX64] [--moved-to HEX64] \
+  [--reason TEXT] [--route native] [--ts RFC3339] \
+  [--expect-head HEAD.json] [--key KEY.pem --head-out HEAD.json [--origin ORIGIN]] \
+  [--tiles DIR] [--json]
 ```
 
 A ledger is one append-only JSON Lines file per stack. Each line is one
@@ -9104,7 +9127,7 @@ plus sandboxed recipe and easyblock tools:
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`,
   `eb_ledger_find`, `eb_ledger_show`, `eb_ledger_verify`,
   `eb_ledger_backfill`, `eb_ledger_anchor`, `eb_ledger_verify_anchors`,
-  `eb_ledger_project`.
+  `eb_ledger_project`, `eb_ledger_ingest_bot`, `eb_ledger_move`.
 
 `eb_recipe_read`, `eb_recipe_list`, `eb_recipe_edit`, `eb_recipe_write`, and
 `eb_recipe_grep` resolve every path inside that root. A `..` component, an
@@ -9509,7 +9532,7 @@ absolute path there.
 
 # Tools
 
-The catalog has 65 tools. `tools/list` returns one tool for each CLI
+The catalog has 67 tools. `tools/list` returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. `mcp` publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The `text` field
@@ -9568,6 +9591,8 @@ name in the schema `tools/list` returns. The
 | `ledger anchor` | `eb_ledger_anchor` |
 | `ledger verify-anchors` | `eb_ledger_verify_anchors` |
 | `ledger project` | `eb_ledger_project` |
+| `ledger ingest-bot` | `eb_ledger_ingest_bot` |
+| `ledger move` | `eb_ledger_move` |
 | `easyblock-reach` | `eb_easyblock_reach` |
 | `pr-overlap` | `eb_pr_overlap` |
 | `rebuild-set` | `eb_rebuild_set` |
@@ -13748,7 +13773,7 @@ table. `reverse=0` again, for the same reason as the CMakeMake run.
 
 # The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 65 tools. `tools/list` prints
+The Model Context Protocol (MCP) catalog has 67 tools. `tools/list` prints
 their names:
 
 ```bash
@@ -13823,9 +13848,11 @@ eb_ledger_backfill
 eb_ledger_anchor
 eb_ledger_verify_anchors
 eb_ledger_project
+eb_ledger_ingest_bot
+eb_ledger_move
 ```
 
-That is 65 tools.
+That is 67 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 `eb_stack_sbom` reads the Cbc lock:

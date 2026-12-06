@@ -11,10 +11,7 @@ use crate::eb_easyblock::{charmap_document, encode_class_name};
 use crate::eb_engine_export::{hierarchy_table, resolve_templates, template_spec};
 use crate::jenkins;
 use crate::repro_report::{self, ReproRatchet};
-use crate::{
-    filter_deps, input_hashes, lock_to_easystack, parse_easyconfig_trees, write_text, ModuleKey,
-    StackLock,
-};
+use crate::{filter_deps, input_hashes, parse_easyconfig_trees, write_text, ModuleKey, StackLock};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -301,12 +298,22 @@ fn installed_module_names(paths: &[PathBuf]) -> Result<BTreeSet<String>> {
 
 /// Arguments for `stack easystack`.
 pub struct StackEasystackRequest {
-    /// Stack lock JSON written by `stack solve`.
-    pub lock: PathBuf,
+    /// Stack lock JSON written by `stack solve` (mutually exclusive with `build_lists`).
+    pub lock: Option<PathBuf>,
+    /// Jenkins build lists to convert directly into an easystack.
+    pub build_lists: Vec<PathBuf>,
     /// Easystack YAML to write.
     pub out: PathBuf,
     /// Per-easyconfig options, each `<file.eb>:<option>=<value>`.
     pub options: Vec<String>,
+    /// Optional `# route: <value>` filter when reading `build_lists`.
+    pub route: Option<String>,
+    /// Exclude site/GPFS-only entries (`# keep:`, `# route: gpfs|noarch`, `--installpath*`, `--hook*`).
+    pub exclude_site_only: bool,
+    /// Extra group-restricted package names to exclude when reading `build_lists`.
+    pub licensed: Vec<String>,
+    /// File of group-restricted package names to exclude when reading `build_lists`.
+    pub licensed_file: Option<PathBuf>,
 }
 
 /// What `stack easystack` wrote and printed.
@@ -317,7 +324,7 @@ pub struct StackEasystackReport {
     pub out: PathBuf,
     /// YAML entries written.
     pub entries: usize,
-    /// Packages in the lock.
+    /// Packages in the lock or build list.
     pub packages: usize,
 }
 
@@ -330,8 +337,10 @@ pub fn read_lock(path: &Path) -> Result<StackLock> {
 
 /// Arguments for `stack easystack --eessi-version`.
 pub struct StackEasystackEessiRequest {
-    /// Stack lock JSON written by `stack solve`.
-    pub lock: PathBuf,
+    /// Stack lock JSON written by `stack solve` (mutually exclusive with `build_lists`).
+    pub lock: Option<PathBuf>,
+    /// Jenkins build lists to convert directly into repository easystacks.
+    pub build_lists: Vec<PathBuf>,
     /// Software-layer root the easystack files are written under.
     pub out_dir: PathBuf,
     /// EESSI version, `2026.06`.
@@ -340,16 +349,109 @@ pub struct StackEasystackEessiRequest {
     pub easybuild_version: String,
     /// Toolchain generation, `2026.1`.
     pub generation: String,
+    /// CVMFS repository directory under `easystacks/` (`software.eessi.io`, `software.example.org`).
+    pub repository: String,
     /// Per-easyconfig options, each `<file.eb>:<option>=<value>`.
     pub options: Vec<String>,
+    /// Optional `# route: <value>` filter when reading `build_lists`.
+    pub route: Option<String>,
+    /// Exclude site/GPFS-only entries (`# keep:`, `# route: gpfs|noarch`, `--installpath*`, `--hook*`).
+    pub exclude_site_only: bool,
+    /// Extra group-restricted package names to exclude when reading `build_lists`.
+    pub licensed: Vec<String>,
+    /// File of group-restricted package names to exclude when reading `build_lists`.
+    pub licensed_file: Option<PathBuf>,
 }
 
-/// Write the lock as EESSI software-layer easystacks: one file per EasyBuild
-/// release and generation, `001-system` for toolchain-free recipes, and
+fn load_licensed_names(file: Option<&Path>, extra: &[String]) -> Result<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    if let Some(path) = file {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("--licensed-file {}", path.display()))?;
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or(line).trim();
+            if let Some(name) = line.split_whitespace().next().filter(|n| !n.is_empty()) {
+                out.insert(name.to_lowercase());
+            }
+        }
+    }
+    for name in extra {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            out.insert(trimmed.to_lowercase());
+        }
+    }
+    Ok(out)
+}
+
+fn easystack_inputs(
+    lock: Option<&Path>,
+    build_lists: &[PathBuf],
+    options: &[String],
+    route: Option<&str>,
+    exclude_site_only: bool,
+    licensed: &[String],
+    licensed_file: Option<&Path>,
+) -> Result<(Vec<String>, EasystackOptions, usize)> {
+    match (lock, build_lists.is_empty()) {
+        (None, true) => Err(usage("pass --lock or --build-list")),
+        (Some(_), false) => Err(usage("pass either --lock or --build-list, not both")),
+        (Some(lock_path), true) => {
+            let lock_doc = read_lock(lock_path)?;
+            let parsed = parse_easystack_options(options)?;
+            let paths = lock_doc
+                .packages
+                .iter()
+                .map(|p| p.easyconfig_path.clone())
+                .collect::<Vec<_>>();
+            let packages = lock_doc.packages.len();
+            Ok((paths, parsed, packages))
+        }
+        (None, false) => {
+            let licensed_set = load_licensed_names(licensed_file, licensed)?;
+            let filter = easystack::BuildListEasystackFilter {
+                route: route.map(str::to_string),
+                exclude_site_only,
+                licensed: licensed_set,
+            };
+            let mut all_paths = Vec::new();
+            let mut seen = BTreeSet::new();
+            let mut merged_opts = EasystackOptions::new();
+            for path in build_lists {
+                let text = std::fs::read_to_string(path)
+                    .with_context(|| format!("--build-list {}", path.display()))?;
+                let (paths, opts) = easystack::build_list_to_easystack_inputs(&text, &filter);
+                for p in paths {
+                    if seen.insert(p.clone()) {
+                        all_paths.push(p);
+                    }
+                }
+                for (file, file_opts) in opts {
+                    merged_opts.entry(file).or_default().extend(file_opts);
+                }
+            }
+            for (file, file_opts) in parse_easystack_options(options)? {
+                merged_opts.entry(file).or_default().extend(file_opts);
+            }
+            let packages = all_paths.len();
+            Ok((all_paths, merged_opts, packages))
+        }
+    }
+}
+
+/// Write the lock or build list as EESSI/site software-layer easystacks: one file per
+/// EasyBuild release and generation, `001-system` for toolchain-free recipes, and
 /// `accel/nvidia/` for CUDA builds.
 pub fn stack_easystack_eessi(request: &StackEasystackEessiRequest) -> Result<StackEasystackReport> {
-    let lock = read_lock(&request.lock)?;
-    let parsed = parse_easystack_options(&request.options)?;
+    let (paths, parsed, packages) = easystack_inputs(
+        request.lock.as_deref(),
+        &request.build_lists,
+        &request.options,
+        request.route.as_deref(),
+        request.exclude_site_only,
+        &request.licensed,
+        request.licensed_file.as_deref(),
+    )?;
     let parent = crate::domain::Toolchain {
         name: "foss".into(),
         version: request.generation.clone(),
@@ -368,12 +470,14 @@ pub fn stack_easystack_eessi(request: &StackEasystackEessiRequest) -> Result<Sta
         generation: request.generation.clone(),
         members,
     };
-    let paths: Vec<&str> = lock
-        .packages
-        .iter()
-        .map(|p| p.easyconfig_path.as_str())
-        .collect();
-    let files = easystack::eessi_easystacks(&paths, &parsed, &layout).map_err(usage)?;
+    let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let files = easystack::eessi_easystacks_for_repository(
+        &path_refs,
+        &parsed,
+        &layout,
+        &request.repository,
+    )
+    .map_err(usage)?;
     let mut stdout = String::new();
     let mut entries = 0;
     for (rel, yaml) in &files {
@@ -386,7 +490,6 @@ pub fn stack_easystack_eessi(request: &StackEasystackEessiRequest) -> Result<Sta
         entries += n;
         stdout.push_str(&format!("easystack={} entries={n}\n", path.display()));
     }
-    let packages = lock.packages.len();
     stdout.push_str(&format!(
         "files={} entries={entries} of={packages}\n",
         files.len()
@@ -420,30 +523,21 @@ fn parse_easystack_options(specs: &[String]) -> Result<EasystackOptions> {
     Ok(parsed)
 }
 
-/// Write the lock as an easystack, attaching each `--option`.
+/// Write the lock or build list as an easystack, attaching each `--option`.
 pub fn stack_easystack(request: &StackEasystackRequest) -> Result<StackEasystackReport> {
-    let lock = read_lock(&request.lock)?;
-    let mut parsed = EasystackOptions::new();
-    for spec in &request.options {
-        let (file, rest) = spec.split_once(':').ok_or_else(|| {
-            usage(format!(
-                "--option wants <file.eb>:<option>=<value>, got {spec}"
-            ))
-        })?;
-        let (key, value) = rest.split_once('=').ok_or_else(|| {
-            usage(format!(
-                "--option wants <file.eb>:<option>=<value>, got {spec}"
-            ))
-        })?;
-        parsed
-            .entry(file.to_string())
-            .or_default()
-            .insert(key.to_string(), value.to_string());
-    }
-    let yaml = lock_to_easystack(&lock, &parsed);
+    let (paths, parsed, packages) = easystack_inputs(
+        request.lock.as_deref(),
+        &request.build_lists,
+        &request.options,
+        request.route.as_deref(),
+        request.exclude_site_only,
+        &request.licensed,
+        request.licensed_file.as_deref(),
+    )?;
+    let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let yaml = easystack::easystack_from_paths(&path_refs, &parsed);
     std::fs::write(&request.out, &yaml)?;
     let entries = yaml.lines().filter(|line| line.starts_with("- ")).count();
-    let packages = lock.packages.len();
     Ok(StackEasystackReport {
         stdout: format!(
             "easystack={} entries={entries} of={packages}\n",

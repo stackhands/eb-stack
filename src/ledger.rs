@@ -1193,14 +1193,29 @@ fn write_line(file: &mut File, start: u64, line: &str, log: &Path) -> Result<()>
     }
 }
 
-/// Append one record to the log under an exclusive lock on the log file.
-///
-/// A producer can persist a unique `build.event_id` for each event packet.
-/// An identical retry acknowledges the existing entry and writes a current
-/// signed head without appending another record. A reused identifier with
-/// different content is refused. An expected head must match the history;
-/// only an acknowledged retry can accept a matching prefix instead of the tip.
-pub fn append(request: &AppendRequest) -> Result<AppendReport> {
+/// What `append_value` needs when the record is already a JSON `Value`.
+#[derive(Debug, Clone)]
+pub struct AppendValueRequest {
+    /// The JSON Lines log. Created when absent.
+    pub log: PathBuf,
+    /// The record object to seal and append.
+    pub record: Value,
+    /// Human-readable label for error context (`record <path>`, `ingest-bot`, `move`).
+    pub label: String,
+    /// Expected head file.
+    pub expect_head: Option<PathBuf>,
+    /// Ed25519 PKCS#8 PEM key to sign the new head with.
+    pub key: Option<PathBuf>,
+    /// Where to write the new signed head. Needs `key`.
+    pub head_out: Option<PathBuf>,
+    /// The tile log, else the log's path with `.tiles`.
+    pub tiles: Option<PathBuf>,
+    /// The checkpoint origin, else derived from the log. Used with `key`.
+    pub origin: Option<String>,
+}
+
+/// Append one record `Value` to the log under an exclusive lock on the log file.
+pub fn append_value(request: &AppendValueRequest) -> Result<AppendReport> {
     if request.head_out.is_some() != request.key.is_some() {
         return Err(crate::cli_parse::usage(
             "--key and --head-out go together: the key signs the head that --head-out names",
@@ -1216,10 +1231,7 @@ pub fn append(request: &AppendRequest) -> Result<AppendReport> {
         key.as_ref(),
         request.head_out.as_deref(),
     )?;
-    let text = std::fs::read_to_string(&request.record)
-        .with_context(|| format!("read record {}", request.record.display()))?;
-    let record: Value = serde_json::from_str(&text)
-        .with_context(|| format!("parse record {}", request.record.display()))?;
+    let record = &request.record;
     let expected = match &request.expect_head {
         Some(path) => Some(SignedHead::read(path)?),
         None => None,
@@ -1282,8 +1294,8 @@ pub fn append(request: &AppendRequest) -> Result<AppendReport> {
     let now = now_utc();
     let entry = if let Some(previous) = previous {
         let original_ts = previous.record["ts"].as_str().unwrap_or(&now);
-        let retry = seal_record(&record, previous.index, original_ts)
-            .with_context(|| format!("record {}", request.record.display()))?;
+        let retry = seal_record(record, previous.index, original_ts)
+            .with_context(|| request.label.clone())?;
         if retry.line != previous.line {
             bail!(
                 "build.event_id {:?} is already recorded with different content",
@@ -1292,8 +1304,7 @@ pub fn append(request: &AppendRequest) -> Result<AppendReport> {
         }
         previous
     } else {
-        seal_record(&record, entries.len(), &now)
-            .with_context(|| format!("record {}", request.record.display()))?
+        seal_record(record, entries.len(), &now).with_context(|| request.label.clone())?
     };
     if let Some(expected) = &expected {
         let current_leaves = leaves(&entries);
@@ -1369,6 +1380,38 @@ pub fn append(request: &AppendRequest) -> Result<AppendReport> {
         quarantined: quarantined.map(|path| (current.len() - committed, path)),
         tiles,
         checkpoint,
+    })
+}
+
+/// Append one record to the log under an exclusive lock on the log file.
+///
+/// A producer can persist a unique `build.event_id` for each event packet.
+/// An identical retry acknowledges the existing entry and writes a current
+/// signed head without appending another record. A reused identifier with
+/// different content is refused. An expected head must match the history;
+/// only an acknowledged retry can accept a matching prefix instead of the tip.
+pub fn append(request: &AppendRequest) -> Result<AppendReport> {
+    if request.head_out.is_some() != request.key.is_some() {
+        return Err(crate::cli_parse::usage(
+            "--key and --head-out go together: the key signs the head that --head-out names",
+        ));
+    }
+    if let Some(path) = &request.key {
+        open_signing_key(path, &request.log)?;
+    }
+    let text = std::fs::read_to_string(&request.record)
+        .with_context(|| format!("read record {}", request.record.display()))?;
+    let record: Value = serde_json::from_str(&text)
+        .with_context(|| format!("parse record {}", request.record.display()))?;
+    append_value(&AppendValueRequest {
+        log: request.log.clone(),
+        record,
+        label: format!("record {}", request.record.display()),
+        expect_head: request.expect_head.clone(),
+        key: request.key.clone(),
+        head_out: request.head_out.clone(),
+        tiles: request.tiles.clone(),
+        origin: request.origin.clone(),
     })
 }
 
@@ -1723,6 +1766,589 @@ fn verify_proof(
     }
 }
 
+/// What `ledger ingest-bot` needs.
+#[derive(Debug, Clone)]
+pub struct IngestBotRequest {
+    /// The JSON Lines log. Created when absent.
+    pub log: PathBuf,
+    /// EESSI bot build artifact tarball (`.tar.gz`, `.tgz`, `.tar.zst`, `.tar`) or unpacked directory.
+    pub tarball: PathBuf,
+    /// Optional `.meta.txt` or JSON metadata file alongside the tarball.
+    pub meta: Option<PathBuf>,
+    /// Stack identifier (`2026.06`).
+    pub stack: String,
+    /// Microarchitecture target (`x86_64/amd/zen4`). Inferred from tarball paths when omitted.
+    pub target: Option<String>,
+    /// Actor writing the record (`eessi-bot-software-layer`, `stratum0/ingest`).
+    pub actor: String,
+    /// CVMFS mount prefix (`/cvmfs/software.example.org`, `/cvmfs/software.eessi.io`).
+    pub prefix: String,
+    /// Optional execution route (`native`, `kvm`, `qemu`).
+    pub route: Option<String>,
+    /// Optional reason text.
+    pub reason: Option<String>,
+    /// Optional RFC 3339 UTC timestamp override.
+    pub ts: Option<String>,
+    /// Expected head file before the first append.
+    pub expect_head: Option<PathBuf>,
+    /// Ed25519 PKCS#8 PEM key to sign the new head with.
+    pub key: Option<PathBuf>,
+    /// Where to write the new signed head. Needs `key`.
+    pub head_out: Option<PathBuf>,
+    /// The tile log, else the log's path with `.tiles`.
+    pub tiles: Option<PathBuf>,
+    /// The checkpoint origin, else derived from the log. Used with `key`.
+    pub origin: Option<String>,
+    /// Print the appended records as JSON.
+    pub json: bool,
+}
+
+/// What `ledger ingest-bot` wrote.
+#[derive(Debug, Clone)]
+pub struct IngestBotReport {
+    /// Appended `install` records, in module order.
+    pub appended: Vec<AppendReport>,
+    /// CLI stdout.
+    pub stdout: String,
+}
+
+#[derive(Debug, Clone)]
+struct ScannedBotModule {
+    module: String,
+    name: String,
+    version: String,
+    rel_prefix: String,
+    modulefile_sha256: String,
+}
+
+type BotArtifactFiles = Vec<(String, Vec<u8>)>;
+
+fn read_bot_artifact_files(path: &Path) -> Result<(String, BotArtifactFiles)> {
+    if path.is_dir() {
+        let mut files = Vec::new();
+        collect_dir_files(path, path, &mut files)?;
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut hasher = Sha256::new();
+        for (rel, bytes) in &files {
+            hasher.update(rel.as_bytes());
+            hasher.update([0u8]);
+            hasher.update(bytes);
+        }
+        let digest = hasher.finalize();
+        let mut hex = String::with_capacity(64);
+        for b in digest {
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        return Ok((hex, files));
+    }
+    let raw =
+        std::fs::read(path).with_context(|| format!("read bot tarball {}", path.display()))?;
+    let artifact_sha256 = sha256_hex(&raw);
+    let tar_bytes = if raw.starts_with(&[0x1f, 0x8b]) {
+        let mut decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(&raw));
+        let mut out = Vec::new();
+        decoder
+            .read_to_end(&mut out)
+            .with_context(|| format!("decompress gzip tarball {}", path.display()))?;
+        out
+    } else if raw.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+        let output = std::process::Command::new("zstd")
+            .args(["-d", "-c"])
+            .arg(path)
+            .output()
+            .with_context(|| format!("run zstd -d -c on {}", path.display()))?;
+        if !output.status.success() {
+            bail!(
+                "zstd -d -c {} failed: {}",
+                path.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        output.stdout
+    } else {
+        raw
+    };
+    let mut archive = tar::Archive::new(std::io::Cursor::new(&tar_bytes));
+    let mut files = Vec::new();
+    for entry in archive
+        .entries()
+        .with_context(|| format!("read tar entries from {}", path.display()))?
+    {
+        let mut entry = entry.with_context(|| format!("read tar entry in {}", path.display()))?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .with_context(|| format!("tar entry path in {}", path.display()))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let rel = rel
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .to_string();
+        let mut bytes = Vec::new();
+        entry
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("read tar entry {rel} in {}", path.display()))?;
+        files.push((rel, bytes));
+    }
+    Ok((artifact_sha256, files))
+}
+
+fn collect_dir_files(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
+    for entry in std::fs::read_dir(dir).with_context(|| format!("read dir {}", dir.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        let ftype = entry.file_type()?;
+        if ftype.is_dir() {
+            collect_dir_files(root, &path, out)?;
+        } else if ftype.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+            out.push((rel, bytes));
+        }
+    }
+    Ok(())
+}
+
+fn parse_bot_meta(path: &Path) -> Result<Map<String, Value>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("read bot metadata {}", path.display()))?;
+    let trimmed = text.trim();
+    if trimmed.starts_with('{') {
+        let Value::Object(map) = serde_json::from_str::<Value>(trimmed)
+            .with_context(|| format!("parse JSON metadata {}", path.display()))?
+        else {
+            bail!("bot metadata {} is not a JSON object", path.display());
+        };
+        return Ok(map);
+    }
+    let mut map = Map::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or(line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=').or_else(|| line.split_once(':')) else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim().trim_matches('"').trim_matches('\'');
+        if !key.is_empty() && !val.is_empty() {
+            map.insert(key.to_string(), Value::String(val.to_string()));
+        }
+    }
+    Ok(map)
+}
+
+fn infer_target_from_prefix(rel_prefix: &str, meta: &Map<String, Value>) -> Option<String> {
+    if let Some((_, after)) = rel_prefix.split_once("software/linux/") {
+        let trimmed = after.trim_matches('/');
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    for key in ["target", "arch_target", "software_subdir"] {
+        if let Some(val) = meta.get(key).and_then(Value::as_str) {
+            let cleaned = val.trim_matches('/').strip_prefix("linux/").unwrap_or(val);
+            if !cleaned.is_empty() {
+                return Some(cleaned.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Ingest an `eessi-bot-software-layer` tarball (or unpacked directory) and
+/// append one `install` record per module under `modules/all/<Name>/<Version>.lua`.
+pub fn ingest_bot(request: &IngestBotRequest) -> Result<IngestBotReport> {
+    let (artifact_sha256, files) = read_bot_artifact_files(&request.tarball)?;
+    let meta = match &request.meta {
+        Some(path) => parse_bot_meta(path)?,
+        None => Map::new(),
+    };
+    let mut modules: std::collections::BTreeMap<String, ScannedBotModule> =
+        std::collections::BTreeMap::new();
+    let mut easyconfigs: std::collections::BTreeMap<String, (String, String)> =
+        std::collections::BTreeMap::new();
+
+    for (rel, bytes) in &files {
+        let mod_split = if let Some(after) = rel.strip_prefix("modules/all/") {
+            Some(("", after))
+        } else {
+            rel.find("/modules/all/")
+                .map(|idx| (&rel[..idx], &rel[idx + "/modules/all/".len()..]))
+        };
+        if let Some((rel_prefix, after)) = mod_split {
+            if let Some(mod_id) = after.strip_suffix(".lua") {
+                if let Some((name, ver)) = mod_id.split_once('/') {
+                    if !name.is_empty()
+                        && !ver.is_empty()
+                        && !ver.contains('/')
+                        && !name.starts_with('.')
+                        && !ver.starts_with('.')
+                    {
+                        modules.insert(
+                            mod_id.to_string(),
+                            ScannedBotModule {
+                                module: mod_id.to_string(),
+                                name: name.to_string(),
+                                version: ver.to_string(),
+                                rel_prefix: rel_prefix.trim_matches('/').to_string(),
+                                modulefile_sha256: sha256_hex(bytes),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        let sw_after = if let Some(after) = rel.strip_prefix("software/") {
+            Some(after)
+        } else {
+            rel.rfind("/software/")
+                .map(|idx| &rel[idx + "/software/".len()..])
+        };
+        if let Some(after) = sw_after {
+            let parts: Vec<&str> = after.split('/').collect();
+            if parts.len() == 4
+                && parts[2] == "easybuild"
+                && parts[3].ends_with(".eb")
+                && !parts[3].starts_with('.')
+            {
+                let mod_id = format!("{}/{}", parts[0], parts[1]);
+                easyconfigs.insert(mod_id, (parts[3].to_string(), sha256_hex(bytes)));
+            }
+        }
+    }
+
+    if modules.is_empty() {
+        bail!(
+            "no modules/all/<Name>/<Version>.lua entries found in {}",
+            request.tarball.display()
+        );
+    }
+
+    let tarball_name = request
+        .tarball
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| request.tarball.display().to_string());
+    let base_prefix = request.prefix.trim_end_matches('/');
+    let mut appended = Vec::new();
+
+    for (idx, (_, m)) in modules.into_iter().enumerate() {
+        let target = match &request.target {
+            Some(t) if !t.trim().is_empty() => t.trim().to_string(),
+            _ => infer_target_from_prefix(&m.rel_prefix, &meta).ok_or_else(|| {
+                crate::cli_parse::usage(
+                    "pass --target <arch> (could not infer target from tarball paths or --meta)",
+                )
+            })?,
+        };
+        let root_prefix = if m.rel_prefix.is_empty() || base_prefix.ends_with(&m.rel_prefix) {
+            base_prefix.to_string()
+        } else {
+            format!("{base_prefix}/{}", m.rel_prefix)
+        };
+        let location = format!("{root_prefix}/software/{}/{}", m.name, m.version);
+        let modulefile_path = format!("{root_prefix}/modules/all/{}.lua", m.module);
+
+        let mut build = meta.clone();
+        build.insert(
+            "event_id".to_string(),
+            Value::String(format!(
+                "eb-stack-ingest-bot/{artifact_sha256}/{target}/{}",
+                m.module
+            )),
+        );
+        build.insert("tarball".to_string(), Value::String(tarball_name.clone()));
+        build.insert(
+            "tarball_sha256".to_string(),
+            Value::String(artifact_sha256.clone()),
+        );
+
+        let mut rec = Map::new();
+        if let Some(ts) = &request.ts {
+            rec.insert("ts".to_string(), Value::String(ts.clone()));
+        }
+        rec.insert("actor".to_string(), Value::String(request.actor.clone()));
+        rec.insert("stack".to_string(), Value::String(request.stack.clone()));
+        rec.insert("target".to_string(), Value::String(target));
+        rec.insert("module".to_string(), Value::String(m.module.clone()));
+        rec.insert("location".to_string(), Value::String(location));
+        rec.insert("action".to_string(), Value::String("install".to_string()));
+        rec.insert("stage".to_string(), Value::String("finished".to_string()));
+        if let Some(route) = &request.route {
+            rec.insert("route".to_string(), Value::String(route.clone()));
+        }
+        if let Some(reason) = &request.reason {
+            rec.insert("reason".to_string(), Value::String(reason.clone()));
+        }
+        let mut mf = Map::new();
+        mf.insert("path".to_string(), Value::String(modulefile_path));
+        mf.insert("sha256".to_string(), Value::String(m.modulefile_sha256));
+        rec.insert("modulefile".to_string(), Value::Object(mf));
+        if let Some((eb_file, eb_sha256)) = easyconfigs.get(&m.module) {
+            let mut eb = Map::new();
+            eb.insert("file".to_string(), Value::String(eb_file.clone()));
+            eb.insert("sha256".to_string(), Value::String(eb_sha256.clone()));
+            rec.insert("easyconfig".to_string(), Value::Object(eb));
+        }
+        rec.insert("build".to_string(), Value::Object(build));
+
+        let report = append_value(&AppendValueRequest {
+            log: request.log.clone(),
+            record: Value::Object(rec),
+            label: format!("ingest-bot {}", m.module),
+            expect_head: if idx == 0 {
+                request.expect_head.clone()
+            } else {
+                None
+            },
+            key: request.key.clone(),
+            head_out: request.head_out.clone(),
+            tiles: request.tiles.clone(),
+            origin: request.origin.clone(),
+        })?;
+        appended.push(report);
+    }
+
+    let stdout = if request.json {
+        let docs: Vec<Value> = appended
+            .iter()
+            .filter_map(|r| serde_json::from_str::<Value>(&r.line).ok())
+            .collect();
+        serde_json::to_string_pretty(&docs)? + "\n"
+    } else {
+        let mut out = String::new();
+        for r in &appended {
+            let _ = writeln!(out, "{}", r.summary());
+        }
+        out
+    };
+    Ok(IngestBotReport { appended, stdout })
+}
+
+/// What `ledger move` needs.
+#[derive(Debug, Clone)]
+pub struct MoveRequest {
+    /// The JSON Lines log. Created when absent.
+    pub log: PathBuf,
+    /// Stack identifier (`2026.06`).
+    pub stack: String,
+    /// Microarchitecture target (`x86_64/amd/zen4`).
+    pub target: String,
+    /// Module identifier (`QuantumESPRESSO/7.5-foss-2026.1`).
+    pub module: String,
+    /// Actor writing the record.
+    pub actor: String,
+    /// New destination location (`/cvmfs/software.example.org/...`).
+    pub location: String,
+    /// Optional old GPFS location; when set without `moved_from`, appends a `retire`
+    /// record first and links its `id` as `moved_from`.
+    pub from_location: Option<String>,
+    /// Existing `retire` or prior `install` record `id` in `log`.
+    pub moved_from: Option<String>,
+    /// Existing destination `install` record `id` in `log` (for example from `ledger ingest-bot`).
+    pub moved_to: Option<String>,
+    /// Optional reason text.
+    pub reason: Option<String>,
+    /// Optional execution route (`native`, `kvm`, `qemu`).
+    pub route: Option<String>,
+    /// Optional RFC 3339 UTC timestamp override.
+    pub ts: Option<String>,
+    /// Expected head file before appending.
+    pub expect_head: Option<PathBuf>,
+    /// Ed25519 PKCS#8 PEM key to sign the new head with.
+    pub key: Option<PathBuf>,
+    /// Where to write the new signed head. Needs `key`.
+    pub head_out: Option<PathBuf>,
+    /// The tile log, else the log's path with `.tiles`.
+    pub tiles: Option<PathBuf>,
+    /// The checkpoint origin, else derived from the log. Used with `key`.
+    pub origin: Option<String>,
+    /// Print the appended record(s) as JSON.
+    pub json: bool,
+}
+
+/// What `ledger move` wrote.
+#[derive(Debug, Clone)]
+pub struct MoveReport {
+    /// The `retire` record appended when `--from-location` was given without `--moved-from`.
+    pub retired: Option<AppendReport>,
+    /// The `move` record linking the retirement and the destination install.
+    pub moved: AppendReport,
+    /// CLI stdout.
+    pub stdout: String,
+}
+
+/// Record a module migration from a site GPFS location to a CVMFS repository,
+/// verifying any referenced `--moved-from` / `--moved-to` record ids in `--log`.
+pub fn move_module(request: &MoveRequest) -> Result<MoveReport> {
+    if request.from_location.is_none() && request.moved_from.is_none() && request.moved_to.is_none()
+    {
+        return Err(crate::cli_parse::usage(
+            "pass at least one of --from-location, --moved-from, or --moved-to",
+        ));
+    }
+    if request.moved_from.is_some() || request.moved_to.is_some() {
+        let entries = read_log(&request.log)?;
+        let existing_ids: std::collections::BTreeSet<&str> =
+            entries.iter().map(|e| e.id.as_str()).collect();
+        if let Some(from_id) = &request.moved_from {
+            if !existing_ids.contains(from_id.as_str()) {
+                bail!(
+                    "--moved-from {from_id} does not exist in ledger {}",
+                    request.log.display()
+                );
+            }
+        }
+        if let Some(to_id) = &request.moved_to {
+            if !existing_ids.contains(to_id.as_str()) {
+                bail!(
+                    "--moved-to {to_id} does not exist in ledger {}",
+                    request.log.display()
+                );
+            }
+        }
+    }
+
+    let mut expect_head = request.expect_head.clone();
+    let retired = if request.moved_from.is_none() {
+        if let Some(from_loc) = &request.from_location {
+            let mut retire_rec = Map::new();
+            if let Some(ts) = &request.ts {
+                retire_rec.insert("ts".to_string(), Value::String(ts.clone()));
+            }
+            retire_rec.insert("actor".to_string(), Value::String(request.actor.clone()));
+            retire_rec.insert("stack".to_string(), Value::String(request.stack.clone()));
+            retire_rec.insert("target".to_string(), Value::String(request.target.clone()));
+            retire_rec.insert("module".to_string(), Value::String(request.module.clone()));
+            retire_rec.insert("location".to_string(), Value::String(from_loc.clone()));
+            retire_rec.insert("action".to_string(), Value::String("retire".to_string()));
+            retire_rec.insert("stage".to_string(), Value::String("finished".to_string()));
+            if let Some(to_id) = &request.moved_to {
+                retire_rec.insert("moved_to".to_string(), Value::String(to_id.clone()));
+            }
+            if let Some(reason) = &request.reason {
+                retire_rec.insert("reason".to_string(), Value::String(reason.clone()));
+            }
+            if let Some(route) = &request.route {
+                retire_rec.insert("route".to_string(), Value::String(route.clone()));
+            }
+            let mut build = Map::new();
+            build.insert(
+                "event_id".to_string(),
+                Value::String(format!(
+                    "eb-stack-move-retire/{}/{}/{from_loc}->{}",
+                    request.target, request.module, request.location
+                )),
+            );
+            retire_rec.insert("build".to_string(), Value::Object(build));
+            let rep = append_value(&AppendValueRequest {
+                log: request.log.clone(),
+                record: Value::Object(retire_rec),
+                label: format!("move retire {}", request.module),
+                expect_head: expect_head.take(),
+                key: request.key.clone(),
+                head_out: request.head_out.clone(),
+                tiles: request.tiles.clone(),
+                origin: request.origin.clone(),
+            })?;
+            Some(rep)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let resolved_moved_from = request
+        .moved_from
+        .clone()
+        .or_else(|| retired.as_ref().map(|r| r.id.clone()));
+
+    let mut move_rec = Map::new();
+    if let Some(ts) = &request.ts {
+        move_rec.insert("ts".to_string(), Value::String(ts.clone()));
+    }
+    move_rec.insert("actor".to_string(), Value::String(request.actor.clone()));
+    move_rec.insert("stack".to_string(), Value::String(request.stack.clone()));
+    move_rec.insert("target".to_string(), Value::String(request.target.clone()));
+    move_rec.insert("module".to_string(), Value::String(request.module.clone()));
+    move_rec.insert(
+        "location".to_string(),
+        Value::String(request.location.clone()),
+    );
+    move_rec.insert("action".to_string(), Value::String("move".to_string()));
+    move_rec.insert("stage".to_string(), Value::String("finished".to_string()));
+    if let Some(from_id) = &resolved_moved_from {
+        move_rec.insert("moved_from".to_string(), Value::String(from_id.clone()));
+    }
+    if let Some(to_id) = &request.moved_to {
+        move_rec.insert("moved_to".to_string(), Value::String(to_id.clone()));
+    }
+    if let Some(reason) = &request.reason {
+        move_rec.insert("reason".to_string(), Value::String(reason.clone()));
+    }
+    if let Some(route) = &request.route {
+        move_rec.insert("route".to_string(), Value::String(route.clone()));
+    }
+    let mut build = Map::new();
+    build.insert(
+        "event_id".to_string(),
+        Value::String(format!(
+            "eb-stack-move/{}/{}/{}/{}",
+            request.target,
+            request.module,
+            resolved_moved_from.as_deref().unwrap_or("-"),
+            request.moved_to.as_deref().unwrap_or(&request.location),
+        )),
+    );
+    move_rec.insert("build".to_string(), Value::Object(build));
+
+    let moved = append_value(&AppendValueRequest {
+        log: request.log.clone(),
+        record: Value::Object(move_rec),
+        label: format!("move {}", request.module),
+        expect_head,
+        key: request.key.clone(),
+        head_out: request.head_out.clone(),
+        tiles: request.tiles.clone(),
+        origin: request.origin.clone(),
+    })?;
+
+    let stdout = if request.json {
+        let mut docs = Vec::new();
+        if let Some(ret) = &retired {
+            if let Ok(v) = serde_json::from_str::<Value>(&ret.line) {
+                docs.push(v);
+            }
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(&moved.line) {
+            docs.push(v);
+        }
+        serde_json::to_string_pretty(&docs)? + "\n"
+    } else {
+        let mut out = String::new();
+        if let Some(ret) = &retired {
+            let _ = writeln!(out, "{}", ret.summary());
+        }
+        let _ = writeln!(out, "{}", moved.summary());
+        out
+    };
+    Ok(MoveReport {
+        retired,
+        moved,
+        stdout,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1896,5 +2522,109 @@ mod tests {
     #[test]
     fn a_writer_in_the_signer_process_waits_for_the_signer() {
         second_guard_waits(LockMode::Read, LockMode::Write);
+    }
+
+    #[test]
+    fn ingest_bot_and_move_link_stratum0_install_and_site_retirement() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("records.ndjson");
+        let tarball = dir
+            .path()
+            .join("eessi-2026.06-software-linux-x86_64-amd-zen4-1700000000.tar.gz");
+        let meta = dir
+            .path()
+            .join("eessi-2026.06-software-linux-x86_64-amd-zen4-1700000000.meta.txt");
+
+        std::fs::write(
+            &meta,
+            "repo_name = software.example.org\npr_id = 42\narch_target = linux/x86_64/amd/zen4\n",
+        )
+        .unwrap();
+
+        let mut tar_buf = Vec::new();
+        {
+            let gz = flate2::write::GzEncoder::new(&mut tar_buf, flate2::Compression::default());
+            let mut builder = tar::Builder::new(gz);
+            let add_file = |builder: &mut tar::Builder<flate2::write::GzEncoder<&mut Vec<u8>>>,
+                            path: &str,
+                            body: &[u8]| {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(body.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder.append_data(&mut header, path, body).unwrap();
+            };
+            add_file(
+                &mut builder,
+                "2026.06/software/linux/x86_64/amd/zen4/modules/all/QuantumESPRESSO/7.5-foss-2026.1.lua",
+                b"whatis('QuantumESPRESSO 7.5')\n",
+            );
+            add_file(
+                &mut builder,
+                "2026.06/software/linux/x86_64/amd/zen4/software/QuantumESPRESSO/7.5-foss-2026.1/easybuild/QuantumESPRESSO-7.5-foss-2026.1.eb",
+                b"name = 'QuantumESPRESSO'\nversion = '7.5'\n",
+            );
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        std::fs::write(&tarball, &tar_buf).unwrap();
+
+        let ingested = ingest_bot(&IngestBotRequest {
+            log: log.clone(),
+            tarball,
+            meta: Some(meta),
+            stack: "2026.06".into(),
+            target: None,
+            actor: "eessi-bot-software-layer/pr-42".into(),
+            prefix: "/cvmfs/software.example.org".into(),
+            route: Some("native".into()),
+            reason: Some("Promote QuantumESPRESSO to Stratum 0".into()),
+            ts: Some("2026-12-05T12:00:00Z".into()),
+            expect_head: None,
+            key: None,
+            head_out: None,
+            tiles: None,
+            origin: None,
+            json: false,
+        })
+        .unwrap();
+        assert_eq!(ingested.appended.len(), 1);
+        let install_id = ingested.appended[0].id.clone();
+
+        let moved = move_module(&MoveRequest {
+            log: log.clone(),
+            stack: "2026.06".into(),
+            target: "x86_64/amd/zen4".into(),
+            module: "QuantumESPRESSO/7.5-foss-2026.1".into(),
+            actor: "site-maintainer/migration".into(),
+            location:
+                "/cvmfs/software.example.org/2026.06/software/linux/x86_64/amd/zen4/software/QuantumESPRESSO/7.5-foss-2026.1"
+                    .into(),
+            from_location: Some(
+                "/opt/site/RHEL9/EB_production/2026/software/QuantumESPRESSO/7.5-foss-2026.1"
+                    .into(),
+            ),
+            moved_from: None,
+            moved_to: Some(install_id.clone()),
+            reason: Some("Migrate QuantumESPRESSO from site GPFS to CVMFS".into()),
+            route: None,
+            ts: Some("2026-12-05T12:05:00Z".into()),
+            expect_head: None,
+            key: None,
+            head_out: None,
+            tiles: None,
+            origin: None,
+            json: false,
+        })
+        .unwrap();
+
+        let retire_id = moved.retired.as_ref().unwrap().id.clone();
+        let entries = read_log(&log).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].record["action"], "install");
+        assert_eq!(entries[1].record["action"], "retire");
+        assert_eq!(entries[1].record["moved_to"], install_id.as_str());
+        assert_eq!(entries[2].record["action"], "move");
+        assert_eq!(entries[2].record["moved_from"], retire_id.as_str());
+        assert_eq!(entries[2].record["moved_to"], install_id.as_str());
     }
 }
