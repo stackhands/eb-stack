@@ -1200,7 +1200,7 @@ pub struct AppendValueRequest {
     pub log: PathBuf,
     /// The record object to seal and append.
     pub record: Value,
-    /// Human-readable label for error context (`record <path>`, `ingest-bot`, `move`).
+    /// Human-readable label for error context (for example record path, ingest-bot, or move).
     pub label: String,
     /// Expected head file.
     pub expect_head: Option<PathBuf>,
