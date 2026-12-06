@@ -242,10 +242,12 @@ fn mcp_catalog_matches_the_version_one_workflows() {
         "eb_ledger_anchor",
         "eb_ledger_verify_anchors",
         "eb_ledger_project",
+        "eb_ledger_ingest_bot",
+        "eb_ledger_move",
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 65, "unexpected MCP tools: {names:?}");
+    assert_eq!(names.len(), 67, "unexpected MCP tools: {names:?}");
 
     let inspect = response["result"]["tools"]
         .as_array()
@@ -2666,6 +2668,8 @@ fn mcp_schemas_cover_cli_flags() {
         ("eb_ledger_anchor", "ledger anchor"),
         ("eb_ledger_verify_anchors", "ledger verify-anchors"),
         ("eb_ledger_project", "ledger project"),
+        ("eb_ledger_ingest_bot", "ledger ingest-bot"),
+        ("eb_ledger_move", "ledger move"),
         ("eb_component_reach", "component-reach"),
         ("eb_target_list", "target list"),
         ("eb_target_doctor", "target doctor"),
@@ -3578,8 +3582,22 @@ fn mcp_stack_order_matches_the_cli() {
 fn mcp_stack_easystack_matches_the_cli() {
     assert_schema(
         "eb_stack_easystack",
-        &["lock"],
-        &[("lock", "string"), ("out", "string"), ("option", "array")],
+        &[],
+        &[
+            ("lock", "string"),
+            ("build_list", "array"),
+            ("out", "string"),
+            ("repository", "string"),
+            ("out_dir", "string"),
+            ("eessi_version", "string"),
+            ("easybuild_version", "string"),
+            ("generation", "string"),
+            ("route", "string"),
+            ("exclude_site_only", "boolean"),
+            ("licensed", "array"),
+            ("licensed_file", "string"),
+            ("option", "array"),
+        ],
     );
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let lock = root.join("fixtures/gromacs_2025_to_next/expected_prefer_newer.lock.json");
@@ -3635,6 +3653,69 @@ fn mcp_stack_easystack_matches_the_cli() {
     assert!(
         mcp.contains("--option wants <file.eb>:<option>=<value>, got nope"),
         "{mcp}"
+    );
+
+    let build_list = temp.path().join("site.list");
+    std::fs::write(
+        &build_list,
+        "# route: cvmfs\n\
+         FFTW-3.3.10-foss-2025b.eb --from-commit=0123456789abcdef0123456789abcdef01234567\n\
+         # keep: SITE-101 site-tuned build\n\
+         OpenBLAS-0.3.29-GCC-14.2.0.eb\n\
+         VASP-6.5.1-foss-2025b.eb\n",
+    )
+    .unwrap();
+    let cli_repo_root = temp.path().join("cli-repo");
+    let mcp_repo_root = temp.path().join("mcp-repo");
+    let cli_bl_stdout = cli_stdout(&[
+        "stack",
+        "easystack",
+        "--build-list",
+        build_list.to_str().unwrap(),
+        "--eessi-version",
+        "2026.06",
+        "--easybuild-version",
+        "5.4.1",
+        "--generation",
+        "2025b",
+        "--repository",
+        "software.example.org",
+        "--route",
+        "cvmfs",
+        "--exclude-site-only",
+        "--licensed",
+        "VASP",
+        "--out-dir",
+        cli_repo_root.to_str().unwrap(),
+    ]);
+    let mcp_bl_body = mcp_tool(
+        143,
+        "eb_stack_easystack",
+        json!({
+            "build_list": [build_list],
+            "eessi_version": "2026.06",
+            "easybuild_version": "5.4.1",
+            "generation": "2025b",
+            "repository": "software.example.org",
+            "route": "cvmfs",
+            "exclude_site_only": true,
+            "licensed": ["VASP"],
+            "out_dir": mcp_repo_root,
+        }),
+    );
+    assert_eq!(
+        swap_paths(
+            mcp_bl_body["text"].as_str().unwrap_or(""),
+            &mcp_repo_root,
+            "OUT"
+        ),
+        swap_paths(&cli_bl_stdout, &cli_repo_root, "OUT")
+    );
+    assert_eq!(mcp_bl_body["entries"], 1);
+    assert!(
+        mcp_repo_root
+            .join("easystacks/software.example.org/2026.06/eessi-2026.06-eb-5.4.1-2025b.yml")
+            .is_file()
     );
 }
 
@@ -3956,6 +4037,8 @@ fn every_cli_subcommand_has_an_mcp_tool() {
         ("eb_ledger_anchor", &["ledger", "anchor"]),
         ("eb_ledger_verify_anchors", &["ledger", "verify-anchors"]),
         ("eb_ledger_project", &["ledger", "project"]),
+        ("eb_ledger_ingest_bot", &["ledger", "ingest-bot"]),
+        ("eb_ledger_move", &["ledger", "move"]),
         ("eb_pr_overlap", &["pr-overlap"]),
         ("eb_rebuild_set", &["rebuild-set"]),
         ("eb_component_reach", &["component-reach"]),

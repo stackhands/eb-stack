@@ -182,6 +182,560 @@ fn header(line: &str) -> Option<&str> {
     (!title.is_empty()).then_some(title)
 }
 
+/// Whether `line` is a structured per-entry directive comment (`# keep:`,
+/// `# route:`, `# blocker:`, `# moved:`) that travels with the entry below it.
+pub fn is_directive_comment(line: &str) -> bool {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('#') || trimmed.starts_with("###") || entry(trimmed).is_some() {
+        return false;
+    }
+    let body = trimmed.trim_start_matches('#').trim_start();
+    ["keep:", "route:", "blocker:", "moved:"]
+        .iter()
+        .any(|prefix| {
+            body.get(..prefix.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        })
+}
+
+/// Built-in short names for `# route: <value>` in a build list; dotted CVMFS
+/// repository names (`software.eessi.io`, `software.example.org`) are also accepted.
+pub const BUILD_LIST_ROUTES: &[&str] = &[
+    "eessi",
+    "cvmfs",
+    "site",
+    "surf",
+    "gpfs",
+    "noarch",
+    "software.eessi.io",
+];
+
+fn is_valid_route_token(route: &str) -> bool {
+    if BUILD_LIST_ROUTES.contains(&route) {
+        return true;
+    }
+    route.contains('.')
+        && !route.starts_with('.')
+        && !route.ends_with('.')
+        && !route.contains("..")
+        && route
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// A `# keep: <ticket> <reason>` annotation on a build-list entry.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KeepDirective {
+    /// 1-based line number of the directive.
+    pub line: usize,
+    /// Issue or ticket identifier (`SITE-1234`, `issue-42`).
+    pub ticket: String,
+    /// Explanation of why the site shadows the baseline package.
+    pub reason: String,
+}
+
+/// A `# blocker: <ticket> <reason>` annotation on a build-list entry.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BlockerDirective {
+    /// 1-based line number of the directive.
+    pub line: usize,
+    /// Upstream PR or issue identifier blocking migration.
+    pub ticket: String,
+    /// Explanation of what blocks moving the line off the site build list.
+    pub reason: String,
+}
+
+/// A `# moved: <ledger-record-id> [destination]` annotation on a commented-out entry.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MovedDirective {
+    /// 1-based line number of the directive.
+    pub line: usize,
+    /// 64-character lowercase hex SHA-256 ledger record id.
+    pub record_id: String,
+    /// Optional target repository or stack (`software.example.org`, `software.eessi.io`).
+    pub destination: Option<String>,
+}
+
+/// A malformed or misplaced build-list directive.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct DirectiveProblem {
+    /// 1-based line number in the build list.
+    pub line: usize,
+    /// Associated easyconfig filename, or `"<directive>"` when orphan.
+    pub file: String,
+    /// Associated package name, or `"<directive>"` when orphan.
+    pub name: String,
+    /// Explanation of why the directive was rejected.
+    pub detail: String,
+}
+
+/// One build-list entry (active or commented out) together with any
+/// `# keep:`, `# route:`, `# blocker:`, or `# moved:` directives attached to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnnotatedBuildListEntry {
+    /// 1-based line number of the `.eb` line in the build list.
+    pub line: usize,
+    /// Easyconfig filename as written.
+    pub file: String,
+    /// Flags on the `.eb` line (before any inline `#` comment).
+    pub flags: Vec<String>,
+    /// Whether the `.eb` line itself is commented out with `#`.
+    pub commented: bool,
+    /// Attached `# keep: <ticket> <reason>`.
+    pub keep: Option<KeepDirective>,
+    /// Attached `# route: <route>` (normalized to lowercase).
+    pub route: Option<String>,
+    /// Attached `# blocker: <ticket> <reason>`.
+    pub blocker: Option<BlockerDirective>,
+    /// Attached `# moved: <record-id> [destination]`.
+    pub moved: Option<MovedDirective>,
+}
+
+fn is_hex64(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[derive(Default)]
+struct PendingDirectives {
+    keep: Option<KeepDirective>,
+    route: Option<(usize, String)>,
+    blocker: Option<BlockerDirective>,
+    moved: Option<MovedDirective>,
+    errors: Vec<(usize, String)>,
+}
+
+impl PendingDirectives {
+    fn is_empty(&self) -> bool {
+        self.keep.is_none()
+            && self.route.is_none()
+            && self.blocker.is_none()
+            && self.moved.is_none()
+            && self.errors.is_empty()
+    }
+
+    fn flush_orphans(&mut self, problems: &mut Vec<DirectiveProblem>) {
+        for (line, detail) in self.errors.drain(..) {
+            problems.push(DirectiveProblem {
+                line,
+                file: "<directive>".into(),
+                name: "<directive>".into(),
+                detail,
+            });
+        }
+        if let Some(keep) = self.keep.take() {
+            problems.push(DirectiveProblem {
+                line: keep.line,
+                file: "<directive>".into(),
+                name: "<directive>".into(),
+                detail: "orphan # keep: directive has no following .eb entry".into(),
+            });
+        }
+        if let Some((line, _)) = self.route.take() {
+            problems.push(DirectiveProblem {
+                line,
+                file: "<directive>".into(),
+                name: "<directive>".into(),
+                detail: "orphan # route: directive has no following .eb entry".into(),
+            });
+        }
+        if let Some(blocker) = self.blocker.take() {
+            problems.push(DirectiveProblem {
+                line: blocker.line,
+                file: "<directive>".into(),
+                name: "<directive>".into(),
+                detail: "orphan # blocker: directive has no following .eb entry".into(),
+            });
+        }
+        if let Some(moved) = self.moved.take() {
+            problems.push(DirectiveProblem {
+                line: moved.line,
+                file: "<directive>".into(),
+                name: "<directive>".into(),
+                detail: "orphan # moved: directive has no following commented .eb entry".into(),
+            });
+        }
+    }
+
+    fn parse_comment_body(&mut self, line_no: usize, body: &str) {
+        let trimmed = body.trim();
+        let Some((tag, rest)) = trimmed.split_once(':') else {
+            return;
+        };
+        let rest = rest.trim();
+        match tag.to_ascii_lowercase().as_str() {
+            "keep" => {
+                let mut words = rest.split_whitespace();
+                let Some(ticket) = words.next() else {
+                    self.errors.push((
+                        line_no,
+                        "malformed # keep: directive; expected '# keep: <ticket> <reason>'".into(),
+                    ));
+                    return;
+                };
+                let reason = words.collect::<Vec<_>>().join(" ");
+                if reason.is_empty() {
+                    self.errors.push((
+                        line_no,
+                        format!(
+                            "malformed # keep: directive (ticket={ticket}); expected '# keep: <ticket> <reason>'"
+                        ),
+                    ));
+                    return;
+                }
+                self.keep = Some(KeepDirective {
+                    line: line_no,
+                    ticket: ticket.to_string(),
+                    reason,
+                });
+            }
+            "blocker" => {
+                let mut words = rest.split_whitespace();
+                let Some(ticket) = words.next() else {
+                    self.errors.push((
+                        line_no,
+                        "malformed # blocker: directive; expected '# blocker: <ticket> <reason>'"
+                            .into(),
+                    ));
+                    return;
+                };
+                let reason = words.collect::<Vec<_>>().join(" ");
+                if reason.is_empty() {
+                    self.errors.push((
+                        line_no,
+                        format!(
+                            "malformed # blocker: directive (ticket={ticket}); expected '# blocker: <ticket> <reason>'"
+                        ),
+                    ));
+                    return;
+                }
+                self.blocker = Some(BlockerDirective {
+                    line: line_no,
+                    ticket: ticket.to_string(),
+                    reason,
+                });
+            }
+            "route" => {
+                let mut words = rest.split_whitespace();
+                let Some(route_raw) = words.next() else {
+                    self.errors.push((
+                        line_no,
+                        format!(
+                            "malformed # route: directive; expected one of {}",
+                            BUILD_LIST_ROUTES.join(", ")
+                        ),
+                    ));
+                    return;
+                };
+                let route_norm = route_raw.to_ascii_lowercase();
+                if !is_valid_route_token(&route_norm) {
+                    self.errors.push((
+                        line_no,
+                        format!(
+                            "unknown # route: {route_raw}; expected one of {} or a repository domain",
+                            BUILD_LIST_ROUTES.join(", ")
+                        ),
+                    ));
+                    return;
+                }
+                self.route = Some((line_no, route_norm));
+            }
+            "moved" => {
+                let mut words = rest.split_whitespace();
+                let Some(record_id) = words.next() else {
+                    self.errors.push((
+                        line_no,
+                        "malformed # moved: directive; expected '# moved: <64-hex-ledger-id> [destination]'"
+                            .into(),
+                    ));
+                    return;
+                };
+                if !is_hex64(record_id) {
+                    self.errors.push((
+                        line_no,
+                        format!(
+                            "malformed # moved: id={record_id}; expected a 64-character lowercase hex ledger record id"
+                        ),
+                    ));
+                    return;
+                }
+                let destination = {
+                    let rem = words.collect::<Vec<_>>().join(" ");
+                    (!rem.is_empty()).then_some(rem)
+                };
+                self.moved = Some(MovedDirective {
+                    line: line_no,
+                    record_id: record_id.to_string(),
+                    destination,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Split an `.eb` entry body (after any leading `#` if commented out) into
+/// `(file, flags, optional_inline_comment)`.
+fn split_entry_and_inline_comment(body: &str) -> Option<(String, Vec<String>, Option<&str>)> {
+    let (code, inline_comment) = match body.find('#') {
+        Some(idx) => (body[..idx].trim(), Some(body[idx + 1..].trim())),
+        None => (body.trim(), None),
+    };
+    let mut words = code.split_whitespace();
+    let file = words.next()?;
+    if !file.ends_with(".eb") {
+        return None;
+    }
+    let flags = words.map(str::to_string).collect();
+    Some((file.to_string(), flags, inline_comment))
+}
+
+fn parse_single_line_moved(
+    line_no: usize,
+    body: &str,
+) -> Option<Result<AnnotatedBuildListEntry, DirectiveProblem>> {
+    let trimmed = body.trim();
+    let (tag, rest) = trimmed.split_once(':')?;
+    if !tag.trim().eq_ignore_ascii_case("moved") {
+        return None;
+    }
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let eb_idx = words
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find_map(|(i, w)| w.ends_with(".eb").then_some(i))?;
+    let record_id = words[0];
+    let file = words[eb_idx].to_string();
+    let pkg_name = package_name(&file).unwrap_or(&file).to_string();
+    if !is_hex64(record_id) {
+        return Some(Err(DirectiveProblem {
+            line: line_no,
+            file,
+            name: pkg_name,
+            detail: format!(
+                "malformed # moved: id={record_id}; expected a 64-character lowercase hex ledger record id"
+            ),
+        }));
+    }
+    let destination = (eb_idx > 1).then(|| words[1..eb_idx].join(" "));
+    let flags = words[eb_idx + 1..]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    Some(Ok(AnnotatedBuildListEntry {
+        line: line_no,
+        file,
+        flags,
+        commented: true,
+        keep: None,
+        route: None,
+        blocker: None,
+        moved: Some(MovedDirective {
+            line: line_no,
+            record_id: record_id.to_string(),
+            destination,
+        }),
+    }))
+}
+
+/// Parse a build list into entries (active and commented-out) with their
+/// attached `# keep:`, `# route:`, `# blocker:`, and `# moved:` annotations,
+/// plus any directive validation problems.
+pub fn parse_annotated_build_list(
+    text: &str,
+) -> (Vec<AnnotatedBuildListEntry>, Vec<DirectiveProblem>) {
+    let mut entries = Vec::new();
+    let mut problems = Vec::new();
+    let mut pending = PendingDirectives::default();
+
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            if !pending.is_empty() {
+                pending.flush_orphans(&mut problems);
+            }
+            continue;
+        }
+        if header(trimmed).is_some() {
+            if !pending.is_empty() {
+                pending.flush_orphans(&mut problems);
+            }
+            continue;
+        }
+        let commented = trimmed.starts_with('#');
+        let body = if commented {
+            trimmed.trim_start_matches('#').trim()
+        } else {
+            trimmed
+        };
+        if let Some((file, flags, inline_comment)) = split_entry_and_inline_comment(body) {
+            if let Some(inline) = inline_comment {
+                pending.parse_comment_body(line_no, inline);
+            }
+            let pkg_name = package_name(&file).unwrap_or(&file).to_string();
+            for (_, detail) in pending.errors.drain(..) {
+                problems.push(DirectiveProblem {
+                    line: line_no,
+                    file: file.clone(),
+                    name: pkg_name.clone(),
+                    detail,
+                });
+            }
+            let keep = pending.keep.take();
+            let route = pending.route.take().map(|(_, r)| r);
+            let blocker = pending.blocker.take();
+            let moved = pending.moved.take();
+
+            if !commented && moved.is_some() {
+                problems.push(DirectiveProblem {
+                    line: line_no,
+                    file: file.clone(),
+                    name: pkg_name.clone(),
+                    detail:
+                        "active build-list line carries # moved:; comment the line out once moved"
+                            .into(),
+                });
+            }
+            if commented && (keep.is_some() || blocker.is_some()) {
+                problems.push(DirectiveProblem {
+                    line: line_no,
+                    file: file.clone(),
+                    name: pkg_name.clone(),
+                    detail:
+                        "commented-out build-list line carries # keep: or # blocker:; uncomment the line or replace with # moved:"
+                            .into(),
+                });
+            }
+            entries.push(AnnotatedBuildListEntry {
+                line: line_no,
+                file,
+                flags,
+                commented,
+                keep,
+                route,
+                blocker,
+                moved,
+            });
+            continue;
+        }
+        if commented {
+            if let Some(single) = parse_single_line_moved(line_no, body) {
+                if !pending.is_empty() {
+                    pending.flush_orphans(&mut problems);
+                }
+                match single {
+                    Ok(entry) => entries.push(entry),
+                    Err(problem) => problems.push(problem),
+                }
+            } else if is_directive_comment(trimmed) {
+                pending.parse_comment_body(line_no, body);
+            } else if !pending.is_empty() {
+                pending.flush_orphans(&mut problems);
+            }
+        }
+    }
+    if !pending.is_empty() {
+        pending.flush_orphans(&mut problems);
+    }
+    (entries, problems)
+}
+
+/// Whether a build-list line's flags bind it to a site/noarch installpath or
+/// site-specific EasyBuild hook (`--installpath*`, `--hook*`, local `--include-easyblocks`).
+pub fn has_site_only_flags(flags: &[String]) -> bool {
+    flags.iter().any(|flag| {
+        let key = flag.split('=').next().unwrap_or(flag);
+        matches!(
+            key,
+            "--installpath"
+                | "--installpath-software"
+                | "--installpath-modules"
+                | "--hook"
+                | "--hooks"
+                | "--include-easyblocks"
+        )
+    })
+}
+
+/// Whether a build-list line's flags place it in a `noarch` tree.
+pub fn has_noarch_installpath(flags: &[String]) -> bool {
+    let mut index = 0;
+    while index < flags.len() {
+        let flag = &flags[index];
+        let (key, val) = match flag.split_once('=') {
+            Some((k, v)) => (k, Some(v)),
+            None => (
+                flag.as_str(),
+                flags
+                    .get(index + 1)
+                    .map(String::as_str)
+                    .filter(|next| !next.starts_with('-')),
+            ),
+        };
+        if matches!(
+            key,
+            "--installpath" | "--installpath-software" | "--installpath-modules"
+        ) && val.is_some_and(|v| v.contains("noarch"))
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Extract the EasyBuild easystack `options:` map from a build-list line's flags,
+/// stripping Jenkins pipeline-only flags (`--include-systems`, `--exclude-systems`,
+/// `--rebuild`, `-f`, `--force`, `--installpath*`, `--hook*`, `--include-easyblocks`).
+pub fn easystack_options_from_flags(
+    flags: &[String],
+) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    let mut index = 0;
+    while index < flags.len() {
+        let flag = &flags[index];
+        if matches!(flag.as_str(), "-f" | "--force" | "--rebuild") {
+            index += 1;
+            continue;
+        }
+        let Some(stripped) = flag.strip_prefix("--") else {
+            index += 1;
+            continue;
+        };
+        let (key, value) = if let Some((k, v)) = stripped.split_once('=') {
+            (k, v.to_string())
+        } else if index + 1 < flags.len() && !flags[index + 1].starts_with('-') {
+            index += 1;
+            (stripped, flags[index].clone())
+        } else {
+            (stripped, "true".to_string())
+        };
+        if matches!(
+            key,
+            "include-systems"
+                | "exclude-systems"
+                | "rebuild"
+                | "force"
+                | "installpath"
+                | "installpath-software"
+                | "installpath-modules"
+                | "hook"
+                | "hooks"
+                | "include-easyblocks"
+        ) {
+            index += 1;
+            continue;
+        }
+        map.insert(key.to_string(), value);
+        index += 1;
+    }
+    map
+}
+
 /// Read the sections of a build list, in file order.
 pub fn parse_sections(text: &str) -> Vec<Section> {
     let mut sections: Vec<Section> = Vec::new();
@@ -205,17 +759,28 @@ pub fn parse_sections(text: &str) -> Vec<Section> {
 /// Regroup the entries of `list` under the sections a previous list files
 /// their packages in. Each entry line is kept as written, commented out or
 /// not and with its flags; within a section entries keep their order in
-/// `list`. Entries whose package no section names go under `unfiled`, last.
+/// `list`. Structured directive comments (`# keep:`, `# route:`, `# blocker:`,
+/// `# moved:`) immediately above an entry stay attached to that entry.
+/// Entries whose package no section names go under `unfiled`, last.
 /// The comment block before the first entry of `list` stays on top; other
 /// comments and headers of `list` are dropped.
 pub fn group_by_sections(list: &str, sections: &[Section], unfiled: &str) -> String {
     let mut preamble = Vec::new();
     let mut grouped: Vec<Vec<&str>> = vec![Vec::new(); sections.len() + 1];
+    let mut pending_directives: Vec<&str> = Vec::new();
     let mut seen_entry = false;
     for line in list.lines() {
-        let Some((file, _)) = entry(line) else {
-            if !seen_entry && header(line).is_none() {
-                preamble.push(line.trim_end());
+        let trimmed = line.trim_end();
+        let Some((file, _)) = entry(trimmed) else {
+            if is_directive_comment(trimmed) {
+                pending_directives.push(trimmed);
+                continue;
+            }
+            if !seen_entry && header(trimmed).is_none() {
+                preamble.append(&mut pending_directives);
+                preamble.push(trimmed);
+            } else {
+                pending_directives.clear();
             }
             continue;
         };
@@ -227,7 +792,8 @@ pub fn group_by_sections(list: &str, sections: &[Section], unfiled: &str) -> Str
                     .position(|s| s.packages.iter().any(|p| p == name))
             })
             .unwrap_or(sections.len());
-        grouped[slot].push(line.trim_end());
+        grouped[slot].append(&mut pending_directives);
+        grouped[slot].push(trimmed);
     }
     while preamble.last().is_some_and(|l| l.is_empty()) {
         preamble.pop();
@@ -401,6 +967,92 @@ CP2K-2025.1-foss-2025a.eb\n";
 \n\
 #### New in this generation ####\n\
 # SeisSol-1.3.1-foss-2026.1.eb\n"
+        );
+    }
+
+    #[test]
+    fn group_by_sections_preserves_directives_above_entries() {
+        let sections = parse_sections(SECTIONED);
+        let list = "# keep: SITE-1234 site-tuned MPI hook\n\
+OpenMPI-5.0.10-GCC-15.2.0.eb --hooks=/sw/hooks/mpi_hook.py\n\
+# route: cvmfs\n\
+# blocker: PR-99 waiting on upstream merge\n\
+GROMACS-2026.3-foss-2026.1.eb\n";
+        assert_eq!(
+            group_by_sections(list, &sections, "New in this generation"),
+            "#### MPI Libraries ####\n\
+# keep: SITE-1234 site-tuned MPI hook\n\
+OpenMPI-5.0.10-GCC-15.2.0.eb --hooks=/sw/hooks/mpi_hook.py\n\
+\n\
+#### Chemistry ####\n\
+# route: cvmfs\n\
+# blocker: PR-99 waiting on upstream merge\n\
+GROMACS-2026.3-foss-2026.1.eb\n"
+        );
+    }
+
+    #[test]
+    fn parse_annotated_build_list_parses_keep_route_blocker_and_moved() {
+        let rid = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let text = format!(
+            "#### Chemistry ####\n\
+# keep: SITE-100 custom site MPI tuning\n\
+# route: gpfs\n\
+OpenMPI-5.0.8-GCC-14.3.0.eb --hooks=/opt/site/hooks/mpi.py\n\
+# route: cvmfs\n\
+# blocker: PR-42 waiting on Stratum 0 merge\n\
+GROMACS-2025.2-foss-2025a.eb --from-commit=953321cef7def8a07ac690c9c528ce859f3e9702 --include-systems=x86_64\n\
+# moved: {rid} software.example.org\n\
+# CP2K-2025.1-foss-2025a.eb --include-systems=x86_64\n\
+# moved: {rid} software.eessi.io hwloc-2.11.2-GCCcore-14.2.0.eb\n"
+        );
+        let (entries, problems) = parse_annotated_build_list(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(entries.len(), 4);
+
+        assert_eq!(entries[0].file, "OpenMPI-5.0.8-GCC-14.3.0.eb");
+        assert!(!entries[0].commented);
+        assert_eq!(
+            entries[0].keep.as_ref().map(|k| k.ticket.as_str()),
+            Some("SITE-100")
+        );
+        assert_eq!(entries[0].route.as_deref(), Some("gpfs"));
+
+        assert_eq!(entries[1].file, "GROMACS-2025.2-foss-2025a.eb");
+        assert_eq!(entries[1].route.as_deref(), Some("cvmfs"));
+        assert_eq!(
+            entries[1].blocker.as_ref().map(|b| b.ticket.as_str()),
+            Some("PR-42")
+        );
+        let opts = easystack_options_from_flags(&entries[1].flags);
+        assert_eq!(
+            opts.get("from-commit").map(String::as_str),
+            Some("953321cef7def8a07ac690c9c528ce859f3e9702")
+        );
+        assert!(!opts.contains_key("include-systems"));
+
+        assert_eq!(entries[2].file, "CP2K-2025.1-foss-2025a.eb");
+        assert!(entries[2].commented);
+        assert_eq!(
+            entries[2].moved.as_ref().map(|m| m.record_id.as_str()),
+            Some(rid)
+        );
+        assert_eq!(
+            entries[2]
+                .moved
+                .as_ref()
+                .and_then(|m| m.destination.as_deref()),
+            Some("software.example.org")
+        );
+
+        assert_eq!(entries[3].file, "hwloc-2.11.2-GCCcore-14.2.0.eb");
+        assert!(entries[3].commented);
+        assert_eq!(
+            entries[3]
+                .moved
+                .as_ref()
+                .and_then(|m| m.destination.as_deref()),
+            Some("software.eessi.io")
         );
     }
 }

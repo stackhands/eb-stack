@@ -18,8 +18,7 @@ use crate::domain::{StackLock, Toolchain};
 use crate::easystack::{filename_toolchain, llvm_family_name};
 use crate::gap::{names_from_listing, software_name};
 use crate::hierarchy::known_hierarchy;
-use crate::jenkins::parse_build_list;
-use crate::shard::parse_lines;
+use crate::jenkins::{has_noarch_installpath, parse_annotated_build_list, AnnotatedBuildListEntry};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,6 +70,11 @@ pub struct ProvidedRequest {
     /// Name list that replaces passing each group-restricted name as `--licensed`.
     /// Absent, and with no `--licensed`, there is no warning.
     pub licensed_file: Option<PathBuf>,
+    /// Optional ledger NDJSON log used to verify `# moved: <ledger-record-id>` annotations.
+    pub ledger: Option<PathBuf>,
+    /// Require every active line that is not licensed, noarch, or `# keep:` to carry
+    /// `# blocker: <ticket> <reason>` (Phase 8 shrink-Jenkins gate).
+    pub require_route: bool,
     /// Print the report as JSON. Wins over `format` when set.
     pub json: bool,
     /// Text, GitHub workflow commands, or JSON.
@@ -118,6 +122,41 @@ pub struct UnparsedLine {
     pub line: usize,
 }
 
+/// One active build-list line kept on the site layer via `# keep: <ticket> <reason>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeptLine {
+    /// Build list the line came from.
+    pub list: String,
+    /// 1-based line in the build list.
+    pub line: usize,
+    /// The line's easyconfig, as written.
+    pub file: String,
+    /// Package name parsed from that filename.
+    pub name: String,
+    /// Issue or ticket identifier from `# keep: <ticket> <reason>`.
+    pub ticket: String,
+    /// Reason string from `# keep: <ticket> <reason>`.
+    pub reason: String,
+}
+
+/// One commented-out build-list line retired via `# moved: <ledger-record-id> [destination]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MovedLine {
+    /// Build list the line came from.
+    pub list: String,
+    /// 1-based line in the build list.
+    pub line: usize,
+    /// The line's easyconfig, as written.
+    pub file: String,
+    /// Package name parsed from that filename.
+    pub name: String,
+    /// 64-hex SHA-256 ledger record id.
+    pub record_id: String,
+    /// Optional target repository (`software.example.org`, `software.eessi.io`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+}
+
 /// What `stack provided` found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProvidedReport {
@@ -125,7 +164,7 @@ pub struct ProvidedReport {
     pub hits: Vec<ProvidedHit>,
     /// `.eb` lines whose filename names no package.
     pub unparsed: Vec<UnparsedLine>,
-    /// Lines `--allow` kept off `hits`.
+    /// Lines `--allow` or `# keep:` kept off `hits`.
     pub allowed: usize,
     /// Distinct package names the baseline provides.
     pub provided: usize,
@@ -137,6 +176,16 @@ pub struct ProvidedReport {
     pub family: Vec<LineNote>,
     /// Lines that name a group-restricted package. Warnings.
     pub licensed: Vec<LineNote>,
+    /// Active lines carrying a valid `# keep: <ticket> <reason>` annotation.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<KeptLine>,
+    /// Commented-out lines carrying a valid `# moved: <ledger-record-id>` annotation.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moved: Vec<MovedLine>,
+    /// Malformed or missing build-list migration annotations (`# keep:`, `# route:`,
+    /// `# blocker:`, `# moved:`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<LineNote>,
     /// Whether a licensed warning fails the command.
     #[serde(skip)]
     pub strict: bool,
@@ -187,6 +236,14 @@ impl ProvidedReport {
                 "{n} build-list {} {} in a family lock",
                 plural(n, "line", "lines"),
                 plural(n, "belongs", "belong"),
+            ));
+        }
+        if !self.annotations.is_empty() {
+            let n = self.annotations.len();
+            parts.push(format!(
+                "{n} build-list {} {} invalid or missing migration annotations",
+                plural(n, "line", "lines"),
+                plural(n, "has", "have"),
             ));
         }
         if self.strict && !self.licensed.is_empty() {
@@ -249,41 +306,59 @@ pub fn run_provided(args: &ProvidedRequest) -> Result<ProvidedReport> {
         .map(|path| read_family_lock(path))
         .collect::<Result<Vec<_>>>()?;
     let licensed = read_licensed(args.licensed_file.as_deref(), &args.licensed)?;
+    let ledger_ids: Option<(String, BTreeSet<String>)> = match &args.ledger {
+        Some(path) => {
+            if path.is_dir() {
+                return Err(usage(format!(
+                    "--ledger {} is a directory; pass the ledger log file",
+                    path.display()
+                )));
+            }
+            let records = crate::ledger::read_log(path)
+                .with_context(|| format!("--ledger {}", path.display()))?;
+            let ids = records.into_iter().map(|r| r.id).collect();
+            Some((path.display().to_string(), ids))
+        }
+        None => None,
+    };
     let allowed_toolchains = site_layer_toolchains()?;
-    let mut hits = Vec::new();
-    let mut unparsed = Vec::new();
-    let mut allowed = 0usize;
-    let mut toolchain = Vec::new();
-    let mut hooks = Vec::new();
-    let mut family = Vec::new();
-    let mut licensed_notes = Vec::new();
+    let mut accum = ProvidedAccum::default();
     for path in &args.build_lists {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("--build-list {}: not readable", path.display()))?;
         let list = path.display().to_string();
-        classify_list(
+        let (annotated, problems) = parse_annotated_build_list(&text);
+        for problem in problems {
+            accum.annotations.push(LineNote {
+                list: list.clone(),
+                line: problem.line,
+                file: problem.file,
+                name: problem.name,
+                detail: problem.detail,
+            });
+        }
+        classify_annotated_list(
             &list,
-            &text,
+            &annotated,
             &provided,
             &allow,
-            &mut hits,
-            &mut unparsed,
-            &mut allowed,
+            ledger_ids
+                .as_ref()
+                .map(|(label, ids)| (label.as_str(), ids)),
+            &mut accum,
         );
         note_extras(
             &list,
-            &text,
+            &annotated,
             &NoteCtx {
                 provided: &provided,
                 allow: &allow,
                 families: &families,
                 licensed: &licensed,
                 allowed_toolchains: &allowed_toolchains,
+                require_route: args.require_route,
             },
-            &mut toolchain,
-            &mut hooks,
-            &mut family,
-            &mut licensed_notes,
+            &mut accum,
         );
     }
     let format = if args.json {
@@ -292,14 +367,17 @@ pub fn run_provided(args: &ProvidedRequest) -> Result<ProvidedReport> {
         args.format
     };
     let report = ProvidedReport {
-        hits,
-        unparsed,
-        allowed,
+        hits: accum.hits,
+        unparsed: accum.unparsed,
+        allowed: accum.allowed,
         provided: provided.len(),
-        toolchain,
-        hooks,
-        family,
-        licensed: licensed_notes,
+        toolchain: accum.toolchain,
+        hooks: accum.hooks,
+        family: accum.family,
+        licensed: accum.licensed,
+        kept: accum.kept,
+        moved: accum.moved,
+        annotations: accum.annotations,
         strict: args.strict,
         stdout: String::new(),
     };
@@ -394,58 +472,90 @@ fn site_layer_toolchains() -> Result<Vec<String>> {
         .collect())
 }
 
-fn classify_list(
+#[derive(Default)]
+struct ProvidedAccum {
+    hits: Vec<ProvidedHit>,
+    unparsed: Vec<UnparsedLine>,
+    allowed: usize,
+    toolchain: Vec<LineNote>,
+    hooks: Vec<LineNote>,
+    family: Vec<LineNote>,
+    licensed: Vec<LineNote>,
+    kept: Vec<KeptLine>,
+    moved: Vec<MovedLine>,
+    annotations: Vec<LineNote>,
+}
+
+fn classify_annotated_list(
     list: &str,
-    text: &str,
+    entries: &[AnnotatedBuildListEntry],
     provided: &BTreeSet<String>,
     allow: &BTreeSet<String>,
-    hits: &mut Vec<ProvidedHit>,
-    unparsed: &mut Vec<UnparsedLine>,
-    allowed: &mut usize,
+    ledger_ids: Option<(&str, &BTreeSet<String>)>,
+    accum: &mut ProvidedAccum,
 ) {
-    for entry in entries(text) {
+    for entry in entries {
+        if entry.commented {
+            if let Some(moved_dir) = &entry.moved {
+                let name = software_name(&entry.file).unwrap_or_else(|| entry.file.clone());
+                if let Some((ledger_label, ids)) = ledger_ids {
+                    if !ids.contains(&moved_dir.record_id) {
+                        accum.annotations.push(LineNote {
+                            list: list.to_string(),
+                            line: entry.line,
+                            file: entry.file.clone(),
+                            name,
+                            detail: format!(
+                                "moved={} is not in ledger {ledger_label}",
+                                moved_dir.record_id
+                            ),
+                        });
+                        continue;
+                    }
+                }
+                accum.moved.push(MovedLine {
+                    list: list.to_string(),
+                    line: entry.line,
+                    file: entry.file.clone(),
+                    name,
+                    record_id: moved_dir.record_id.clone(),
+                    destination: moved_dir.destination.clone(),
+                });
+            }
+            continue;
+        }
         let Some(name) = software_name(&entry.file) else {
-            unparsed.push(UnparsedLine {
+            accum.unparsed.push(UnparsedLine {
                 list: list.to_string(),
-                file: entry.file,
+                file: entry.file.clone(),
                 line: entry.line,
             });
             continue;
         };
+        if let Some(keep_dir) = &entry.keep {
+            accum.kept.push(KeptLine {
+                list: list.to_string(),
+                line: entry.line,
+                file: entry.file.clone(),
+                name: name.clone(),
+                ticket: keep_dir.ticket.clone(),
+                reason: keep_dir.reason.clone(),
+            });
+        }
         if !provided.contains(&name.to_lowercase()) {
             continue;
         }
-        if allow.contains(&name.to_lowercase()) {
-            *allowed += 1;
+        if allow.contains(&name.to_lowercase()) || entry.keep.is_some() {
+            accum.allowed += 1;
             continue;
         }
-        hits.push(ProvidedHit {
+        accum.hits.push(ProvidedHit {
             list: list.to_string(),
-            file: entry.file,
+            file: entry.file.clone(),
             name,
             line: entry.line,
         });
     }
-}
-
-struct Entry {
-    line: usize,
-    file: String,
-    flags: Vec<String>,
-}
-
-fn entries(text: &str) -> Vec<Entry> {
-    parse_lines(text)
-        .into_iter()
-        .filter_map(|shard_line| {
-            let line = parse_build_list(&shard_line.text).into_iter().next()?;
-            Some(Entry {
-                line: shard_line.number,
-                file: line.file,
-                flags: line.flags,
-            })
-        })
-        .collect()
 }
 
 struct NoteCtx<'a> {
@@ -454,30 +564,28 @@ struct NoteCtx<'a> {
     families: &'a [FamilyLock],
     licensed: &'a BTreeMap<String, String>,
     allowed_toolchains: &'a [String],
+    require_route: bool,
 }
 
 fn note_extras(
     list: &str,
-    text: &str,
+    entries: &[AnnotatedBuildListEntry],
     ctx: &NoteCtx<'_>,
-    toolchain_notes: &mut Vec<LineNote>,
-    hook_notes: &mut Vec<LineNote>,
-    family_notes: &mut Vec<LineNote>,
-    licensed_notes: &mut Vec<LineNote>,
+    accum: &mut ProvidedAccum,
 ) {
-    for entry in entries(text) {
+    for entry in entries.iter().filter(|e| !e.commented) {
         let Some(name) = software_name(&entry.file) else {
             continue;
         };
         let key = name.to_lowercase();
         if let Some(detail) = toolchain_detail(&entry.file, ctx.families, ctx.allowed_toolchains) {
-            toolchain_notes.push(note(list, &entry, &name, detail));
+            accum.toolchain.push(note(list, entry, &name, detail));
         }
         let hooks = hook_flags(&entry.flags);
         if !hooks.is_empty() {
-            hook_notes.push(note(
+            accum.hooks.push(note(
                 list,
-                &entry,
+                entry,
                 &name,
                 format!(
                     "sets={}; which replaces EESSI's hooks",
@@ -485,7 +593,7 @@ fn note_extras(
                 ),
             ));
         }
-        if !ctx.provided.contains(&key) && !ctx.allow.contains(&key) {
+        if !ctx.provided.contains(&key) && !ctx.allow.contains(&key) && entry.keep.is_none() {
             let hits: Vec<&FamilyLock> = ctx
                 .families
                 .iter()
@@ -503,21 +611,38 @@ fn note_extras(
                 } else {
                     "use those locks instead of the site layer"
                 };
-                family_notes.push(note(list, &entry, &name, format!("{described}; {which}")));
+                accum
+                    .family
+                    .push(note(list, entry, &name, format!("{described}; {which}")));
             }
         }
         if let Some(display) = ctx.licensed.get(&key) {
-            licensed_notes.push(note(
+            accum.licensed.push(note(
                 list,
-                &entry,
+                entry,
                 display,
                 "which is group-restricted; keep it off the shared site layer".into(),
             ));
         }
+        if ctx.require_route {
+            let is_licensed =
+                ctx.licensed.contains_key(&key) || entry.route.as_deref() == Some("gpfs");
+            let is_noarch =
+                entry.route.as_deref() == Some("noarch") || has_noarch_installpath(&entry.flags);
+            let is_kept = entry.keep.is_some() || ctx.allow.contains(&key);
+            if !is_licensed && !is_noarch && !is_kept && entry.blocker.is_none() {
+                accum.annotations.push(note(
+                    list,
+                    entry,
+                    &name,
+                    "active site-layer line is not licensed, noarch, or # keep:; add '# blocker: <ticket> <reason>' or migrate and mark '# moved: <ledger-id>'".into(),
+                ));
+            }
+        }
     }
 }
 
-fn note(list: &str, entry: &Entry, name: &str, detail: String) -> LineNote {
+fn note(list: &str, entry: &AnnotatedBuildListEntry, name: &str, detail: String) -> LineNote {
     LineNote {
         list: list.to_string(),
         line: entry.line,
@@ -639,6 +764,7 @@ fn render_text(report: &ProvidedReport) -> String {
         .map(|note| ("toolchain", note))
         .chain(report.hooks.iter().map(|note| ("hooks", note)))
         .chain(report.family.iter().map(|note| ("family", note)))
+        .chain(report.annotations.iter().map(|note| ("annotation", note)))
         .chain(report.licensed.iter().map(|note| ("licensed", note)))
     {
         out.push_str(&format!(
@@ -679,6 +805,7 @@ fn render_github(report: &ProvidedReport) -> String {
         .map(|note| ("toolchain", note))
         .chain(report.hooks.iter().map(|note| ("hooks", note)))
         .chain(report.family.iter().map(|note| ("family", note)))
+        .chain(report.annotations.iter().map(|note| ("annotation", note)))
     {
         out.push_str(&github(
             "error",
@@ -702,17 +829,34 @@ fn render_github(report: &ProvidedReport) -> String {
 }
 
 fn count_line(report: &ProvidedReport) -> String {
-    format!(
-        "hits={} unparsed={} allowed={} provided={} toolchain={} hooks={} family={} licensed={}\n",
-        report.hits.len(),
-        report.unparsed.len(),
-        report.allowed,
-        report.provided,
-        report.toolchain.len(),
-        report.hooks.len(),
-        report.family.len(),
-        report.licensed.len(),
-    )
+    if report.kept.is_empty() && report.moved.is_empty() && report.annotations.is_empty() {
+        format!(
+            "hits={} unparsed={} allowed={} provided={} toolchain={} hooks={} family={} licensed={}\n",
+            report.hits.len(),
+            report.unparsed.len(),
+            report.allowed,
+            report.provided,
+            report.toolchain.len(),
+            report.hooks.len(),
+            report.family.len(),
+            report.licensed.len(),
+        )
+    } else {
+        format!(
+            "hits={} unparsed={} allowed={} provided={} toolchain={} hooks={} family={} licensed={} kept={} moved={} annotations={}\n",
+            report.hits.len(),
+            report.unparsed.len(),
+            report.allowed,
+            report.provided,
+            report.toolchain.len(),
+            report.hooks.len(),
+            report.family.len(),
+            report.licensed.len(),
+            report.kept.len(),
+            report.moved.len(),
+            report.annotations.len(),
+        )
+    }
 }
 
 fn github(severity: &str, file: &str, line: usize, title: &str, message: &str) -> String {
@@ -753,27 +897,30 @@ mod tests {
     fn classify(text: &str, provided: &[&str], allow: &[&str]) -> ProvidedReport {
         let provided: BTreeSet<String> = provided.iter().map(|name| name.to_lowercase()).collect();
         let allow: BTreeSet<String> = allow.iter().map(|name| name.to_lowercase()).collect();
-        let mut hits = Vec::new();
-        let mut unparsed = Vec::new();
-        let mut allowed_count = 0;
-        classify_list(
-            "site.list",
-            text,
-            &provided,
-            &allow,
-            &mut hits,
-            &mut unparsed,
-            &mut allowed_count,
-        );
+        let mut accum = ProvidedAccum::default();
+        let (annotated, problems) = parse_annotated_build_list(text);
+        for problem in problems {
+            accum.annotations.push(LineNote {
+                list: "site.list".into(),
+                line: problem.line,
+                file: problem.file,
+                name: problem.name,
+                detail: problem.detail,
+            });
+        }
+        classify_annotated_list("site.list", &annotated, &provided, &allow, None, &mut accum);
         ProvidedReport {
-            hits,
-            unparsed,
-            allowed: allowed_count,
+            hits: accum.hits,
+            unparsed: accum.unparsed,
+            allowed: accum.allowed,
             provided: provided.len(),
             toolchain: Vec::new(),
             hooks: Vec::new(),
             family: Vec::new(),
             licensed: Vec::new(),
+            kept: accum.kept,
+            moved: accum.moved,
+            annotations: accum.annotations,
             strict: false,
             stdout: String::new(),
         }
@@ -816,6 +963,30 @@ not-a-version.eb
         let report = classify("VASP-6.5.1.eb\n", &["GROMACS"], &[]);
         assert!(report.hits.is_empty());
         assert!(report.unparsed.is_empty());
+        assert!(report.failure().is_none());
+    }
+
+    #[test]
+    fn keep_and_moved_annotations_waive_hits_and_record_provenance() {
+        let rid = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let text = format!(
+            "# keep: SITE-101 site-tuned GROMACS variant\n\
+GROMACS-2026.0-foss-2026.1.eb\n\
+# moved: {rid} software.example.org\n\
+# FFTW-3.3.10-gompi-2026.1.eb\n"
+        );
+        let report = classify(&text, &["GROMACS", "FFTW"], &[]);
+        assert!(report.hits.is_empty(), "{:?}", report.hits);
+        assert!(report.annotations.is_empty(), "{:?}", report.annotations);
+        assert_eq!(report.allowed, 1);
+        assert_eq!(report.kept.len(), 1);
+        assert_eq!(report.kept[0].ticket, "SITE-101");
+        assert_eq!(report.moved.len(), 1);
+        assert_eq!(report.moved[0].record_id, rid);
+        assert_eq!(
+            report.moved[0].destination.as_deref(),
+            Some("software.example.org")
+        );
         assert!(report.failure().is_none());
     }
 }
