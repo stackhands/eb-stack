@@ -38,6 +38,7 @@ fn recipe_lint_json_marks_escaped_percent_entries_as_info() {
     )
     .expect("write recipe");
     let output = Command::new(binary)
+        .env("EB_STACK_EB", "none")
         .args(["recipe", "lint", recipe.to_str().expect("utf8 path")])
         .output()
         .expect("recipe lint");

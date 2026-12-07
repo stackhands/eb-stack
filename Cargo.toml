@@ -9,7 +9,6 @@ description = "Turn conda-forge, Spack, and EasyBuild recipes into Resolvo-solve
 license = "MIT"
 authors = ["Rohit Goswami <rgoswami@ieee.org>"]
 repository = "https://github.com/stackhands/eb-stack"
-homepage = "https://eb-stack.rgoswami.me"
 documentation = "https://eb-stack.rgoswami.me"
 readme = "README.md"
 keywords = ["easybuild", "resolvo", "sbom", "hpc", "mcp"]

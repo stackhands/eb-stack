@@ -9,10 +9,10 @@ a configured local or SSH target, optionally through Slurm, Podman, or Docker.
 
 | Version | Supported |
 |---------|-----------|
-| 0.3.x   | Yes       |
-| < 0.3   | No        |
+| 0.10.x  | Yes       |
+| < 0.10  | No        |
 
-Security fixes apply to the latest `0.3.x` release and to `main`.
+Security fixes apply to the latest `0.10.x` release and to `main`.
 
 ## Trust boundaries
 
