@@ -43,7 +43,7 @@ jobs:
           fi
       - uses: dtolnay/rust-toolchain@stable
         if: steps.present.outputs.skip != 'true'
-      - uses: rust-lang/crates-io-auth-action@v1.0.5
+      - uses: rust-lang/crates-io-auth-action@v1.0.6
         id: auth
         if: steps.present.outputs.skip != 'true'
         continue-on-error: true
