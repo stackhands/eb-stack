@@ -6,6 +6,30 @@ use std::sync::Mutex;
 
 static WORKSPACE_ENV_LOCK: Mutex<()> = Mutex::new(());
 
+struct RestoreEbEnv {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    previous: Option<std::ffi::OsString>,
+}
+
+impl Drop for RestoreEbEnv {
+    fn drop(&mut self) {
+        match self.previous.take() {
+            Some(value) => std::env::set_var("EB_STACK_EB", value),
+            None => std::env::remove_var("EB_STACK_EB"),
+        }
+    }
+}
+
+fn without_ambient_eb() -> RestoreEbEnv {
+    let lock = WORKSPACE_ENV_LOCK.lock().expect("workspace env lock");
+    let previous = std::env::var_os("EB_STACK_EB");
+    std::env::set_var("EB_STACK_EB", "none");
+    RestoreEbEnv {
+        _lock: lock,
+        previous,
+    }
+}
+
 /// Integers that a document states as a tool count (`48 tools`).
 fn documented_tool_counts(text: &str) -> Vec<usize> {
     let mut counts = Vec::new();
@@ -664,6 +688,7 @@ version = "2026.1"
 
 #[test]
 fn mcp_recipe_lint_reports_style_findings() {
+    let _eb = without_ambient_eb();
     let temp = tempfile::tempdir().expect("tempdir");
     let recipe = temp.path().join("long.eb");
     let long = format!(
@@ -792,6 +817,7 @@ fn mcp_recipe_edit_model_guard_reverts_arm3_field_clobbering() {
 
 #[test]
 fn mcp_recipe_lint_reports_syntax_errors_and_a_clean_flag() {
+    let _eb = without_ambient_eb();
     let temp = tempfile::tempdir().expect("tempdir");
     let broken = temp.path().join("broken.eb");
     std::fs::write(
@@ -867,6 +893,7 @@ toolchain = SYSTEM
 
 #[test]
 fn mcp_recipe_lint_is_not_clean_while_percent_formatting_remains() {
+    let _eb = without_ambient_eb();
     let temp = tempfile::tempdir().expect("tempdir");
     let recipe = temp.path().join("p7zip.eb");
     std::fs::write(
@@ -952,6 +979,7 @@ fn mcp_dep_versions_lists_versions_from_a_tree_and_refuses_to_guess() {
 
 #[test]
 fn mcp_recipe_lint_compares_against_the_file_as_first_seen() {
+    let _eb = without_ambient_eb();
     let temp = tempfile::tempdir().expect("tempdir");
     let recipe = temp.path().join("pkg.eb");
     // The name has a software-specific easyblock, so the recipe stays a valid
@@ -1009,6 +1037,7 @@ fn mcp_recipe_lint_compares_against_the_file_as_first_seen() {
 
 #[test]
 fn mcp_recipe_lint_and_diff_report_open_review_items() {
+    let _eb = without_ambient_eb();
     let temp = tempfile::tempdir().expect("tempdir");
     let recipe = temp.path().join("items.eb");
     let pre = "easyblock = 'CMakeMake'\nname = 'items'\nconfigopts = '-DBUILD_SHARED_LIBS=ON'\nsanity_check_paths = {\n    'files': ['bin/items'],\n    'dirs': [],\n}\nruntest = 'check'\nmoduleclass = 'tools'\nversion = '1.0'\nhomepage = 'https://example.invalid/items'\ndescription = 'synthetic'\ntoolchain = SYSTEM\n";
@@ -1087,6 +1116,7 @@ fn mcp_recipe_lint_and_diff_report_open_review_items() {
 
 #[test]
 fn mcp_recipe_lint_file_scope_keeps_preexisting_errors_advisory() {
+    let _eb = without_ambient_eb();
     let temp = tempfile::tempdir().expect("tempdir");
     let recipe = temp.path().join("tool.eb");
     let pre = "easyblock = 'MesonNinja'\nname = 'tool'\nversion_tag = 'v1'\nbuilddependencies = [\n    ('Meson', '1.8.2'),\n]\nsanity_check_commands = ['python -c \"import tool\"']\nversion = '1.0'\nhomepage = 'https://example.invalid/tool'\ndescription = 'synthetic'\ntoolchain = SYSTEM\n";
@@ -1153,6 +1183,7 @@ fn mcp_recipe_lint_file_scope_keeps_preexisting_errors_advisory() {
 
 #[test]
 fn mcp_recipe_lint_review_lines_and_base_decide_formatting_scope() {
+    let _eb = without_ambient_eb();
     let temp = tempfile::tempdir().expect("tempdir");
     let base = temp.path().join("base.eb");
     let recipe = temp.path().join("tool.eb");
@@ -1191,6 +1222,7 @@ fn mcp_recipe_lint_review_lines_and_base_decide_formatting_scope() {
 
 #[test]
 fn mcp_recipe_lint_base_reports_removed_templates() {
+    let _eb = without_ambient_eb();
     let temp = tempfile::tempdir().expect("tempdir");
     let base = temp.path().join("base.eb");
     let edited = temp.path().join("edited.eb");
@@ -2396,6 +2428,7 @@ fn mcp_tool(id: i64, name: &str, arguments: serde_json::Value) -> serde_json::Va
 
 #[test]
 fn mcp_recipe_findings_match_the_cli_on_hardcases_and_eon() {
+    let _eb = without_ambient_eb();
     let bin = env!("CARGO_BIN_EXE_eb-stack");
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let recipes = [
