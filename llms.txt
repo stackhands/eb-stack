@@ -6,7 +6,7 @@ The binary is `eb-stack`. The crate is `eb_stack`. Rust 1.90 or newer builds it 
 
 ## Getting started
 
-- [eb-stack](https://eb-stack.rgoswami.me/index.html.md): A site that rebuilds an EESSI or EasyBuild generation keeps the dependency lock, the EasyBuild run, and the checks after install as separate records.
+- [eb-stack](https://eb-stack.rgoswami.me/index.html.md): Stock eb --robot builds an existing easyconfig cleanly, and eessi-bot-software-layer drives pull requests for EESSI's CernVM-FS repository.
 - [Get started](https://eb-stack.rgoswami.me/get-started.html.md): This path is for a site administrator. It uses a checkout of the repository and eb-stack 0.10.0 on PATH. The fixtures in the checkout are the inputs. Installation is how the binary gets onto PATH. A full EasyBuild
 - [Installation](https://eb-stack.rgoswami.me/install.html.md): eb-stack 0.10.0 is the crates.io package eb_stack and the GitHub release v0.10.0.
 - [Tutorial: foreign recipe to verified EasyBuild package](https://eb-stack.rgoswami.me/tutorial.html.md): This tutorial plans conda-forge eOn, explains the artifacts, and routes the result into a build campaign.
@@ -64,6 +64,7 @@ The binary is `eb-stack`. The crate is `eb_stack`. Rust 1.90 or newer builds it 
 
 ## Topics
 
+- [Why eb-stack over stock EasyBuild and EESSI-bot](https://eb-stack.rgoswami.me/explanation/vs-stock-easybuild.html.md): EasyBuild builds a single easyconfig well.
 - [Sharding and inode admission](https://eb-stack.rgoswami.me/explanation/sharding-admission.html.md): A Jenkins build list for one node type is one file of easyconfig lines.
 - [From recipe to verified package](https://eb-stack.rgoswami.me/explanation/lifecycle.html.md): The lifecycle has three claims. Treating them as one is the main source of incorrect status reports. The campaign JSON field for the third claim is binary_verified; prose calls it binary-verified. Those names, and
 - [Architecture](https://eb-stack.rgoswami.me/explanation/architecture.html.md): eb-stack separates package intent, dependency selection, recipe emission, and empirical build evidence.

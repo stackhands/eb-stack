@@ -10,80 +10,111 @@
        <img class="eb-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
        <div>
          <p class="eb-hero-name">eb-stack</p>
-         <p class="eb-hero-sub">0.10.0</p>
+         <p class="eb-hero-sub">v0.10.0 · Foreign recipes, Resolvo locks, and sharded EasyBuild campaigns</p>
        </div>
      </div>
-     <p class="eb-hero-tagline">eb-stack reads conda-forge, Spack, PyPI, CRAN, Cargo, LuaRocks, Raku, and EasyBuild recipes into one package plan, writes a planned CycloneDX SBOM and a Resolvo lock per profile, emits one conventional easyconfig per profile, and drives those recipes through a persisted build campaign.</p>
+     <p class="eb-hero-tagline">Turn conda-forge, Spack, PyPI, CRAN, Cargo, LuaRocks, Raku, and EasyBuild recipes into one canonical package plan, a planned CycloneDX SBOM, Resolvo-locked easyconfigs, and verified remote build campaigns.</p>
+     <div class="eb-hero-pills">
+       <span>Rust binary</span>
+       <span>Resolvo SAT solver</span>
+       <span>CycloneDX SBOM</span>
+       <span>Inode admission (exit 78)</span>
+       <span>RFC 9162 ledger</span>
+       <span>CLI + MCP server</span>
+     </div>
+     <p class="eb-hero-flow">foreign or .eb recipe  ->  package.plan.json + SBOM  ->  Resolvo lock + .eb  ->  shard / admit / campaign run</p>
    </div>
 
 ============
 ``eb-stack``
 ============
 
-Version 0.10.0 is the crates.io package and the GitHub release. ``package plan`` and ``package bump`` establish *resolves*. ``campaign run`` establishes *builds* and *binary-verified*.
+Version 0.10.0 is the crates.io package and the GitHub release. ``package plan`` and ``package bump`` establish *resolves*. ``campaign run`` establishes *builds* and *binary-verified*. EasyBuild still runs every build; ``eb-stack`` handles planning, locking, sharding, blast-radius analysis, and claim verification around it.
+#+end_export
 
+#+begin_src bash
+cargo install eb_stack --locked        # or fetch a release archive (Linux, macOS, Windows)
+eb-stack --version                     # eb-stack 0.10.0
+#+end_src
+
+* Why eb-stack over stock EasyBuild and EESSI-bot
+
+Stock ~eb --robot~ builds an existing easyconfig cleanly, and ~eessi-bot-software-layer~ drives pull requests for EESSI's CernVM-FS repository.
+Neither translates foreign recipes, solves ~exts_list~ providers across a stack, guards shared-scratch inode quotas before dispatch, or tracks build and runtime verification separately.
+
+| Task or failure mode | Stock EasyBuild / EESSI-bot | ~eb-stack~ |
+|----------------------+-----------------------------+------------|
+| Porting from conda-forge, Spack, PyPI, CRAN, or Cargo | Manual ~.eb~ authoring; silent drift on unsupported expressions | ~package plan~ emits ~package.plan.json~, a CycloneDX SBOM, and source-located residuals |
+| Resolving ~numpy~ / bundled extensions | ~eb --robot~ resolves top-level ~.eb~ files only | Resolvo expands ~exts_list~ (~#ext:~) and locks to the parent bundle (~SciPy-bundle~) |
+| Annual toolchain bumps | Per-file ~--try-toolchain~ with no stack-wide blast radius | ~package bump~ + ~rebuild-set~ + ~sbom-blast-radius~ lock the full closure before building |
+| Large build lists on shared scratch | ~eb --easystack --job~ can exhaust scratch inode quotas mid-run | ~stack shard~ groups parallel lanes; ~stack admit~ exits ~78~ when inode headroom is too low |
+| Proving what passed | Exit code ~0~ conflates solving, compiling, and runtime checks | Claim ladder separates ~resolves~, ~builds~, and ~binary-verified~ with typed findings |
+| Site lifecycle queries | One-off shell scripts over PRs, Lmod logs, and CVMFS diffs | ~pr-overlap~, ~stack gap~, ~stack arch~, ~stack oom~, and ~ledger~ backed by ~rfc9162~ |
+
+If one existing ~.eb~ file already builds cleanly on one host, plain ~eb --robot~ is enough.
+Read [[file:explanation/vs-stock-easybuild.org][Why eb-stack over stock EasyBuild and EESSI-bot]] for the full boundary analysis.
+
+* Choose where to start
+
+| Need | Start here |
+|------+------------|
+| Install a prebuilt archive or build from crates.io | [[file:install.org][Installation]] |
+| Try bundled fixtures, sharding, and exit ~78~ in five minutes | [[file:get-started.org][Get started]] |
+| Walk through porting conda-forge ~eOn~ into a verified campaign | [[file:tutorial.org][Tutorial]] |
+| Run an annual toolchain bump or port a new package | [[file:howto/run-annual-bump.org][Annual bump]], [[file:howto/new-package.org][New package]] |
+| Split a Jenkins or CI build list without filling scratch inodes | [[file:howto/stack-shard.org][Split a build list]], [[file:explanation/sharding-admission.org][Sharding and inode admission]] |
+| Check EESSI rebuild blast radius, PR overlap, or OOM risk | [[file:howto/rebuild-set.org][Rebuild set]], [[file:howto/pr-overlap.org][PR overlap]], [[file:howto/oom-profile.org][OOM profile]] |
+| Look up CLI flags, exit statuses, MCP tools, or Rust APIs | [[file:reference/cli.org][CLI reference]], [[file:reference/mcp.org][MCP server]], [[file:reference/rust-api.org][Rust API]] |
+
+* Documentation map
+
+These pages follow the four Diátaxis quadrants: tutorials for learning, how-to guides for specific tasks, explanation for design and trade-offs, and reference for exact commands, schemas, and Rust APIs.
+
+#+begin_export rst
 .. grid:: 1 1 2 2
    :gutter: 2
 
-   .. grid-item-card:: Get started
-      :link: get-started
-      :link-type: doc
-
-      Inspect a bundled recipe, split a build list, and see exit 78.
-
-   .. grid-item-card:: Installation
-      :link: install
-      :link-type: doc
-
-      Release archives for Linux, macOS, and Windows, plus crates.io and a checkout.
-
-   .. grid-item-card:: Tutorial
+   .. grid-item-card:: Tutorials
       :link: tutorial
       :link-type: doc
+      :class-card: sd-shadow-sm
 
-      Plan conda-forge eOn and drive a target campaign.
-
-   .. grid-item-card:: Sharding and inode admission
-      :link: explanation/sharding-admission
-      :link-type: doc
-
-      How a build list becomes shards, and when a lane is refused.
+      **Learn by doing.** Start with :doc:`get-started` on bundled fixtures, then run :doc:`tutorial` from a conda-forge recipe through a target campaign.
 
    .. grid-item-card:: How-to guides
-      :link: howto/stack-shard
+      :link: howto/run-annual-bump
       :link-type: doc
+      :class-card: sd-shadow-sm
 
-      Task pages for build lists, bumps, campaigns, and site checks. The sidebar lists every guide.
+      **Solve one task.** Recipes for annual bumps, PyPI/CRAN extensions, Spack externals, sharding, OOM profiles, PR overlap, and campaign repair.
 
-   .. grid-item-card:: Command reference
+   .. grid-item-card:: Explanation
+      :link: explanation/vs-stock-easybuild
+      :link-type: doc
+      :class-card: sd-shadow-sm
+
+      **Understand the model.** Compare against stock EasyBuild and EESSI-bot, trace the claim ladder, and read the sharding and Resolvo design.
+
+   .. grid-item-card:: Reference
       :link: reference/cli
       :link-type: doc
+      :class-card: sd-shadow-sm
 
-      Flags, exit statuses, and the Rust API.
-
-   .. grid-item-card:: Contributing
-      :link: contributing
-      :link-type: doc
-
-      Toolchain, tests, and how the manual is built.
-
-   .. grid-item-card:: Changelog
-      :link: changelog
-      :link-type: doc
-
-      Release notes from 0.3.0 through 0.10.0.
+      **Look up exact contracts.** CLI subcommands, exit statuses, MCP stdio tools, TOML target layers, package bundles, glossary, and generated Rust API.
 
 .. toctree::
+   :hidden:
    :maxdepth: 1
-   :caption: Getting Started
+   :caption: Tutorials
 
    get-started
    install
    tutorial
 
 .. toctree::
+   :hidden:
    :maxdepth: 1
-   :caption: How-To Guides
+   :caption: How-to guides
 
    howto/run-annual-bump
    howto/new-package
@@ -122,6 +153,23 @@ Version 0.10.0 is the crates.io package and the GitHub release. ``package plan``
    howto/site-layer-shadow
 
 .. toctree::
+   :hidden:
+   :maxdepth: 1
+   :caption: Explanation
+
+   explanation/vs-stock-easybuild
+   explanation/sharding-admission
+   explanation/lifecycle
+   explanation/architecture
+   explanation/optimization-model
+   explanation/parser-approach
+   explanation/fidelity
+   explanation/pr-overlap
+   explanation/rebuild-set
+   explanation/sbom-blast-radius
+
+.. toctree::
+   :hidden:
    :maxdepth: 2
    :caption: Reference
 
@@ -137,20 +185,7 @@ Version 0.10.0 is the crates.io package and the GitHub release. ``package plan``
    reference/formats
 
 .. toctree::
-   :maxdepth: 1
-   :caption: Topics
-
-   explanation/sharding-admission
-   explanation/lifecycle
-   explanation/architecture
-   explanation/optimization-model
-   explanation/parser-approach
-   explanation/fidelity
-   explanation/pr-overlap
-   explanation/rebuild-set
-   explanation/sbom-blast-radius
-
-.. toctree::
+   :hidden:
    :maxdepth: 1
    :caption: Project
 
@@ -158,102 +193,40 @@ Version 0.10.0 is the crates.io package and the GitHub release. ``package plan``
    changelog
 #+end_export
 
-* Why
+* The claim ladder
 
 #+begin_export rst
 .. figure:: images/claim-ladder.svg
    :alt: Claim ladder from inspect through resolves, builds, and binary-verified
    :align: center
 
-   Claim ladder: package plan and package bump establish resolves. campaign run establishes builds and binary-verified.
+   Claim ladder: package plan and package bump establish resolves; campaign run establishes builds and binary-verified.
 #+end_export
 
-  A site that rebuilds an EESSI or EasyBuild generation keeps the dependency
-  lock, the EasyBuild run, and the checks after install as separate records.
-  ~eb-stack~ names those records ~resolves~, ~builds~, and ~binary-verified~.
-  ~package plan~ and ~package bump~ establish ~resolves~. ~campaign run~
-  establishes the other two. The campaign JSON spells the third claim
-  ~binary_verified~. Closure, generation, baseline, toolchain family, and
-  reachability are in the [[file:reference/glossary.org][glossary]].
+A site that rebuilds an EESSI or EasyBuild generation keeps the dependency lock, the EasyBuild run, and the post-install runtime checks as separate records.
+~eb-stack~ names those records ~resolves~, ~builds~, and ~binary-verified~ (spelled ~binary_verified~ in campaign JSON).
+~package inspect~ establishes none of them; ~package plan~ and ~package bump~ establish only ~resolves~; ~campaign run~ owns the other two.
+Shared terms (closure, generation, baseline, toolchain family, reachability) are defined in the [[file:reference/glossary.org][glossary]].
 
-  The same plan feeds a Jenkins build list. ~stack shard~ splits the list
-  into jobs that can run together, and ~stack admit~ exits 78 when the
-  scratch inode quota cannot hold the next lane. That model is
-  [[file:explanation/sharding-admission.org][Sharding and inode admission]].
+* How eb-stack fits in stackhands
 
-  EasyBuild still performs the build and the install. ~eb-stack~ routes
-  ~eb --robot~ through a configured target. The emitted SBOM is the planned
-  inventory; binary verification is the campaign claim that runs after install.
-  The dependency domain is EasyBuild's ~name~ / ~version~ / ~toolchain~ /
-  ~dependencies~ shape. Preferences for a distribution or a site are inputs
-  to [[https://github.com/mamba-org/resolvo][Resolvo]].
+~eb-stack~ is the planning, solving, and ledger layer of [[https://github.com/stackhands][stackhands]].
+Sibling tools invoke it over the command line without linking it in:
 
-* Who it is for
+- [[https://stackhands.github.io/eb-pipeline/][eb-pipeline]] calls ~stack shard~, ~stack admit~, ~stack oom~, ~stack order~, and ~rebuild-set~ from one site TOML file.
+- [[https://stackhands.github.io/eessi-arch-guard/][eessi-arch-guard]] calls ~stack arch~ during ~--check-submit~ to verify module availability on the target Slurm partition.
+- [[https://stackhands.github.io/eb-keep-logs/][eb-keep-logs]] produces ~usage --active~ records that ~stack gap --site~ consumes.
+- [[https://stackhands.github.io/eb-staged-rebuild/][eb-staged-rebuild]] records live directory swaps and retirements through ~eb-stack ledger append~, backed by [[https://stackhands.github.io/rfc9162/][rfc9162]].
+- [[https://supersurf.rgoswami.me/][supersurf.rgoswami.me]] walks through the full stack hands-on.
 
-  Site administrators building a stack start with
-  [[file:install.org][Installation]] and [[file:get-started.org][Get started]],
-  then the how-to guides in the sidebar (annual bump, new package, shard,
-  campaign repair). The GitHub release is 0.10.0, with archives for Linux
-  (x86-64, aarch64), macOS, and Windows. ~cargo install eb_stack --locked~
-  builds that same 0.10.0 from crates.io. ~eb-stack --version~ prints
-  ~eb-stack 0.10.0~.
+* Citation, license, and discovery
 
-  Contributors start at [[file:contributing.org][Contributing]]: Rust 1.90,
-  ~cargo test --locked~, and the Org-to-Sphinx build. The generated Rust API
-  is the [[file:reference/rust-api.org][Rust API]] page.
+Cite the repository revision via [[https://github.com/stackhands/eb-stack/blob/main/CITATION.cff][CITATION.cff]].
+Licensed under the MIT License ([[https://github.com/stackhands/eb-stack/blob/main/LICENSE][LICENSE]]).
+Machine-readable indices live at [[https://github.com/stackhands/eb-stack/blob/main/llms.txt][llms.txt]], [[https://github.com/stackhands/eb-stack/blob/main/llms-full.txt][llms-full.txt]], and [[https://github.com/stackhands/eb-stack/blob/main/server.json][server.json]] ([[file:reference/mcp.org][MCP reference]]).
 
-* Where to go
-
-  - [[file:get-started.org][Get started]]: inspect, shard, and exit 78 on the bundled fixtures.
-  - [[file:install.org][Installation]]: per-platform release archives, crates.io, and a checkout.
-  - [[file:tutorial.org][Tutorial]]: conda-forge eOn through a target campaign.
-  - [[file:howto/run-annual-bump.org][Annual bump]] and
-    [[file:howto/new-package.org][a new package]].
-  - [[file:howto/stack-shard.org][Split a build list]] and
-    [[file:explanation/sharding-admission.org][the sharding topic]].
-  - [[file:reference/cli.org][CLI]],
-    [[file:reference/mcp.org][Model Context Protocol server]],
-    [[file:reference/package-bundles.org][package bundles]],
-    [[file:reference/targets.org][build targets]],
-    [[file:reference/campaigns.org][campaign state]].
-  - [[file:explanation/lifecycle.org][From recipe to verified package]] and
-    [[file:explanation/sbom-blast-radius.org][what a dependency closure answers]].
-  - [[file:contributing.org][Contributing]] and [[file:changelog.org][Changelog]].
-
-* Citation
-
-  For unreleased source, cite the repository revision you used. The
-  [[https://github.com/stackhands/eb-stack/blob/main/CITATION.cff][CITATION.cff]] file provides structured author and project metadata.
-
-#+begin_src text
-Rohit Goswami, eb-stack (source revision <commit>), https://github.com/stackhands/eb-stack
-#+end_src
-
-* License
-
-  MIT License. See [[https://github.com/stackhands/eb-stack/blob/main/LICENSE][LICENSE]] in the repository.
-
-* Discovery
-
-  [[https://github.com/stackhands/eb-stack/blob/main/llms.txt][llms.txt]] indexes
-  this manual.
-  [[https://github.com/stackhands/eb-stack/blob/main/llms-full.txt][llms-full.txt]]
-  repeats every page in one file.
-  [[https://github.com/stackhands/eb-stack/blob/main/CONTRIBUTING.md][Contributing]] describes
-  contribution and validation requirements. The skills for inspect, plan,
-  bump, a stack SBOM, pull-request overlap, and the stdio server are under
-  [[https://github.com/stackhands/eb-stack/tree/main/skills][skills/]]. The Model
-  Context Protocol manifest is
-  [[https://github.com/stackhands/eb-stack/blob/main/server.json][server.json]].
-  Client configuration is the [[file:reference/mcp.org][server page]].
-
-* Build these docs
+To build this manual locally (Emacs ~ox-rst~ exports ~docs/orgmode/~ to ~docs/source/~, then Sphinx + Shibuya builds HTML):
 
 #+begin_src bash
-cd eb-stack
 pixi run -e docs docbld
-# HTML -> docs/build/index.html
 #+end_src
-
-  Org sources live under ~docs/orgmode/~; Emacs ~ox-rst~ publishes to
-  ~docs/source/~; Sphinx + *Shibuya* builds the site.

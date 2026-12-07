@@ -24,7 +24,7 @@ eb-stack is for what those leave to a site:
 - which loaded modules exist for another CPU target (`stack arch`), which [eessi-arch-guard](https://github.com/stackhands/eessi-arch-guard) asks before a job is queued, and which used software the next stack lacks (`stack gap --site`), from [eb-keep-logs](https://github.com/stackhands/eb-keep-logs) `usage --active`;
 - an append-only ledger of what was built and published (`ledger`), which [eb-staged-rebuild](https://github.com/stackhands/eb-staged-rebuild) appends to.
 
-The [glossary](docs/orgmode/reference/glossary.org) defines closure, generation, baseline, and reachability. The longer path is the [tutorial](docs/orgmode/tutorial.org).
+The [glossary](docs/orgmode/reference/glossary.org) defines closure, generation, baseline, and reachability. Read [Why eb-stack over stock EasyBuild and EESSI-bot](https://eb-stack.rgoswami.me/explanation/vs-stock-easybuild.html) for the side-by-side comparison, or start with the [tutorial](docs/orgmode/tutorial.org).
 
 [![CI](https://github.com/stackhands/eb-stack/actions/workflows/ci_test.yml/badge.svg)](https://github.com/stackhands/eb-stack/actions/workflows/ci_test.yml)
 [![Docs](https://github.com/stackhands/eb-stack/actions/workflows/ci_docs.yml/badge.svg)](https://github.com/stackhands/eb-stack/actions/workflows/ci_docs.yml)
@@ -511,7 +511,7 @@ argument is an optimistic history check.
 <!-- stackhands:begin -->
 ## Part of stackhands
 
-eb-stack is one of the [stackhands](https://github.com/stackhands) tools for building, installing and maintaining an HPC software stack with EasyBuild on top of EESSI.
+eb-stack is one of the [stackhands](https://github.com/stackhands) tools for building, installing and maintaining an HPC software stack with EasyBuild on top of EESSI. See [supersurf.rgoswami.me](https://supersurf.rgoswami.me/) for the full stack walkthrough and comparison with stock EasyBuild, EESSI and Slurm.
 
 | Tool | Job | Docs |
 |---|---|---|
@@ -523,4 +523,5 @@ eb-stack is one of the [stackhands](https://github.com/stackhands) tools for bui
 | [eb-pipeline](https://github.com/stackhands/eb-pipeline) | Drive a site's EasyBuild builds from one site file, through eb-stack, eb-staged-rebuild and eb-keep-logs | [docs](https://stackhands.github.io/eb-pipeline/) |
 | [rfc9162](https://github.com/stackhands/rfc9162) | Append-only Merkle logs hashed as RFC 9162, with tiled storage and signed checkpoints | [docs](https://stackhands.github.io/rfc9162/) |
 | [zig-common](https://github.com/stackhands/zig-common) | The shared Zig library under the Zig tools: system calls, checked files, child processes | [docs](https://stackhands.github.io/zig-common/) |
+| [easybuild-workflow-template](https://github.com/stackhands/easybuild-workflow-template) | Content-addressed Snakemake workflow template for reproducible EasyBuild user prefixes on EESSI | [docs](https://stackhands.github.io/easybuild-workflow-template/) |
 <!-- stackhands:end -->

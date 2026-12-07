@@ -113,6 +113,11 @@ html_theme_options = {
             "title": "stackhands",
             "children": [
                 {
+                    "title": "Stack guide (supersurf)",
+                    "url": "https://supersurf.rgoswami.me/",
+                    "summary": "Hands-on HPC guide and side-by-side comparison of stackhands against stock EasyBuild, EESSI and Slurm",
+                },
+                {
                     "title": "eb-staged-rebuild",
                     "url": "https://stackhands.github.io/eb-staged-rebuild/",
                     "summary": "Rebuild an installation beside the live one and swap it in, for a stack outside CernVM-FS that jobs read during the rebuild",
@@ -146,6 +151,11 @@ html_theme_options = {
                     "title": "zig-common",
                     "url": "https://stackhands.github.io/zig-common/",
                     "summary": "The shared Zig library under the Zig tools: system calls, checked files, child processes",
+                },
+                {
+                    "title": "easybuild-workflow-template",
+                    "url": "https://stackhands.github.io/easybuild-workflow-template/",
+                    "summary": "Content-addressed Snakemake workflow template for reproducible EasyBuild user prefixes on EESSI",
                 },
             ],
         },
