@@ -6,4 +6,4 @@ license = "MIT"
 repository = "https://github.com/lode-org/readcon-core"
 
 [dependencies]
-pyo3 = "0.22"
+pyo3 = "0.29"
