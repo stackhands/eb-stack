@@ -446,6 +446,54 @@ fn ci_runs_every_integration_test_file() {
     }
 }
 
+#[test]
+fn workflows_pin_every_third_party_action_by_full_commit_sha() {
+    let workflows = repo().join(".github/workflows");
+    let sha_re = regex::Regex::new(r"@[0-9a-f]{40}$").expect("compile sha regex");
+    for entry in std::fs::read_dir(&workflows).expect("read .github/workflows") {
+        let path = entry.expect("workflow entry").path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("yml") {
+            continue;
+        }
+        let content = std::fs::read_to_string(&path).expect("read workflow");
+        for (line_no, line) in content.lines().enumerate() {
+            let trimmed = line.trim_start();
+            let Some(rest) = trimmed
+                .strip_prefix("- uses:")
+                .or_else(|| trimmed.strip_prefix("uses:"))
+            else {
+                continue;
+            };
+            let target = rest.split_whitespace().next().unwrap_or_default();
+            if target.starts_with("./") {
+                continue;
+            }
+            assert!(
+                sha_re.is_match(target),
+                "{}:{}: action must be pinned by full 40-char commit SHA: {target}",
+                path.display(),
+                line_no + 1
+            );
+        }
+        if matches!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("ci_docs.yml" | "docs.yml")
+        ) {
+            assert!(
+                content.contains("--require-hashes -r scripts/docs-requirements.txt"),
+                "{} must install docs Python packages with --require-hashes",
+                path.display()
+            );
+            assert!(
+                content.contains("cargo install sphinx-rustdocgen --version ")
+                    && content.contains("--locked"),
+                "{} must pin sphinx-rustdocgen by exact version and --locked",
+                path.display()
+            );
+        }
+    }
+}
+
 /// Slugs returned by `https://crates.io/api/v1/categories` on 2026-10-25.
 const CRATES_IO_CATEGORIES: &[&str] = &[
     "accessibility",
