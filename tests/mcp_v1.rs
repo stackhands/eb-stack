@@ -262,6 +262,7 @@ fn mcp_catalog_matches_the_version_one_workflows() {
         "eb_ledger_find",
         "eb_ledger_show",
         "eb_ledger_verify",
+        "eb_ledger_prove",
         "eb_ledger_backfill",
         "eb_ledger_anchor",
         "eb_ledger_verify_anchors",
@@ -271,7 +272,7 @@ fn mcp_catalog_matches_the_version_one_workflows() {
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 67, "unexpected MCP tools: {names:?}");
+    assert_eq!(names.len(), 68, "unexpected MCP tools: {names:?}");
 
     let inspect = response["result"]["tools"]
         .as_array()
@@ -2697,6 +2698,7 @@ fn mcp_schemas_cover_cli_flags() {
         ("eb_ledger_find", "ledger find"),
         ("eb_ledger_show", "ledger show"),
         ("eb_ledger_verify", "ledger verify"),
+        ("eb_ledger_prove", "ledger prove"),
         ("eb_ledger_backfill", "ledger backfill"),
         ("eb_ledger_anchor", "ledger anchor"),
         ("eb_ledger_verify_anchors", "ledger verify-anchors"),
@@ -4064,6 +4066,7 @@ fn every_cli_subcommand_has_an_mcp_tool() {
         ("eb_ledger_find", &["ledger", "find"]),
         ("eb_ledger_show", &["ledger", "show"]),
         ("eb_ledger_verify", &["ledger", "verify"]),
+        ("eb_ledger_prove", &["ledger", "prove"]),
         ("eb_ledger_backfill", &["ledger", "backfill"]),
         ("eb_ledger_anchor", &["ledger", "anchor"]),
         ("eb_ledger_verify_anchors", &["ledger", "verify-anchors"]),

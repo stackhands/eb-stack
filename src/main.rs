@@ -620,6 +620,33 @@ enum LedgerCommand {
         #[arg(long)]
         origin: Option<String>,
     },
+    /// Export a standalone RFC 9162 inclusion proof packet for one record.
+    ///
+    /// Writes a self-contained `eb-stack-ledger-proof` JSON packet carrying
+    /// the canonical record line, leaf index, Merkle inclusion proof hashes,
+    /// and signed tree head so downstream verifiers (such as `eb-local
+    /// closure verify --ledger-proof`) can verify inclusion offline without
+    /// the full ledger file.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack ledger prove --log ledger/2026.06.jsonl --record 3 --head head.json --public-key ledger.pub --out closure.ledger-proof.json"
+    )]
+    Prove {
+        /// The JSON Lines log.
+        #[arg(long)]
+        log: PathBuf,
+        /// Leaf number of the record to prove.
+        #[arg(long)]
+        record: usize,
+        /// Signed head covering `--record`.
+        #[arg(long)]
+        head: PathBuf,
+        /// Optional Ed25519 public key to check `--head` against: PEM, or 64 hex characters.
+        #[arg(long)]
+        public_key: Option<PathBuf>,
+        /// Output file for the JSON proof packet. Prints to stdout when omitted.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Append observed history from a manifest pinned by its SHA-256.
     ///
     /// Each observation in the manifest becomes one `finding` record at the
@@ -2737,6 +2764,22 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
                 mode,
                 tiles,
                 origin,
+            })?;
+            print!("{}", report.stdout);
+        }
+        LedgerCommand::Prove {
+            log,
+            record,
+            head,
+            public_key,
+            out,
+        } => {
+            let report = ledger::prove(&ledger::ProveRequest {
+                log,
+                record,
+                head,
+                public_key,
+                out,
             })?;
             print!("{}", report.stdout);
         }
