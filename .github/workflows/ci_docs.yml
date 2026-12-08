@@ -18,36 +18,31 @@ jobs:
     name: Build Sphinx docs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           environments: docs
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
 
       - name: Install sphinx-rustdocgen
-        run: cargo install sphinx-rustdocgen --locked || cargo install sphinx-rustdocgen
+        run: cargo install sphinx-rustdocgen --version 1.3.0 --locked
 
       - name: Docs venv with sphinxcontrib-rust
         run: |
           set -euo pipefail
           # Keep the native Sphinx extension on the runner's Rust/C linker.
           python3 -m venv .venv-docs
-          .venv-docs/bin/pip install -U pip
-          .venv-docs/bin/pip install \
-            'sphinx>=9,<10' \
-            'shibuya>=2025.12.13,<2026' \
-            'sphinx-sitemap>=2.9,<3' \
-            'sphinx-copybutton>=0.5.2,<1' \
-            'sphinx-design>=0.6,<1' \
-            'sphinxcontrib-rust>=1,<2' \
-            'sphinx-rustdoc-postprocess>=0.1,<0.2'
+          .venv-docs/bin/pip install --require-hashes -r scripts/docs-requirements.txt
           .venv-docs/bin/python -c 'import sphinxcontrib_rust; print("ok")'
 
       - name: llms.txt matches the Org manual
@@ -100,7 +95,7 @@ jobs:
           test -f docs/build/reference/mcp.html.md
 
       - name: Install lychee
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: lychee@0.24.2
 
@@ -110,7 +105,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload docs artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sphinx-docs
           path: docs/build
@@ -123,13 +118,13 @@ jobs:
       contents: read
     steps:
       - name: Download docs artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sphinx-docs
           path: docs/build
 
       - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v4
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
