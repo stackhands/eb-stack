@@ -1907,6 +1907,10 @@ enum StackCommand {
         /// `# blocker: <ticket> <reason>` (Phase 8 shrink-Jenkins gate).
         #[arg(long)]
         require_route: bool,
+        /// Target toolchain generation to allow on the site layer
+        /// (default `foss-2026.1`; accepts e.g. `2025b` or `foss-2025b`).
+        #[arg(long)]
+        generation: Option<String>,
         /// Print the report as JSON. Same as `--format json`.
         #[arg(long, conflicts_with = "format")]
         json: bool,
@@ -4109,6 +4113,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
             licensed_file,
             ledger,
             require_route,
+            generation,
             json,
             format,
             strict,
@@ -4123,6 +4128,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 licensed_file,
                 ledger,
                 require_route,
+                generation,
                 json,
                 format: format.to_lib(),
                 strict,

@@ -527,6 +527,7 @@ eb-stack stack provided \
   [--allow NAME]... \
   [--licensed NAME]... [--licensed-file NAMES.txt] \
   [--ledger LEDGER.jsonl] [--require-route] \
+  [--generation GENERATION] \
   [--format text|github|json] [--json] [--strict]
 
 eb-stack stack shadow \

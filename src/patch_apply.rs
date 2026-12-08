@@ -584,35 +584,143 @@ fn pins_declared(files: &[FileChanges], level: u32, root: &Path) -> Option<Vec<(
         .collect()
 }
 
+/// Validate that an archive member path stays strictly inside the target tree.
+fn check_archive_member_path(member: &str) -> Result<(), String> {
+    let trimmed = member.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err(format!("archive member {trimmed:?} is absolute"));
+    }
+    for comp in Path::new(trimmed).components() {
+        match comp {
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {
+                return Err(format!(
+                    "archive member {trimmed:?} escapes extraction root"
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Verify no symlink extracted under `root` resolves outside `root`.
+fn check_no_escaping_symlinks(root: &Path, dir: &Path) -> Result<(), String> {
+    let canon_root = std::fs::canonicalize(root)
+        .map_err(|error| format!("canonicalize {}: {error}", root.display()))?;
+    for entry in std::fs::read_dir(dir)
+        .map_err(|error| format!("read unpacked dir {}: {error}", dir.display()))?
+    {
+        let entry = entry.map_err(|error| format!("read unpacked entry: {error}"))?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|error| format!("stat {}: {error}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&path)
+                .map_err(|error| format!("readlink {}: {error}", path.display()))?;
+            if target.is_absolute() {
+                return Err(format!(
+                    "archive symlink {} points to absolute path {}",
+                    path.display(),
+                    target.display()
+                ));
+            }
+            let joined = path.parent().unwrap_or(root).join(&target);
+            if let Ok(resolved) = std::fs::canonicalize(&joined) {
+                if !resolved.starts_with(&canon_root) {
+                    return Err(format!(
+                        "archive symlink {} escapes extraction root",
+                        path.display()
+                    ));
+                }
+            }
+        } else if meta.file_type().is_dir() {
+            check_no_escaping_symlinks(root, &path)?;
+        }
+    }
+    Ok(())
+}
+
 /// Unpack `bytes` saved as `filename` under `into`, and return the
 /// directory EasyBuild would patch: the single top-level directory when the
 /// archive has one, else `into` itself.
 pub(crate) fn unpack(filename: &str, bytes: &[u8], into: &Path) -> Result<PathBuf, String> {
-    let archive = into.join(".archive").join(filename);
+    let safe_name = Path::new(filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != ".." && !n.starts_with('-'))
+        .ok_or_else(|| format!("unsafe archive filename {filename:?}"))?;
+    let archive = into.join(".archive").join(safe_name);
     std::fs::create_dir_all(archive.parent().unwrap_or(into))
         .map_err(|error| format!("scratch directory: {error}"))?;
     std::fs::write(&archive, bytes).map_err(|error| format!("write archive: {error}"))?;
     let tree = into.join("tree");
     std::fs::create_dir_all(&tree).map_err(|error| format!("scratch tree: {error}"))?;
-    let lower = filename.to_ascii_lowercase();
-    let mut command = if lower.ends_with(".zip") {
-        let mut command = Command::new("unzip");
-        command.arg("-q").arg(&archive).arg("-d").arg(&tree);
-        command
+    let lower = safe_name.to_ascii_lowercase();
+    if lower.ends_with(".zip") {
+        let listing = Command::new("unzip")
+            .arg("-Z1")
+            .arg("--")
+            .arg(&archive)
+            .output()
+            .map_err(|error| format!("inspect {safe_name}: {error}"))?;
+        if !listing.status.success() {
+            return Err(format!(
+                "inspect {safe_name}: {}",
+                String::from_utf8_lossy(&listing.stderr).trim()
+            ));
+        }
+        for line in String::from_utf8_lossy(&listing.stdout).lines() {
+            check_archive_member_path(line)?;
+        }
+        let output = Command::new("unzip")
+            .arg("-q")
+            .arg("--")
+            .arg(&archive)
+            .arg("-d")
+            .arg(&tree)
+            .output()
+            .map_err(|error| format!("unpack {safe_name}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "unpack {safe_name}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
     } else {
-        let mut command = Command::new("tar");
-        command.arg("-xf").arg(&archive).arg("-C").arg(&tree);
-        command
-    };
-    let output = command
-        .output()
-        .map_err(|error| format!("unpack {filename}: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "unpack {filename}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        let listing = Command::new("tar")
+            .arg("-tf")
+            .arg(&archive)
+            .output()
+            .map_err(|error| format!("inspect {safe_name}: {error}"))?;
+        if !listing.status.success() {
+            return Err(format!(
+                "inspect {safe_name}: {}",
+                String::from_utf8_lossy(&listing.stderr).trim()
+            ));
+        }
+        for line in String::from_utf8_lossy(&listing.stdout).lines() {
+            check_archive_member_path(line)?;
+        }
+        let output = Command::new("tar")
+            .arg("-xf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&tree)
+            .output()
+            .map_err(|error| format!("unpack {safe_name}: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "unpack {safe_name}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
     }
+    check_no_escaping_symlinks(&tree, &tree)?;
     let entries: Vec<PathBuf> = std::fs::read_dir(&tree)
         .map_err(|error| format!("read unpacked tree: {error}"))?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
