@@ -9045,7 +9045,7 @@ table. `reverse=0` again, for the same reason as the CMakeMake run.
 
 # The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 67 tools. `tools/list` prints
+The Model Context Protocol (MCP) catalog has 68 tools. `tools/list` prints
 their names:
 
 ```bash
@@ -9116,6 +9116,7 @@ eb_ledger_tiles
 eb_ledger_find
 eb_ledger_show
 eb_ledger_verify
+eb_ledger_prove
 eb_ledger_backfill
 eb_ledger_anchor
 eb_ledger_verify_anchors
@@ -9124,7 +9125,7 @@ eb_ledger_ingest_bot
 eb_ledger_move
 ```
 
-That is 67 tools.
+That is 68 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 `eb_stack_sbom` reads the Cbc lock:
@@ -9341,6 +9342,7 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `ledger find` | Find records by `field=value` keys through the tile log's sidecars, each proven in the checkpoint |
 | `ledger show` | List ledger records newest first, for one module or software name |
 | `ledger verify` | Check that a record is in a signed head, or that one signed head extends another, and that the tile log agrees |
+| `ledger prove` | Export a standalone RFC 9162 inclusion proof packet for one record against a signed head (consumed by `eb-local closure verify --ledger-proof`) |
 | `ledger backfill` | Append `finding` records for software observed at a stated time, from a manifest pinned by its SHA-256 |
 | `ledger anchor` | Sign today's head and add it to a directory of immutable daily anchors |
 | `ledger verify-anchors` | Prove the chain of daily anchors against the log |
@@ -11295,6 +11297,10 @@ eb-stack ledger verify \
   --log ledger/2026.06.jsonl --public-key KEY.pub \
   --from HEAD1.json --to HEAD2.json [--tiles DIR] [--origin ORIGIN]
 
+eb-stack ledger prove \
+  --log ledger/2026.06.jsonl --record N --head HEAD.json \
+  [--public-key KEY.pub] [--out closure.ledger-proof.json]
+
 eb-stack ledger backfill \
   --log /ABS/ledger.jsonl --key /ABS/KEY.pem --head /ABS/HEAD.json \
   --public-key /ABS/KEY.pub --manifest /ABS/manifest.json --manifest-sha256 HEX
@@ -11352,10 +11358,10 @@ order and spacing append the same line.
 | `target` | CPU target and accelerator, e.g. `x86_64/amd/zen4` |
 | `module` | Module name, e.g. `PETSc/3.25.0-foss-2026.1` |
 | `location` | The installation path that RPATHs use |
-| `action` | `install`, `rebuild-inplace`, `rebuild-bump`, `retire`, `unretire`, `move`, `access`, `remove`, `finding`, or `correction` |
+| `action` | `install`, `rebuild-inplace`, `rebuild-bump`, `retire`, `unretire`, `move`, `access`, `remove`, `finding`, `correction`, or `closure` |
 | `stage` | Optional: `started`, `finished`, or `aborted`, for an operation that runs in steps |
 | `route` | Optional: `native`, `kvm`, or `qemu`, where the build ran |
-| `reason`, `easyconfig`, `sources`, `sbom`, `modulefile`, `build` | Optional JSON: free text or an object of references and SHA-256 sums. `build` as an object may carry `job` (a `ledger find` key) and `inodes_peak`, the most inodes the build tree held on scratch, a whole number, which `stack footprints` reads |
+| `reason`, `easyconfig`, `sources`, `sbom`, `modulefile`, `build`, `closure` | Optional JSON: free text or an object of references and SHA-256 sums. `build` as an object may carry `job` (a `ledger find` key) and `inodes_peak`, the most inodes the build tree held on scratch, a whole number, which `stack footprints` reads. `closure` carries closure metadata (such as `closure_id`, `manifest_sha256`, `archive_sha256`, `format`, and `modules`) for `action = "closure"` records |
 | `supersedes`, `superseded_by`, `moved_from`, `moved_to`, `corrects` | Optional `id` of a related record. A `correction` needs `corrects` |
 | `index` | Leaf number. Written by `append`; a record that carries another value is refused |
 | `id` | SHA-256 of the canonical record without `id` and `sig`. Written by `append`; a record that carries another value is refused |
@@ -11673,8 +11679,9 @@ plus sandboxed recipe and easyblock tools:
 - `eb_repro_summary`;
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`,
   `eb_ledger_find`, `eb_ledger_show`, `eb_ledger_verify`,
-  `eb_ledger_backfill`, `eb_ledger_anchor`, `eb_ledger_verify_anchors`,
-  `eb_ledger_project`, `eb_ledger_ingest_bot`, `eb_ledger_move`.
+  `eb_ledger_prove`, `eb_ledger_backfill`, `eb_ledger_anchor`,
+  `eb_ledger_verify_anchors`, `eb_ledger_project`, `eb_ledger_ingest_bot`,
+  `eb_ledger_move`.
 
 `eb_recipe_read`, `eb_recipe_list`, `eb_recipe_edit`, `eb_recipe_write`, and
 `eb_recipe_grep` resolve every path inside that root. A `..` component, an
@@ -11779,7 +11786,10 @@ the records. `eb_ledger_verify` requires `log` and `public_key`, and either
 `record` (an integer) with `head`, or `from` with `to`, and takes `tiles`
 and `origin`; it returns the proof nodes and the tile log's `tiles_size`
 and `tiles_root`, and a proof or a tile log that does not check is a
-tool error. Each of these tools
+tool error. `eb_ledger_prove` requires `log`, `record` (an integer) and
+`head`, and takes optional `public_key` and `out`; it returns a standalone
+`eb-stack-ledger-proof` JSON packet suitable for offline verification with
+`eb-local closure verify --ledger-proof`. Each of these tools
 calls the same runner as the command of that name, and the text it
 returns is that command's stdout.
 
@@ -12079,7 +12089,7 @@ absolute path there.
 
 # Tools
 
-The catalog has 67 tools. `tools/list` returns one tool for each CLI
+The catalog has 68 tools. `tools/list` returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. `mcp` publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The `text` field
@@ -12134,6 +12144,7 @@ name in the schema `tools/list` returns. The
 | `ledger find` | `eb_ledger_find` |
 | `ledger show` | `eb_ledger_show` |
 | `ledger verify` | `eb_ledger_verify` |
+| `ledger prove` | `eb_ledger_prove` |
 | `ledger backfill` | `eb_ledger_backfill` |
 | `ledger anchor` | `eb_ledger_anchor` |
 | `ledger verify-anchors` | `eb_ledger_verify_anchors` |
