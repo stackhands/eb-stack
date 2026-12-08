@@ -1,0 +1,53 @@
+#+TITLE: Why eb-stack over stock EasyBuild and EESSI-bot
+#+OPTIONS: toc:nil todo:nil num:nil author:nil ^:nil
+
+EasyBuild builds a single easyconfig well.
+The EESSI build-and-deploy bot builds pull requests for EESSI's CernVM-FS repository well.
+Neither solves the planning, porting, sharding, or audit steps that sit before ~eb~ starts.
+
+This page separates what stock EasyBuild and the EESSI bot already handle from what ~eb-stack~ adds, with the exact commands and boundaries of each tool.
+
+* When stock tooling is enough
+
+Use ~eb~ alone when:
+
+- the easyconfig already exists in ~easybuild-easyconfigs~ for your toolchain;
+- you are installing one package or a small list on one machine with ~eb --robot~;
+- you do not need a dependency lock, a pre-build Software Bill of Materials (SBOM), inode admission checks, or cross-ecosystem recipe translation.
+
+Use [[https://github.com/EESSI/eessi-bot-software-layer][eessi-bot-software-layer]] when your target is an upstream pull request against ~EESSI/software-layer~ on CernVM-FS.
+The bot owns PR dispatch, container build staging, and tarball upload for EESSI's own stack.
+
+* Where stock EasyBuild and EESSI-bot stop
+
+A site maintaining its own software generation on top of EESSI, or porting scientific packages from conda-forge, Spack, PyPI, CRAN, or Cargo, hits six recurring gaps.
+
+| Problem | Stock EasyBuild / EESSI-bot | ~eb-stack~ |
+|---------+-----------------------------+------------|
+| Porting a foreign recipe | Copy an old ~.eb~ by hand and edit dependencies until ~eb --robot~ stops failing | ~package plan~ parses conda-forge, Spack, PyPI, CRAN, Cargo, LuaRocks, and Raku into ~package.plan.json~, emits a CycloneDX SBOM, and records unsupported expressions as source-located residuals |
+| Resolving ~exts_list~ providers | ~eb --robot~ matches top-level easyconfigs, not Python or R packages bundled inside ~SciPy-bundle~ or ~R-bundle-CRAN~ | Resolvo expands ~exts_list~ into virtual candidates (~#ext:~) and collapses locks back to the parent bundle so generated recipes never emit standalone ~numpy~ tuples |
+| Annual toolchain bumps | ~eb --try-toolchain~ rewrites one file at a time with no cross-stack lock or blast-radius view | ~package bump~ runs every recipe through the same canonical plan and Resolvo lock; ~rebuild-set~ and ~sbom-blast-radius~ report the exact downstream closure before any build starts |
+| Splitting a large build list across cluster quotas | ~eb --easystack --job~ submits jobs without checking shared-scratch inode headroom or grouping compatible lanes | ~stack shard~ partitions the dependency DAG into parallel lanes; ~stack admit~ checks scratch inode headroom and exits ~78~ before a build exhausts the filesystem |
+| Verifying claims after builds | An ~eb~ exit code ~0~ mixes resolution, compilation, and site-specific runtime checks | ~campaign run~ separates three persisted claims: ~resolves~ (lock + emitted ~.eb~), ~builds~ (~eb~ exit 0), and ~binary-verified~ (profile smoke tests), with typed failure findings |
+| Checking PR overlap, usage gaps, and stack history | Manual scripts against Lmod logs, git logs, and GitHub PR lists | ~pr-overlap~, ~easyconfigs-pr-overlap~, ~stack gap~, ~stack arch~, ~stack oom~, and ~ledger~ (backed by [[https://stackhands.github.io/rfc9162/][rfc9162]]) answer each query from one CLI and MCP surface |
+
+* What ~eb-stack~ does not replace
+
+~eb-stack~ never replaces EasyBuild as the build engine.
+Every ~campaign run~ invokes ~eb --robot~ on the configured target (local, SSH, Slurm, Podman, or Docker) and preserves EasyBuild's own toolchain hierarchy, easyblocks, and sanity checks.
+
+~eb-stack~ also stops at planning, locking, recipe emission, and campaign verification.
+The runtime layers stay in sibling ~stackhands~ tools so each tool stays small and independently adoptable:
+
+- [[https://stackhands.github.io/eb-pipeline/][eb-pipeline]] reads one site TOML file and orchestrates ~eb-stack stack shard~, ~stack admit~, ~stack oom~, and ~rebuild-set~ alongside live swaps and log capture.
+- [[https://stackhands.github.io/eb-staged-rebuild/][eb-staged-rebuild]] swaps rebuilt trees into a live shared filesystem with ~renameat2(RENAME_EXCHANGE)~ and records publications through ~eb-stack ledger append~.
+- [[https://stackhands.github.io/eessi-arch-guard/][eessi-arch-guard]] calls ~eb-stack stack arch~ during ~--check-submit~ to verify every loaded module exists for the requested Slurm partition's microarchitecture.
+- [[https://stackhands.github.io/eb-keep-logs/][eb-keep-logs]] produces ~usage --active~ summaries that ~eb-stack stack gap --site~ consumes when planning the next stack release.
+
+* See also
+
+- [[file:../get-started.org][Get started]] to inspect a bundled recipe, shard a build list, and observe exit ~78~.
+- [[file:architecture.org][Architecture]] for the canonical ~PackagePlan~, Resolvo boundary, and layered target model.
+- [[file:sharding-admission.org][Sharding and inode admission]] for how ~stack shard~ and ~stack admit~ bound scratch usage.
+- [[file:../howto/run-annual-bump.org][Run an annual bump]] and [[file:../howto/new-package.org][Plan a new package]] for step-by-step recipes.
+- [[https://supersurf.rgoswami.me/][supersurf.rgoswami.me]] for the end-to-end comparison across every ~stackhands~ component.
