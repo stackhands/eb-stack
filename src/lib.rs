@@ -176,8 +176,11 @@ pub use package_closure::{
 };
 pub use package_emit::{emit_profile_easyconfigs, EmittedEasyconfig, PackageEmitError};
 pub use package_solve::{
-    solve_package_profile, solve_package_profile_with_hierarchy, unsatisfied_direct_dependencies,
-    unsatisfied_direct_dependencies_with_hierarchy, ProfileSolveError, UnsatisfiedDirectDependency,
+    check_plan_solvable_across_variants, solve_package_profile,
+    solve_package_profile_with_hierarchy, solve_package_profile_with_hierarchy_timeout,
+    unsatisfied_direct_dependencies, unsatisfied_direct_dependencies_with_hierarchy,
+    MultiVariantSolvability, ProfileSolveError, UnsatisfiedDirectDependency, VariantSolvability,
+    VariantSolvabilityStatus, VariantSolveTarget,
 };
 pub use package_sources::{
     discover_provider_for_hole, map_source_toolchain_to_target,

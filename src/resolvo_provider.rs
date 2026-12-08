@@ -16,10 +16,38 @@ use resolvo::{
     HintDependenciesAvailable, Interner, KnownDependencies, NameId, SolvableId, SolverCache,
     StringId, VersionSetId, VersionSetUnionId,
 };
+use std::any::Any;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use version_ranges::Ranges;
+
+/// Cancellation marker returned when the Resolvo solve exceeds its deadline.
+pub(crate) const SOLVER_TIMEOUT_REASON: &str = "solver-timeout";
+
+/// Failure mode for a curated stack-policy solve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StackPolicySolveError {
+    /// No consistent candidate assignment exists (or policy validation failed).
+    Unsatisfiable(String),
+    /// The solver exceeded its configured wall-clock budget.
+    Timeout {
+        /// Configured timeout budget in milliseconds.
+        timeout_ms: u64,
+    },
+}
+
+impl StackPolicySolveError {
+    fn into_string(self) -> String {
+        match self {
+            Self::Unsatisfiable(message) => message,
+            Self::Timeout { timeout_ms } => {
+                format!("{SOLVER_TIMEOUT_REASON} after {timeout_ms}ms")
+            }
+        }
+    }
+}
 
 /// Maps (package NameId, version rank) -> candidate index.
 pub struct EbProvider {
@@ -64,6 +92,8 @@ pub struct EbProvider {
     /// and then emits an explicit SYSTEM tuple. `stack solve` does not: a bare
     /// tuple agrees with `recipe check` and stays unresolved.
     curated_toolchains: bool,
+    /// Optional wall-clock deadline checked by `should_cancel_with_value`.
+    deadline: Option<Instant>,
     interned: Mutex<HashMap<(NameId, u32), SolvableId>>,
 }
 
@@ -1011,8 +1041,14 @@ impl EbProvider {
             excluded_ranks,
             criteria: policy.criteria(),
             curated_toolchains,
+            deadline: None,
             interned: Mutex::new(HashMap::new()),
         })
+    }
+
+    fn with_deadline(mut self, deadline: Option<Instant>) -> Self {
+        self.deadline = deadline;
+        self
     }
 
     fn intern_solvable(&self, name_id: NameId, rank: u32) -> SolvableId {
@@ -1434,6 +1470,17 @@ impl DependencyProvider for EbProvider {
         }
         Dependencies::Known(known)
     }
+
+    fn should_cancel_with_value(&self) -> Option<Box<dyn Any>> {
+        if self
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            Some(Box::new(SOLVER_TIMEOUT_REASON.to_string()))
+        } else {
+            None
+        }
+    }
 }
 
 fn validate_stack_policy(policy: &Policy, stack: &StackPolicy) -> Result<(), String> {
@@ -1534,22 +1581,40 @@ fn solve_feasibility_with_stack_policy(
     baseline: Option<&StackLock>,
     stack_policy: &StackPolicy,
     curated_toolchains: bool,
-) -> Result<Vec<Candidate>, String> {
+    timeout: Option<Duration>,
+) -> Result<Vec<Candidate>, StackPolicySolveError> {
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    let timeout_ms = timeout
+        .map(|limit| limit.as_millis().min(u64::MAX as u128) as u64)
+        .unwrap_or(0);
+    if deadline.is_some_and(|limit| Instant::now() >= limit) {
+        return Err(StackPolicySolveError::Timeout { timeout_ms });
+    }
     let provider = EbProvider::from_universe_with_stack_policy_scope(
         candidates,
         policy,
         baseline,
         Some(stack_policy),
         curated_toolchains,
-    )?;
+    )
+    .map_err(StackPolicySolveError::Unsatisfiable)?
+    .with_deadline(deadline);
+    if deadline.is_some_and(|limit| Instant::now() >= limit) {
+        return Err(StackPolicySolveError::Timeout { timeout_ms });
+    }
     let requirements = provider.root_requirements(&policy.roots);
     if requirements.len() != policy.roots.len() {
-        return Err("unsatisfiable stack: no valid root version sets (pins/upgrade)".into());
+        return Err(StackPolicySolveError::Unsatisfiable(
+            "unsatisfiable stack: no valid root version sets (pins/upgrade)".into(),
+        ));
     }
     let mut solver = resolvo::Solver::new(provider);
     let problem = resolvo::Problem::new().requirements(requirements);
     match solver.solve(problem) {
         Ok(solvables) => {
+            if deadline.is_some_and(|limit| Instant::now() >= limit) {
+                return Err(StackPolicySolveError::Timeout { timeout_ms });
+            }
             let provider = solver.provider();
             let mut selected: Vec<Candidate> = solvables
                 .iter()
@@ -1560,10 +1625,21 @@ fn solve_feasibility_with_stack_policy(
         }
         Err(resolvo::UnsolvableOrCancelled::Unsolvable(conflict)) => {
             let message = conflict.display_user_friendly(&solver).to_string();
-            Err(format!("unsatisfiable stack (Resolvo SAT): {message}"))
+            Err(StackPolicySolveError::Unsatisfiable(format!(
+                "unsatisfiable stack (Resolvo SAT): {message}"
+            )))
         }
         Err(resolvo::UnsolvableOrCancelled::Cancelled(reason)) => {
-            Err(format!("solver cancelled: {reason:?}"))
+            if reason
+                .downcast_ref::<String>()
+                .is_some_and(|marker| marker == SOLVER_TIMEOUT_REASON)
+            {
+                Err(StackPolicySolveError::Timeout { timeout_ms })
+            } else {
+                Err(StackPolicySolveError::Unsatisfiable(format!(
+                    "solver cancelled: {reason:?}"
+                )))
+            }
         }
     }
 }
@@ -1575,16 +1651,18 @@ pub fn solve_with_stack_policy(
     baseline: Option<&StackLock>,
     stack_policy: &StackPolicy,
 ) -> Result<StackPolicySolve, String> {
-    solve_with_stack_policy_scope(candidates, policy, baseline, stack_policy, false)
+    solve_with_stack_policy_scope(candidates, policy, baseline, stack_policy, false, None)
+        .map_err(StackPolicySolveError::into_string)
 }
 
-pub(crate) fn solve_curated_with_stack_policy(
+pub(crate) fn solve_curated_with_stack_policy_timeout(
     candidates: &[Candidate],
     policy: &Policy,
     baseline: Option<&StackLock>,
     stack_policy: &StackPolicy,
-) -> Result<StackPolicySolve, String> {
-    solve_with_stack_policy_scope(candidates, policy, baseline, stack_policy, true)
+    timeout: Option<Duration>,
+) -> Result<StackPolicySolve, StackPolicySolveError> {
+    solve_with_stack_policy_scope(candidates, policy, baseline, stack_policy, true, timeout)
 }
 
 fn solve_with_stack_policy_scope(
@@ -1593,14 +1671,16 @@ fn solve_with_stack_policy_scope(
     baseline: Option<&StackLock>,
     stack_policy: &StackPolicy,
     curated_toolchains: bool,
-) -> Result<StackPolicySolve, String> {
-    validate_stack_policy(policy, stack_policy)?;
+    timeout: Option<Duration>,
+) -> Result<StackPolicySolve, StackPolicySolveError> {
+    validate_stack_policy(policy, stack_policy).map_err(StackPolicySolveError::Unsatisfiable)?;
     let selected = solve_feasibility_with_stack_policy(
         candidates,
         policy,
         baseline,
         stack_policy,
         curated_toolchains,
+        timeout,
     )?;
     let pin_outcomes = stack_policy
         .pins

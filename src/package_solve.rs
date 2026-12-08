@@ -10,10 +10,14 @@ use crate::package::{
     ProfileLock, StackPolicy, PROFILE_LOCK_SCHEMA_VERSION,
 };
 use crate::provides::{expand_extension_provides, resolve_extension_provider};
-use crate::resolvo_provider::solve_curated_with_stack_policy;
+use crate::resolvo_provider::{
+    solve_curated_with_stack_policy_timeout, StackPolicySolveError, SOLVER_TIMEOUT_REASON,
+};
 use crate::version::matches_req;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::Path;
+use std::time::Duration;
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -28,13 +32,19 @@ pub enum ProfileSolveError {
     #[error("Resolvo did not select direct dependency {0}")]
     /// A required dependency has no selection in the result.
     MissingSelection(String),
+    #[error("{SOLVER_TIMEOUT_REASON} after {timeout_ms}ms")]
+    /// The solver exceeded its configured wall-clock timeout before producing a lock.
+    Timeout {
+        /// Configured timeout budget in milliseconds.
+        timeout_ms: u64,
+    },
 }
 
 /// A direct profile dependency with no compatible candidate in the universe.
 ///
 /// Detected by inspecting the admitted candidate set — never by parsing
 /// Resolvo or solver error text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnsatisfiedDirectDependency {
     /// Dependency name.
     pub name: String,
@@ -226,6 +236,28 @@ pub fn solve_package_profile_with_hierarchy(
     stack_policy: &StackPolicy,
     hierarchy_fixture: Option<&Path>,
 ) -> Result<ProfileLock, ProfileSolveError> {
+    solve_package_profile_with_hierarchy_timeout(
+        plan,
+        profile_name,
+        environment,
+        candidates,
+        stack_policy,
+        hierarchy_fixture,
+        None,
+    )
+}
+
+/// As [`solve_package_profile_with_hierarchy`], cancelling Resolvo with
+/// [`ProfileSolveError::Timeout`] if `timeout` elapses before a lock is found.
+pub fn solve_package_profile_with_hierarchy_timeout(
+    plan: &PackagePlan,
+    profile_name: &str,
+    environment: &ProfileEnvironment,
+    candidates: &[Candidate],
+    stack_policy: &StackPolicy,
+    hierarchy_fixture: Option<&Path>,
+    timeout: Option<Duration>,
+) -> Result<ProfileLock, ProfileSolveError> {
     let materialized = materialize_profile(plan, profile_name, environment)
         .map_err(|error| ProfileSolveError::Materialize(error.to_string()))?;
     let synthetic_name = format!("__package_profile__{}__{}", plan.package.name, profile_name);
@@ -391,8 +423,16 @@ pub fn solve_package_profile_with_hierarchy(
     {
         return Err(ProfileSolveError::Resolve(message));
     }
-    let result = solve_curated_with_stack_policy(&universe, &policy, None, stack_policy)
-        .map_err(ProfileSolveError::Resolve)?;
+    let result =
+        solve_curated_with_stack_policy_timeout(&universe, &policy, None, stack_policy, timeout)
+            .map_err(|error| match error {
+                StackPolicySolveError::Unsatisfiable(message) => {
+                    ProfileSolveError::Resolve(message)
+                }
+                StackPolicySolveError::Timeout { timeout_ms } => {
+                    ProfileSolveError::Timeout { timeout_ms }
+                }
+            })?;
 
     let mut dependencies: Vec<LockedDependency> = Vec::new();
     let mut seen_providers = HashSet::new();
@@ -447,6 +487,156 @@ pub fn solve_package_profile_with_hierarchy(
         exclusions: result.exclusions,
         solver: "resolvo".into(),
     })
+}
+
+/// Outcome of solving a package plan against one product toolchain variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VariantSolvabilityStatus {
+    /// Every dependency resolved cleanly and produced a lock.
+    Solvable,
+    /// At least one dependency could not be satisfied for this variant.
+    Unsat,
+    /// The solver exceeded its configured timeout budget; no lock was written.
+    SolverTimeout,
+}
+
+/// Solvability verdict for one toolchain variant in a multi-variant check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VariantSolvability {
+    /// Human-readable variant label (e.g. `foss-2025a`, `foss-2026.1`).
+    pub variant: String,
+    /// Toolchain targeted by this variant.
+    pub toolchain: Toolchain,
+    /// Resolution verdict for this variant.
+    pub status: VariantSolvabilityStatus,
+    /// True only when this variant solved cleanly with a lock.
+    pub pr_ready: bool,
+    /// Produced dependency lock when [`Self::status`] is
+    /// [`VariantSolvabilityStatus::Solvable`]; always `None` on unsat or timeout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<ProfileLock>,
+    /// Direct missing dependencies identified for an unsatisfiable variant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<UnsatisfiedDirectDependency>,
+    /// Failure or cancellation diagnostic when not solvable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Combined solvability gate across every product toolchain variant of a plan.
+///
+/// A bump is PR-ready only when every declared product variant solves cleanly
+/// (logical AND across variants). One unsatisfiable or timed-out variant keeps
+/// [`Self::pr_ready`] false and records the offending variant and its holes in
+/// [`Self::solvable_by_variant`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiVariantSolvability {
+    /// Package name checked.
+    pub package: String,
+    /// Package version checked.
+    pub version: String,
+    /// Profile name checked.
+    pub profile: String,
+    /// True only when at least one variant was checked and every variant solved.
+    pub pr_ready: bool,
+    /// Per-variant solvability outcome, keyed by variant label.
+    pub solvable_by_variant: BTreeMap<String, VariantSolvability>,
+}
+
+/// Inputs for solving one product toolchain variant of a [`PackagePlan`].
+pub struct VariantSolveTarget<'a> {
+    /// Variant label recorded in [`MultiVariantSolvability::solvable_by_variant`].
+    pub variant: String,
+    /// Target toolchain applied to the plan for this variant.
+    pub toolchain: Toolchain,
+    /// Profile environment evaluated when materializing the profile.
+    pub environment: &'a ProfileEnvironment,
+    /// Candidate easyconfig universe for this variant.
+    pub candidates: &'a [Candidate],
+    /// Site stack policy governing this variant.
+    pub stack_policy: &'a StackPolicy,
+    /// Optional explicit toolchain hierarchy fixture for this variant.
+    pub hierarchy_fixture: Option<&'a Path>,
+}
+
+/// Verify that `plan` is solvable across every variant in `targets`.
+///
+/// Every target is evaluated independently so a failure on one variant does not
+/// hide holes on another. A solver timeout records
+/// [`VariantSolvabilityStatus::SolverTimeout`] with `lock: None` and keeps
+/// [`MultiVariantSolvability::pr_ready`] false.
+pub fn check_plan_solvable_across_variants(
+    plan: &PackagePlan,
+    profile_name: &str,
+    targets: &[VariantSolveTarget<'_>],
+    timeout: Option<Duration>,
+) -> MultiVariantSolvability {
+    let mut solvable_by_variant = BTreeMap::new();
+    for target in targets {
+        let mut variant_plan = plan.clone();
+        variant_plan.build.toolchain = target.toolchain.clone();
+        let entry = match solve_package_profile_with_hierarchy_timeout(
+            &variant_plan,
+            profile_name,
+            target.environment,
+            target.candidates,
+            target.stack_policy,
+            target.hierarchy_fixture,
+            timeout,
+        ) {
+            Ok(lock) => VariantSolvability {
+                variant: target.variant.clone(),
+                toolchain: target.toolchain.clone(),
+                status: VariantSolvabilityStatus::Solvable,
+                pr_ready: true,
+                lock: Some(lock),
+                holes: Vec::new(),
+                reason: None,
+            },
+            Err(ProfileSolveError::Timeout { timeout_ms }) => VariantSolvability {
+                variant: target.variant.clone(),
+                toolchain: target.toolchain.clone(),
+                status: VariantSolvabilityStatus::SolverTimeout,
+                pr_ready: false,
+                lock: None,
+                holes: Vec::new(),
+                reason: Some(format!("{SOLVER_TIMEOUT_REASON} after {timeout_ms}ms")),
+            },
+            Err(error) => {
+                let holes = unsatisfied_direct_dependencies_with_hierarchy(
+                    &variant_plan,
+                    profile_name,
+                    target.environment,
+                    target.candidates,
+                    target.stack_policy,
+                    target.hierarchy_fixture,
+                )
+                .unwrap_or_default();
+                VariantSolvability {
+                    variant: target.variant.clone(),
+                    toolchain: target.toolchain.clone(),
+                    status: VariantSolvabilityStatus::Unsat,
+                    pr_ready: false,
+                    lock: None,
+                    holes,
+                    reason: Some(error.to_string()),
+                }
+            }
+        };
+        solvable_by_variant.insert(target.variant.clone(), entry);
+    }
+    let pr_ready = !solvable_by_variant.is_empty()
+        && solvable_by_variant.values().all(|entry| {
+            entry.status == VariantSolvabilityStatus::Solvable && entry.lock.is_some()
+        });
+    MultiVariantSolvability {
+        package: plan.package.name.clone(),
+        version: plan.package.version.clone(),
+        profile: profile_name.to_string(),
+        pr_ready,
+        solvable_by_variant,
+    }
 }
 
 fn match_robot_name(foreign_name: &str, candidates: &[Candidate]) -> String {
@@ -781,7 +971,119 @@ fn normalize_requirement(constraint: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_requirement;
+    use super::{
+        check_plan_solvable_across_variants, normalize_requirement, VariantSolvabilityStatus,
+        VariantSolveTarget,
+    };
+    use crate::domain::{Candidate, DepReq, Toolchain};
+    use crate::package::{
+        BuildSpec, ConditionExpr, DependencyIntent, DependencyRole, OutputRequest, PackageMetadata,
+        PackageOrigin, PackagePlan, ProductProfile, ProfileEnvironment, StackPolicy,
+        PACKAGE_SCHEMA_VERSION, STACK_POLICY_SCHEMA_VERSION,
+    };
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    fn tc(name: &str, version: &str) -> Toolchain {
+        Toolchain {
+            name: name.into(),
+            version: version.into(),
+        }
+    }
+
+    fn cand(name: &str, version: &str, toolchain: Toolchain, deps: Vec<DepReq>) -> Candidate {
+        Candidate {
+            easyblock: None,
+            name: name.into(),
+            version: version.into(),
+            easyconfig_path: format!(
+                "{name}-{version}-{}-{}.eb",
+                toolchain.name, toolchain.version
+            ),
+            toolchain,
+            versionsuffix: None,
+            versionprefix: None,
+            dependencies: deps,
+            builddependencies: Vec::new(),
+            exts_list: Vec::new(),
+            moduleclass: None,
+        }
+    }
+
+    fn sample_plan(dep_names: &[&str]) -> PackagePlan {
+        PackagePlan {
+            schema_version: PACKAGE_SCHEMA_VERSION,
+            origin: PackageOrigin::Spack,
+            package: PackageMetadata {
+                name: "DemoApp".into(),
+                version: "2.0.0".into(),
+                upstream_version: None,
+                homepage: None,
+                description: None,
+                license: None,
+            },
+            sources: Vec::new(),
+            dependencies: dep_names
+                .iter()
+                .enumerate()
+                .map(|(idx, name)| DependencyIntent {
+                    id: format!("dep-{idx}"),
+                    name: (*name).into(),
+                    eb_name: Some((*name).into()),
+                    constraint: Some(">=1.0".into()),
+                    toolchain: None,
+                    versionsuffix: None,
+                    roles: vec![DependencyRole::Run],
+                    condition: ConditionExpr::Always,
+                    virtual_capability: None,
+                    solver_excluded: false,
+                    provenance: Vec::new(),
+                })
+                .collect(),
+            rules: Vec::new(),
+            build: BuildSpec {
+                toolchain: tc("foss", "2025a"),
+                easyblock: None,
+                build_systems: Vec::new(),
+                source_root: None,
+                config_options: Vec::new(),
+                moduleclass: None,
+                patches: Vec::new(),
+                easyblocks: Vec::new(),
+                easyconfig_parameters: BTreeMap::new(),
+            },
+            outputs: vec![OutputRequest {
+                profile: "default".into(),
+                stack: "foss-2025a".into(),
+            }],
+            profiles: vec![ProductProfile {
+                name: "default".into(),
+                default: true,
+                versionsuffix: Vec::new(),
+                platform: None,
+                architecture: None,
+                features: BTreeMap::new(),
+                parameters: BTreeMap::new(),
+                toolchain_options: BTreeMap::new(),
+                config_options: Vec::new(),
+                easyconfig_parameters: BTreeMap::new(),
+                verification_commands: Vec::new(),
+            }],
+            residuals: Vec::new(),
+            overlay_extensions: Vec::new(),
+            package_index: Default::default(),
+        }
+    }
+
+    fn stack_policy_for(name: &str, toolchain: Toolchain) -> StackPolicy {
+        StackPolicy {
+            schema_version: STACK_POLICY_SCHEMA_VERSION,
+            name: name.into(),
+            toolchain,
+            pins: Vec::new(),
+            exclusions: Vec::new(),
+        }
+    }
 
     #[test]
     fn normalizes_foreign_version_syntax_for_resolvo() {
@@ -791,5 +1093,194 @@ mod tests {
         assert_eq!(normalize_requirement(Some("1.8:2.0")), ">=1.8,<=2.0");
         assert_eq!(normalize_requirement(Some("1.14.2")), "==1.14.2");
         assert_eq!(normalize_requirement(Some(">=1.14")), ">=1.14");
+    }
+
+    #[test]
+    fn multi_variant_solvability_blocks_pr_ready_and_names_unsat_hole() {
+        let plan = sample_plan(&["Boost", "HDF5"]);
+        let env = ProfileEnvironment::default();
+        let foss_2025a = tc("foss", "2025a");
+        let foss_2026_1 = tc("foss", "2026.1");
+        let policy_2025a = stack_policy_for("foss-2025a", foss_2025a.clone());
+        let policy_2026_1 = stack_policy_for("foss-2026.1", foss_2026_1.clone());
+
+        let cands_2025a = vec![
+            cand("Boost", "1.88.0", tc("GCC", "14.2.0"), Vec::new()),
+            cand("HDF5", "1.14.6", tc("gompi", "2025a"), Vec::new()),
+        ];
+        // Second toolchain variant is missing Boost — must keep overall pr_ready false.
+        let cands_2026_1 = vec![cand("HDF5", "1.14.6", tc("gompi", "2026.1"), Vec::new())];
+
+        let report = check_plan_solvable_across_variants(
+            &plan,
+            "default",
+            &[
+                VariantSolveTarget {
+                    variant: "foss-2025a".into(),
+                    toolchain: foss_2025a,
+                    environment: &env,
+                    candidates: &cands_2025a,
+                    stack_policy: &policy_2025a,
+                    hierarchy_fixture: None,
+                },
+                VariantSolveTarget {
+                    variant: "foss-2026.1".into(),
+                    toolchain: foss_2026_1,
+                    environment: &env,
+                    candidates: &cands_2026_1,
+                    stack_policy: &policy_2026_1,
+                    hierarchy_fixture: None,
+                },
+            ],
+            None,
+        );
+
+        assert!(
+            !report.pr_ready,
+            "one unsat variant must keep the plan not PR-ready"
+        );
+        let ok_variant = &report.solvable_by_variant["foss-2025a"];
+        assert_eq!(ok_variant.status, VariantSolvabilityStatus::Solvable);
+        assert!(ok_variant.pr_ready);
+        assert!(ok_variant.lock.is_some());
+        assert!(ok_variant.holes.is_empty());
+
+        let bad_variant = &report.solvable_by_variant["foss-2026.1"];
+        assert_eq!(bad_variant.status, VariantSolvabilityStatus::Unsat);
+        assert!(!bad_variant.pr_ready);
+        assert!(bad_variant.lock.is_none());
+        assert!(
+            bad_variant.holes.iter().any(|hole| hole.name == "Boost"),
+            "solvable_by_variant must name the missing Boost hole: {:?}",
+            bad_variant.holes
+        );
+    }
+
+    #[test]
+    fn multi_variant_solvability_is_pr_ready_when_every_variant_solves() {
+        let plan = sample_plan(&["Boost", "HDF5"]);
+        let env = ProfileEnvironment::default();
+        let foss_2025a = tc("foss", "2025a");
+        let foss_2026_1 = tc("foss", "2026.1");
+        let policy_2025a = stack_policy_for("foss-2025a", foss_2025a.clone());
+        let policy_2026_1 = stack_policy_for("foss-2026.1", foss_2026_1.clone());
+
+        let cands_2025a = vec![
+            cand("Boost", "1.88.0", tc("GCC", "14.2.0"), Vec::new()),
+            cand("HDF5", "1.14.6", tc("gompi", "2025a"), Vec::new()),
+        ];
+        let cands_2026_1 = vec![
+            cand("Boost", "1.90.0", tc("GCC", "15.2.0"), Vec::new()),
+            cand("HDF5", "1.14.6", tc("gompi", "2026.1"), Vec::new()),
+        ];
+
+        let report = check_plan_solvable_across_variants(
+            &plan,
+            "default",
+            &[
+                VariantSolveTarget {
+                    variant: "foss-2025a".into(),
+                    toolchain: foss_2025a,
+                    environment: &env,
+                    candidates: &cands_2025a,
+                    stack_policy: &policy_2025a,
+                    hierarchy_fixture: None,
+                },
+                VariantSolveTarget {
+                    variant: "foss-2026.1".into(),
+                    toolchain: foss_2026_1,
+                    environment: &env,
+                    candidates: &cands_2026_1,
+                    stack_policy: &policy_2026_1,
+                    hierarchy_fixture: None,
+                },
+            ],
+            None,
+        );
+
+        assert!(report.pr_ready);
+        assert!(report
+            .solvable_by_variant
+            .values()
+            .all(|v| v.status == VariantSolvabilityStatus::Solvable && v.lock.is_some()));
+    }
+
+    #[test]
+    fn solver_timeout_records_timeout_and_writes_no_lock() {
+        let env = ProfileEnvironment::default();
+        let foss_2025a = tc("foss", "2025a");
+        let policy = stack_policy_for("foss-2025a", foss_2025a.clone());
+
+        // 1. Deterministic zero-budget check: immediately returns solver-timeout, no lock.
+        let simple_plan = sample_plan(&["Boost"]);
+        let simple_cands = vec![cand("Boost", "1.88.0", tc("GCC", "14.2.0"), Vec::new())];
+        let zero_report = check_plan_solvable_across_variants(
+            &simple_plan,
+            "default",
+            &[VariantSolveTarget {
+                variant: "foss-2025a".into(),
+                toolchain: foss_2025a.clone(),
+                environment: &env,
+                candidates: &simple_cands,
+                stack_policy: &policy,
+                hierarchy_fixture: None,
+            }],
+            Some(Duration::ZERO),
+        );
+        assert!(!zero_report.pr_ready);
+        let entry = &zero_report.solvable_by_variant["foss-2025a"];
+        assert_eq!(entry.status, VariantSolvabilityStatus::SolverTimeout);
+        assert!(!entry.pr_ready);
+        assert!(entry.lock.is_none());
+        assert!(entry
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("solver-timeout")));
+
+        // 2. Real 1ms wall-clock budget over a large multi-candidate universe:
+        // must cancel with solver-timeout rather than writing a lock.
+        let mut wide_names = Vec::new();
+        let mut wide_cands = Vec::new();
+        for pkg_idx in 0..40 {
+            let name = format!("Pkg{pkg_idx:02}");
+            let next_name = format!("Pkg{:02}", (pkg_idx + 1) % 40);
+            wide_names.push(name.clone());
+            for ver in 1..=25 {
+                wide_cands.push(cand(
+                    &name,
+                    &format!("{ver}.0.0"),
+                    foss_2025a.clone(),
+                    vec![DepReq {
+                        name: next_name.clone(),
+                        version_req: format!(">={}.0.0,<={}.0.0", (ver % 25) + 1, 25),
+                        versionsuffix: None,
+                        toolchain: None,
+                    }],
+                ));
+            }
+        }
+        let wide_refs: Vec<&str> = wide_names.iter().map(String::as_str).collect();
+        let wide_plan = sample_plan(&wide_refs);
+        let one_ms_report = check_plan_solvable_across_variants(
+            &wide_plan,
+            "default",
+            &[VariantSolveTarget {
+                variant: "foss-2025a".into(),
+                toolchain: foss_2025a,
+                environment: &env,
+                candidates: &wide_cands,
+                stack_policy: &policy,
+                hierarchy_fixture: None,
+            }],
+            Some(Duration::from_millis(1)),
+        );
+        assert!(!one_ms_report.pr_ready);
+        let wide_entry = &one_ms_report.solvable_by_variant["foss-2025a"];
+        assert_eq!(wide_entry.status, VariantSolvabilityStatus::SolverTimeout);
+        assert!(wide_entry.lock.is_none());
+        assert!(wide_entry
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("solver-timeout")));
     }
 }
