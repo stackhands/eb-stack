@@ -66,7 +66,8 @@ Sibling tools invoke it over the command line without linking it in:
 
 Cite the repository revision via [CITATION.cff](https://github.com/stackhands/eb-stack/blob/main/CITATION.cff).
 Licensed under the MIT License ([LICENSE](https://github.com/stackhands/eb-stack/blob/main/LICENSE)).
-Machine-readable indices live at [llms.txt](https://github.com/stackhands/eb-stack/blob/main/llms.txt), [llms-full.txt](https://github.com/stackhands/eb-stack/blob/main/llms-full.txt), and [server.json](https://github.com/stackhands/eb-stack/blob/main/server.json) ([MCP reference](https://eb-stack.rgoswami.me/reference/mcp.html.md)).
+Contribution guidelines live in [CONTRIBUTING.md](https://github.com/stackhands/eb-stack/blob/main/CONTRIBUTING.md) (see [Contributing](https://eb-stack.rgoswami.me/contributing.html.md)).
+Machine-readable indices and packaged skills live at [llms.txt](https://github.com/stackhands/eb-stack/blob/main/llms.txt), [llms-full.txt](https://github.com/stackhands/eb-stack/blob/main/llms-full.txt), [server.json](https://github.com/stackhands/eb-stack/blob/main/server.json) ([MCP reference](https://eb-stack.rgoswami.me/reference/mcp.html.md)), and [skills/](https://github.com/stackhands/eb-stack/tree/main/skills/).
 
 To build this manual locally (Emacs `ox-rst` exports `docs/orgmode/` to `docs/source/`, then Sphinx + Shibuya builds HTML):
 
