@@ -680,3 +680,104 @@ fn an_empty_log_signs_a_head_without_a_checkpoint() {
         "the tile log is audited once a record derives the origin: {grown}"
     );
 }
+
+#[test]
+fn closure_action_and_ledger_prove_export_verified_proof_packet() {
+    let fixture = fixture();
+    let head0 = fixture.work.join("head-0.json");
+    append(&fixture, &record("zlib/1.3.1-GCCcore-15.2.0", "rg"), &head0);
+
+    let mut closure_rec = record("demo/1.0-GCCcore-15.2.0", "rg");
+    closure_rec["action"] = json!("closure");
+    closure_rec["closure"] = json!({
+        "closure_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "manifest_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        "archive_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "format": "tar.zst",
+        "modules": ["demo/1.0-GCCcore-15.2.0"]
+    });
+    let head1 = fixture.work.join("head-1.json");
+    append(&fixture, &closure_rec, &head1);
+
+    // Export standalone proof packet to file via CLI
+    let proof_path = fixture.work.join("closure.ledger-proof.json");
+    let cli_out = ok(&eb(&[
+        "ledger",
+        "prove",
+        "--log",
+        s(&fixture.log),
+        "--record",
+        "1",
+        "--head",
+        s(&head1),
+        "--public-key",
+        s(&fixture.public),
+        "--out",
+        s(&proof_path),
+    ]));
+    assert!(
+        cli_out.contains("wrote inclusion proof for record 1"),
+        "{cli_out}"
+    );
+    let packet: Value =
+        serde_json::from_str(&std::fs::read_to_string(&proof_path).unwrap()).unwrap();
+    assert_eq!(packet["schema_version"], 1);
+    assert_eq!(packet["kind"], "eb-stack-ledger-proof");
+    assert_eq!(packet["index"], 1);
+    assert!(
+        packet["record_line"]
+            .as_str()
+            .unwrap()
+            .contains("\"action\":\"closure\""),
+        "{packet}"
+    );
+    assert!(
+        packet["record_line"]
+            .as_str()
+            .unwrap()
+            .contains("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+        "{packet}"
+    );
+    assert_eq!(packet["head"]["domain"], "eb-stack-ledger-v1");
+    assert_eq!(packet["head"]["size"], 2);
+    assert_eq!(packet["proof"].as_array().unwrap().len(), 1);
+
+    // Stdout mode (without --out) emits the identical JSON packet directly
+    let stdout_json = ok(&eb(&[
+        "ledger",
+        "prove",
+        "--log",
+        s(&fixture.log),
+        "--record",
+        "1",
+        "--head",
+        s(&head1),
+    ]));
+    let parsed_stdout: Value = serde_json::from_str(&stdout_json).unwrap();
+    assert_eq!(parsed_stdout, packet);
+
+    // Record past head is refused
+    let past = eb(&[
+        "ledger",
+        "prove",
+        "--log",
+        s(&fixture.log),
+        "--record",
+        "1",
+        "--head",
+        s(&head0),
+    ]);
+    assert!(!past.status.success());
+
+    // MCP parity check for eb_ledger_prove
+    let mcp_out = mcp(
+        "eb_ledger_prove",
+        json!({
+            "log": s(&fixture.log),
+            "record": 1,
+            "head": s(&head1),
+            "public_key": s(&fixture.public),
+        }),
+    );
+    assert_ne!(mcp_out["isError"], true, "{mcp_out}");
+}

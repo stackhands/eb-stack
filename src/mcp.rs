@@ -838,6 +838,12 @@ fn tool_catalog() -> Vec<Value> {
                 ("origin", "string"),
             ],
         ),
+        tool_with_optional(
+            "eb_ledger_prove",
+            "Export a standalone RFC 9162 inclusion proof packet for one ledger record against a signed head. Same packet as `ledger prove`.",
+            &[("log", "string"), ("record", "integer"), ("head", "string")],
+            &[("public_key", "string"), ("out", "string")],
+        ),
         tool(
             "eb_ledger_backfill",
             "Append one finding record per observation of an observed-history manifest pinned by its SHA-256, each at most once, and prove each is in the signed head. Every path is absolute. Same as `ledger backfill`.",
@@ -1088,6 +1094,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_ledger_find" => ledger_find_tool(arguments),
         "eb_ledger_show" => ledger_show_tool(arguments),
         "eb_ledger_verify" => ledger_verify_tool(arguments),
+        "eb_ledger_prove" => ledger_prove_tool(arguments),
         "eb_ledger_backfill" => ledger_maintenance_tool(name, arguments),
         "eb_ledger_anchor" => ledger_maintenance_tool(name, arguments),
         "eb_ledger_verify_anchors" => ledger_maintenance_tool(name, arguments),
@@ -4097,6 +4104,25 @@ fn ledger_verify_tool(arguments: &Value) -> Result<Value, String> {
         "proof": report.proof,
         "tiles_size": report.tiles_size,
         "tiles_root": report.tiles_root,
+    }))
+}
+
+fn ledger_prove_tool(arguments: &Value) -> Result<Value, String> {
+    let record = optional_u64(arguments, "record")?
+        .ok_or_else(|| "missing required argument record".to_string())?;
+    let record = usize::try_from(record).map_err(|_| "argument record is too large".to_string())?;
+    let report = crate::ledger::prove(&crate::ledger::ProveRequest {
+        log: required_path(arguments, "log")?,
+        record,
+        head: required_path(arguments, "head")?,
+        public_key: optional_path(arguments, "public_key"),
+        out: optional_path(arguments, "out"),
+    })
+    .map_err(workflow_error)?;
+    Ok(json!({
+        "text": report.stdout,
+        "packet": report.packet,
+        "json": report.json,
     }))
 }
 

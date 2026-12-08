@@ -1,6 +1,6 @@
 //! Per-stack software ledger: one append-only JSON Lines file of install,
-//! rebuild, retire, move, access, removal, finding and correction events,
-//! hashed as an RFC 9162 Merkle log.
+//! rebuild, retire, move, access, removal, finding, correction and closure
+//! events, hashed as an RFC 9162 Merkle log.
 //!
 //! Each line is the canonical JSON of one record: keys sorted by their UTF-8
 //! bytes, no whitespace outside strings, integers only. The leaf of record
@@ -49,6 +49,7 @@ pub const ACTIONS: &[&str] = &[
     "remove",
     "finding",
     "correction",
+    "closure",
 ];
 
 /// Stages of an operation that runs in steps.
@@ -83,6 +84,7 @@ const STRUCTURED: &[&str] = &[
     "sbom",
     "modulefile",
     "build",
+    "closure",
 ];
 
 /// Fields the ledger writes: `id` and `index`. `sig` is an optional record
@@ -1764,6 +1766,132 @@ fn verify_proof(
             })
         }
     }
+}
+
+/// Kind string of a standalone ledger inclusion proof packet.
+pub const PROOF_PACKET_KIND: &str = "eb-stack-ledger-proof";
+
+/// Standalone JSON inclusion proof packet verifying one record against a
+/// signed head without shipping the whole ledger file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofPacket {
+    /// Wire format version, always `1`.
+    pub schema_version: u32,
+    /// Always [`PROOF_PACKET_KIND`].
+    pub kind: String,
+    /// Canonical JSON line of the proven record, without its trailing newline.
+    pub record_line: String,
+    /// Zero-based leaf index of `record_line` in the log.
+    pub index: usize,
+    /// RFC 9162 §2.1.3.2 inclusion proof hashes, lower-case hex, innermost first.
+    pub proof: Vec<String>,
+    /// Signed Merkle tree head covering `index`.
+    pub head: SignedHead,
+}
+
+/// What `ledger prove` needs.
+#[derive(Debug, Clone)]
+pub struct ProveRequest {
+    /// The JSON Lines log.
+    pub log: PathBuf,
+    /// Leaf number of the record to prove.
+    pub record: usize,
+    /// Signed head covering `record`.
+    pub head: PathBuf,
+    /// Optional Ed25519 public key to check `head` against before exporting.
+    pub public_key: Option<PathBuf>,
+    /// Optional output path for the standalone JSON proof packet.
+    pub out: Option<PathBuf>,
+}
+
+/// What `ledger prove` produced.
+#[derive(Debug, Clone)]
+pub struct ProveReport {
+    /// The structured proof packet.
+    pub packet: ProofPacket,
+    /// Serialized JSON of `packet`, ending with a newline.
+    pub json: String,
+    /// Summary line for stdout when `--out` is written.
+    pub stdout: String,
+}
+
+/// Export a standalone RFC 9162 inclusion proof packet for `request.record`
+/// against `request.head`, self-checking the proof against the head's root
+/// (and signature when `request.public_key` is provided).
+pub fn prove(request: &ProveRequest) -> Result<ProveReport> {
+    let entries = read_log(&request.log)?;
+    let head = SignedHead::read(&request.head)?;
+    if head.domain != DOMAIN {
+        bail!("head domain is {:?}, not {DOMAIN}", head.domain);
+    }
+    if let Some(public_key) = &request.public_key {
+        let trusted = read_public_key(public_key)?;
+        head.check(&trusted)?;
+    }
+    let all = leaves(&entries);
+    if head.size > all.len() {
+        bail!(
+            "head covers {} records but the ledger has {}",
+            head.size,
+            all.len()
+        );
+    }
+    if request.record >= head.size {
+        bail!(
+            "record {} is past the head, which covers {} records",
+            request.record,
+            head.size
+        );
+    }
+    let covered = &all[..head.size];
+    let proof = rfc9162::inclusion_proof(covered, request.record)
+        .ok_or_else(|| anyhow!("no inclusion proof for record {}", request.record))?;
+    if !rfc9162::verify_inclusion(
+        &covered[request.record],
+        request.record,
+        head.size,
+        &proof,
+        &head.root,
+    ) {
+        bail!(
+            "record {} is not in the head of size {} root {}",
+            request.record,
+            head.size,
+            head.root
+        );
+    }
+    let record_id = entries[request.record].id.clone();
+    let packet = ProofPacket {
+        schema_version: 1,
+        kind: PROOF_PACKET_KIND.to_string(),
+        record_line: entries[request.record].line.clone(),
+        index: request.record,
+        proof: proof.iter().map(|node| rfc9162::hex(node)).collect(),
+        head,
+    };
+    let mut json = serde_json::to_string(&packet)?;
+    json.push('\n');
+    let stdout = if let Some(out) = &request.out {
+        let paths = LedgerPaths::of(&request.log)?;
+        check_head_target(out, &paths, None)?;
+        replace_file(out, json.as_bytes())
+            .with_context(|| format!("write proof {}", out.display()))?;
+        format!(
+            "wrote inclusion proof for record {} id {} (head size {} root {}) to {}\n",
+            request.record,
+            record_id,
+            packet.head.size,
+            packet.head.root,
+            out.display()
+        )
+    } else {
+        json.clone()
+    };
+    Ok(ProveReport {
+        packet,
+        json,
+        stdout,
+    })
 }
 
 /// What `ledger ingest-bot` needs.
