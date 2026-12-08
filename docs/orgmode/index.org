@@ -223,7 +223,8 @@ Sibling tools invoke it over the command line without linking it in:
 
 Cite the repository revision via [[https://github.com/stackhands/eb-stack/blob/main/CITATION.cff][CITATION.cff]].
 Licensed under the MIT License ([[https://github.com/stackhands/eb-stack/blob/main/LICENSE][LICENSE]]).
-Machine-readable indices live at [[https://github.com/stackhands/eb-stack/blob/main/llms.txt][llms.txt]], [[https://github.com/stackhands/eb-stack/blob/main/llms-full.txt][llms-full.txt]], and [[https://github.com/stackhands/eb-stack/blob/main/server.json][server.json]] ([[file:reference/mcp.org][MCP reference]]).
+Contribution guidelines live in [[https://github.com/stackhands/eb-stack/blob/main/CONTRIBUTING.md][CONTRIBUTING.md]] (see [[file:contributing.org][Contributing]]).
+Machine-readable indices and packaged skills live at [[https://github.com/stackhands/eb-stack/blob/main/llms.txt][llms.txt]], [[https://github.com/stackhands/eb-stack/blob/main/llms-full.txt][llms-full.txt]], [[https://github.com/stackhands/eb-stack/blob/main/server.json][server.json]] ([[file:reference/mcp.org][MCP reference]]), and [[https://github.com/stackhands/eb-stack/tree/main/skills/][skills/]].
 
 To build this manual locally (Emacs ~ox-rst~ exports ~docs/orgmode/~ to ~docs/source/~, then Sphinx + Shibuya builds HTML):
 
