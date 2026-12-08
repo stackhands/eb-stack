@@ -17,17 +17,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use thiserror::Error;
 
-/// Minimum share of generation-scoped dependency pins a version must hold to
-/// count as a **clear** consensus (modal). Below this, the signal is treated as
-/// weak and we fall back to newest-among-used (still at least floor).
-///
-/// Rationale: pure plurality can favor an older back-ported pin that many
-/// packages still list an older release while maintainers of key applications
-/// already moved to a newer one. A clear majority at
-/// ~97%) still wins; weak plurality falls through to newest-in-generation.
-const CONSENSUS_CLEAR_MAJORITY_NUM: usize = 4;
-const CONSENSUS_CLEAR_MAJORITY_DEN: usize = 5; // 4/5 = 80%
-
 /// Ordered sub-toolchain hierarchy for one parent toolchain generation.
 ///
 /// Member order matches EasyBuild: most minimal first, parent last
@@ -1339,10 +1328,9 @@ pub fn prefer_non_system_candidates<'a>(eligible: &[&'a Candidate]) -> Vec<&'a C
 
 /// Pick a generation-consensus version of `name` among `eligible` install versions.
 ///
-/// Clear majority (at least 80 percent of generation pins of name that land in
-/// eligible) yields that modal version. Else pick the newest among eligible
-/// versions that appear in the pin counts (weak signal / no unique consensus).
-/// If no pin counts hit eligible, pick the newest eligible (true no-signal
+/// Among eligible versions that appear in the generation pin counts, pick the
+/// modal version (highest pin count), breaking ties toward the newer version.
+/// If no pin counts hit `eligible`, pick the newest eligible (true no-signal
 /// fallback).
 ///
 /// eligible must already be floor/suffix/hierarchy filtered; empty yields None.
@@ -1365,21 +1353,9 @@ pub fn pick_consensus_version(
         // No consensus signal at all → newest eligible.
         return eligible.iter().max_by(|a, b| cmp_version(a, b)).cloned();
     }
-    let total: usize = filtered.iter().map(|(_, c)| c).sum();
     // Modal: highest count; ties broken by newer version.
-    filtered.sort_by(|(va, ca), (vb, cb)| cb.cmp(ca).then_with(|| cmp_version(va, vb)));
-    let (modal_ver, modal_count) = filtered[0];
-    let clear = modal_count.saturating_mul(CONSENSUS_CLEAR_MAJORITY_DEN)
-        >= total.saturating_mul(CONSENSUS_CLEAR_MAJORITY_NUM);
-    if clear {
-        return Some(modal_ver.to_string());
-    }
-    // Weak plurality: newest among versions that have pins.
-    filtered
-        .into_iter()
-        .map(|(v, _)| v)
-        .max_by(|a, b| cmp_version(a, b))
-        .map(|s| s.to_string())
+    filtered.sort_by(|(va, ca), (vb, cb)| cb.cmp(ca).then_with(|| cmp_version(vb, va)));
+    Some(filtered[0].0.to_string())
 }
 
 /// Like [`resolve_dep_version_in_hierarchy`] with floor / versionsuffix filters.
@@ -2430,16 +2406,39 @@ mod tests {
     }
 
     #[test]
-    fn consensus_weak_plurality_falls_back_to_newest_used() {
-        // scikit-build-core style: 17 vs 5 is only ~77% — not a clear majority.
+    fn consensus_plurality_wins_without_80_percent_cutoff() {
+        // 10 vs 8 (~56%): modal winner must hold instead of falling back to newest.
         let mut counts = HashMap::new();
-        counts.insert("0.10.6".into(), 17);
-        counts.insert("0.11.1".into(), 5);
-        let eligible = vec!["0.10.6".into(), "0.11.1".into()];
+        counts.insert("3.4.0".into(), 10);
+        counts.insert("5.0.0".into(), 8);
+        let eligible = vec!["3.4.0".into(), "5.0.0".into()];
         assert_eq!(
             pick_consensus_version(&counts, &eligible).as_deref(),
-            Some("0.11.1"),
-            "weak plurality → newest among used"
+            Some("3.4.0"),
+            "modal plurality must win even below 80%"
+        );
+
+        let mut counts_sbc = HashMap::new();
+        counts_sbc.insert("0.10.6".into(), 17);
+        counts_sbc.insert("0.11.1".into(), 5);
+        let eligible_sbc = vec!["0.10.6".into(), "0.11.1".into()];
+        assert_eq!(
+            pick_consensus_version(&counts_sbc, &eligible_sbc).as_deref(),
+            Some("0.10.6"),
+            "plurality wins over newer minority pin"
+        );
+    }
+
+    #[test]
+    fn consensus_tie_breaks_toward_newer_version() {
+        let mut counts = HashMap::new();
+        counts.insert("3.4.0".into(), 8);
+        counts.insert("5.0.0".into(), 8);
+        let eligible = vec!["3.4.0".into(), "5.0.0".into()];
+        assert_eq!(
+            pick_consensus_version(&counts, &eligible).as_deref(),
+            Some("5.0.0"),
+            "equal counts break toward the newer version"
         );
     }
 
