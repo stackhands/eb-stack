@@ -1420,6 +1420,7 @@ pub fn package_plan_to_bom(plan: &PackagePlan) -> Result<Bom, PackageError> {
     let mut dependencies = vec![Dependency {
         dependency_ref: root_ref,
         dependencies: runtime_refs,
+        provides: Vec::new(),
     }];
     dependencies.extend(
         dependency_refs
@@ -1428,6 +1429,7 @@ pub fn package_plan_to_bom(plan: &PackagePlan) -> Result<Bom, PackageError> {
             .map(|dependency_ref| Dependency {
                 dependency_ref,
                 dependencies: Vec::new(),
+                provides: Vec::new(),
             }),
     );
 
@@ -1459,6 +1461,9 @@ pub fn package_plan_to_bom(plan: &PackagePlan) -> Result<Bom, PackageError> {
         signature: None,
         annotations: None,
         formulation: None,
+        definitions: None,
+        declarations: None,
+        citations: None,
         spec_version: SpecVersion::V1_5,
     })
 }
@@ -1569,7 +1574,7 @@ fn git_remote_is_github(git: &str) -> bool {
 pub fn package_plan_to_cyclonedx(plan: &PackagePlan) -> Result<Value, PackageError> {
     let bom = package_plan_to_bom(plan)?;
     let mut output = Vec::new();
-    bom.output_as_json_v1_5(&mut output)
+    bom.output_as_json(&mut output, SpecVersion::V1_5)
         .map_err(|error| PackageError::CycloneDx(error.to_string()))?;
     serde_json::from_slice(&output).map_err(PackageError::from)
 }

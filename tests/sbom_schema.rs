@@ -22,7 +22,7 @@ struct VendoredSchemas(PathBuf);
 impl jsonschema::Retrieve for VendoredSchemas {
     fn retrieve(
         &self,
-        uri: &jsonschema::Uri<&str>,
+        uri: &jsonschema::Uri<String>,
     ) -> Result<serde_json::Value, Box<dyn std::error::Error + Send + Sync>> {
         let name = uri
             .path()
@@ -134,7 +134,7 @@ fn the_emitted_document_satisfies_the_cyclonedx_schema() {
     let document = full_document();
     let errors: Vec<String> = validator
         .iter_errors(&document)
-        .map(|e| format!("{} at {}", e, e.instance_path))
+        .map(|e| format!("{} at {}", e, e.instance_path()))
         .collect();
     assert!(
         errors.is_empty(),
@@ -219,7 +219,7 @@ fn a_repeated_runtime_dep_satisfies_unique_items() {
     );
     let errors: Vec<String> = validator
         .iter_errors(&document)
-        .map(|e| format!("{} at {}", e, e.instance_path))
+        .map(|e| format!("{} at {}", e, e.instance_path()))
         .collect();
     assert!(
         errors.is_empty(),
@@ -245,7 +245,7 @@ fn a_repeated_runtime_dep_satisfies_unique_items() {
         let document = lock_to_cyclonedx_with_facts(&repeated, SbomFacts::default());
         let errors: Vec<String> = validator
             .iter_errors(&document)
-            .map(|error| format!("{} at {}", error, error.instance_path))
+            .map(|error| format!("{} at {}", error, error.instance_path()))
             .collect();
         assert!(
             errors.is_empty(),
@@ -348,7 +348,7 @@ fn coinstalled_versionsuffix_builds_have_distinct_bom_refs_and_edges() {
         .expect("the schema compiles");
     let errors: Vec<String> = validator
         .iter_errors(&document)
-        .map(|e| format!("{} at {}", e, e.instance_path))
+        .map(|e| format!("{} at {}", e, e.instance_path()))
         .collect();
     assert!(
         errors.is_empty(),

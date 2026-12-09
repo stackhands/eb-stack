@@ -84,36 +84,31 @@ struct UreqSourceProbeHttp;
 
 impl SourceProbeHttp for UreqSourceProbeHttp {
     fn head(&self, url: &str, timeout: Duration) -> ProbeHttp {
-        ureq_outcome(
-            ureq::AgentBuilder::new()
-                .timeout_connect(timeout)
-                .timeout_read(timeout)
-                .timeout_write(timeout)
-                .build()
-                .request("HEAD", url)
-                .call(),
-        )
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(timeout))
+            .timeout_per_read(Some(timeout))
+            .timeout_per_write(Some(timeout))
+            .build()
+            .into();
+        ureq_outcome(agent.head(url).call())
     }
 
     fn range0(&self, url: &str, timeout: Duration) -> ProbeHttp {
-        ureq_outcome(
-            ureq::AgentBuilder::new()
-                .timeout_connect(timeout)
-                .timeout_read(timeout)
-                .timeout_write(timeout)
-                .build()
-                .get(url)
-                .set("Range", "bytes=0-0")
-                .call(),
-        )
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(timeout))
+            .timeout_per_read(Some(timeout))
+            .timeout_per_write(Some(timeout))
+            .build()
+            .into();
+        ureq_outcome(agent.get(url).header("Range", "bytes=0-0").call())
     }
 }
 
-fn ureq_outcome(result: Result<ureq::Response, ureq::Error>) -> ProbeHttp {
+fn ureq_outcome(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> ProbeHttp {
     match result {
-        Ok(response) => ProbeHttp::Ok(response.status()),
-        Err(ureq::Error::Status(status, _)) => ProbeHttp::Status(status),
-        Err(ureq::Error::Transport(error)) => ProbeHttp::Transport(error.to_string()),
+        Ok(response) => ProbeHttp::Ok(response.status().as_u16()),
+        Err(ureq::Error::StatusCode(status)) => ProbeHttp::Status(status),
+        Err(error) => ProbeHttp::Transport(error.to_string()),
     }
 }
 

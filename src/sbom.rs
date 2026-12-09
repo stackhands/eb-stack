@@ -557,6 +557,7 @@ fn build_formula(
         let edge = Dependency {
             dependency_ref: task_ref(package_ref),
             dependencies: edges,
+            provides: Vec::new(),
         };
         if !task_edges.contains(&edge) {
             task_edges.push(edge);
