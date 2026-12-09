@@ -186,6 +186,7 @@ impl Document {
                     .map(|edge| Dependency {
                         dependency_ref: edge.bom_ref,
                         dependencies: edge.depends_on,
+                        provides: Vec::new(),
                     })
                     .collect(),
             )),
@@ -195,6 +196,9 @@ impl Document {
             signature: None,
             annotations: None,
             formulation: None,
+            definitions: None,
+            declarations: None,
+            citations: None,
             spec_version: SpecVersion::V1_5,
         }
     }
@@ -315,7 +319,7 @@ pub fn to_json_value(bom: Bom) -> serde_json::Value {
 
 fn to_json_bytes(bom: Bom) -> Vec<u8> {
     let mut buf = Vec::new();
-    bom.output_as_json_v1_5(&mut buf)
+    bom.output_as_json(&mut buf, SpecVersion::V1_5)
         .expect("cyclonedx-bom JSON 1.5 serialize");
     buf
 }
@@ -353,6 +357,7 @@ fn component(spec: &ComponentSpec) -> Component {
                     url: ExternalUri::Url(uri),
                     comment: reference.comment.clone(),
                     hashes: None,
+                    properties: None,
                 })
         })
         .collect();

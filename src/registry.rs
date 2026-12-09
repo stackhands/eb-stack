@@ -45,12 +45,15 @@ pub struct UreqClient;
 
 impl RegistryClient for UreqClient {
     fn get(&self, url: &str) -> Result<Vec<u8>, RegistryError> {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(HTTP_REDIRECTS)
-            .timeout_connect(std::time::Duration::from_secs(HTTP_CONNECT_TIMEOUT_SECS))
-            .timeout_read(std::time::Duration::from_secs(HTTP_READ_TIMEOUT_SECS))
-            .build();
-        let mut request = agent.get(url).set("User-Agent", HTTP_USER_AGENT);
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .max_redirects(HTTP_REDIRECTS)
+            .timeout_connect(Some(std::time::Duration::from_secs(
+                HTTP_CONNECT_TIMEOUT_SECS,
+            )))
+            .timeout_per_read(Some(std::time::Duration::from_secs(HTTP_READ_TIMEOUT_SECS)))
+            .build()
+            .into();
+        let mut request = agent.get(url).header("User-Agent", HTTP_USER_AGENT);
         // The GitHub API allows 60 anonymous requests an hour; a token from
         // the environment lifts that for release listings. It is sent to
         // api.github.com only.
@@ -60,7 +63,7 @@ impl RegistryClient for UreqClient {
                 .or_else(|| std::env::var("GH_TOKEN").ok())
                 .filter(|t| !t.is_empty())
             {
-                request = request.set("Authorization", &format!("Bearer {token}"));
+                request = request.header("Authorization", format!("Bearer {token}"));
             }
         }
         let response = request
@@ -68,6 +71,7 @@ impl RegistryClient for UreqClient {
             .map_err(|error| RegistryError::Fetch(format!("{url}: {error}")))?;
         let mut body = Vec::new();
         response
+            .into_body()
             .into_reader()
             .take(HTTP_MAX_BODY_BYTES + 1)
             .read_to_end(&mut body)
@@ -358,7 +362,15 @@ mod tests {
                     }
                 }
                 let req = String::from_utf8_lossy(&buf[..n]);
-                assert!(req.contains("User-Agent: curl/8.5.0"), "{req}");
+                assert!(
+                    req.lines().any(|line| {
+                        line.split_once(':').is_some_and(|(name, value)| {
+                            name.eq_ignore_ascii_case("user-agent")
+                                && value.trim() == HTTP_USER_AGENT
+                        })
+                    }),
+                    "{req}"
+                );
                 let resp = if req
                     .lines()
                     .next()

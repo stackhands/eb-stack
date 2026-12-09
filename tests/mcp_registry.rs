@@ -108,7 +108,7 @@ fn server_json_matches_the_registry_schema() {
         .expect("schema compiles");
     let errors: Vec<String> = validator
         .iter_errors(&manifest)
-        .map(|error| format!("{error} at {}", error.instance_path))
+        .map(|error| format!("{error} at {}", error.instance_path()))
         .collect();
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 

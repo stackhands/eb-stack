@@ -2079,10 +2079,14 @@ pub struct UreqGet;
 
 impl HttpGet for UreqGet {
     fn get(&self, url: &str) -> Result<HttpResponse, String> {
-        let agent = ureq::AgentBuilder::new().redirects(10).build();
-        let mut request = agent.get(url).set("User-Agent", "eb-stack");
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .max_redirects(10)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut request = agent.get(url).header("User-Agent", "eb-stack");
         if url.starts_with("https://api.github.com/") {
-            request = request.set("Accept", "application/vnd.github+json");
+            request = request.header("Accept", "application/vnd.github+json");
             // 60 anonymous requests an hour do not cover one listing of an
             // active repository; a token from the environment is sent to
             // api.github.com only.
@@ -2091,18 +2095,19 @@ impl HttpGet for UreqGet {
                 .or_else(|| std::env::var("GH_TOKEN").ok())
                 .filter(|t| !t.is_empty())
             {
-                request = request.set("Authorization", &format!("Bearer {token}"));
+                request = request.header("Authorization", format!("Bearer {token}"));
             }
         }
-        let response = match request.call() {
-            Ok(response) => response,
-            Err(ureq::Error::Status(_, response)) => response,
-            Err(error) => return Err(error.to_string()),
-        };
-        let status = response.status();
-        let link = response.header("link").map(str::to_string);
+        let response = request.call().map_err(|error| error.to_string())?;
+        let status = response.status().as_u16();
+        let link = response
+            .headers()
+            .get("link")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
         let mut body = Vec::new();
         response
+            .into_body()
             .into_reader()
             .read_to_end(&mut body)
             .map_err(|error| error.to_string())?;
