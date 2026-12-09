@@ -1746,7 +1746,40 @@ pub fn run_oom_check(request: &OomCheckRequest) -> Result<OomCheckReport> {
             .candidates
     };
     let builds = plan_builds(&candidates, &starts, &installed);
-    let (partitions, unknown_arches) = resources.select(&request.arches);
+    let custom_partitions: Vec<Partition> = if !nodes.is_empty() {
+        let default_target = if request.arches.len() == 1 {
+            request.arches[0].as_str()
+        } else {
+            "*"
+        };
+        nodes
+            .iter()
+            .map(|node| Partition {
+                instance: "node".to_string(),
+                node: format!("{}c-{}MiB", node.cores, node.memory_mib),
+                target: node
+                    .target
+                    .clone()
+                    .unwrap_or_else(|| default_target.to_string()),
+                accel: None,
+                cores: node.cores,
+                memory_gib: node.memory_mib as f64 / 1024.0,
+                sources: vec!["--node".to_string()],
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let (selected_partitions, unknown_arches) = if custom_partitions.is_empty() {
+        resources.select(&request.arches)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let partitions: Vec<&Partition> = if custom_partitions.is_empty() {
+        selected_partitions
+    } else {
+        custom_partitions.iter().collect()
+    };
 
     let mut warnings = Vec::new();
     let mut fits = 0;

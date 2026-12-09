@@ -3,8 +3,8 @@
   margin: 0 0 1.75rem 0;
   padding: 1.25rem 1.35rem 1.1rem;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--color-brand) 28%, transparent);
-  background: color-mix(in srgb, var(--color-brand) 8%, var(--color-background-secondary, #f8fafc));
+  border: 1px solid color-mix(in srgb, var(--sy-c-link, #0d9488) 28%, transparent);
+  background: color-mix(in srgb, var(--sy-c-link, #0d9488) 8%, var(--sy-c-surface, #f8fafc));
 }
 .eb-hero-brand {
   display: flex;
@@ -47,7 +47,7 @@
   font-size: 0.78rem;
   font-weight: 600;
   letter-spacing: 0.01em;
-  background: color-mix(in srgb, var(--color-brand) 16%, transparent);
+  background: color-mix(in srgb, var(--sy-c-link, #0d9488) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-brand) 28%, transparent);
 }
 .eb-hero-flow {

@@ -2402,6 +2402,33 @@ fn identity(info: &std::fs::Metadata) -> (u64, u64, u32, u32, u32, i64, i64) {
     )
 }
 
+/// Read the process umask without mutating process-global state on Linux.
+fn read_process_umask() -> u32 {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("Umask:") {
+                    if let Ok(mask) = u32::from_str_radix(rest.trim(), 8) {
+                        return mask & 0o777;
+                    }
+                }
+            }
+        }
+        0o022
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // POSIX fallback on non-Linux hosts without /proc/self/status.
+        let mask = unsafe { libc::umask(0) };
+        unsafe { libc::umask(mask) };
+        #[allow(clippy::useless_conversion)]
+        {
+            u32::from(mask) & 0o777
+        }
+    }
+}
+
 /// Replace `path` with `data` only once the bytes are durable. An existing
 /// file keeps its owner and mode; a new one gets `0644` less the umask. The
 /// bytes go to `.<name>.new` beside it first, and a stale one of those is
@@ -2429,16 +2456,11 @@ fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     #[allow(clippy::useless_conversion)]
     let mode = match &existing {
         Some(info) => info.mode() & 0o7777,
-        None => {
-            // umask can only be read by setting it; it is restored at once.
-            let mask = unsafe { libc::umask(0) };
-            unsafe { libc::umask(mask) };
-            0o644 & !u32::from(mask)
-        }
+        None => 0o644 & !read_process_umask(),
     };
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temporary = parent.join(format!(".{name}.new"));
-    if let Ok(stale) = std::fs::symlink_metadata(&temporary) {
+    let legacy_stale = parent.join(format!(".{name}.new"));
+    if let Ok(stale) = std::fs::symlink_metadata(&legacy_stale) {
         // geteuid has no preconditions.
         let euid = unsafe { libc::geteuid() };
         let owned = stale.uid() == euid
@@ -2448,12 +2470,15 @@ fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         if !stale.file_type().is_file() || !owned || stale.nlink() != 1 {
             return Err(refused(format!(
                 "temporary file must be an owned regular file with one link: {}",
-                temporary.display()
+                legacy_stale.display()
             )));
         }
-        std::fs::remove_file(&temporary)
-            .map_err(|error| io_refused("remove", &temporary, &error))?;
+        std::fs::remove_file(&legacy_stale)
+            .map_err(|error| io_refused("remove", &legacy_stale, &error))?;
     }
+    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = parent.join(format!(".{name}.{}.{seq}.new", std::process::id()));
     let written = (|| -> Result<()> {
         let mut file = OpenOptions::new()
             .write(true)

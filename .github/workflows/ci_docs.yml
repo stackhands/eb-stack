@@ -81,7 +81,7 @@ jobs:
           # light/dark logos present
           test -f docs/build/_static/logo-light.svg
           test -f docs/build/_static/logo-dark.svg
-          grep -q logo-light docs/build/index.html || grep -q logo-dark docs/build/index.html || true
+          grep -qE 'logo-(light|dark)' docs/build/index.html
           test -f docs/build/sitemap.xml
           grep -q 'tutorial' docs/build/sitemap.xml
           test -f docs/build/robots.txt

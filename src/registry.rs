@@ -35,6 +35,9 @@ impl RegistryClient for MapClient {
 /// curl's User-Agent. mpich.org answers 403 to anything else.
 const HTTP_USER_AGENT: &str = "curl/8.5.0";
 const HTTP_REDIRECTS: u32 = 10;
+const HTTP_CONNECT_TIMEOUT_SECS: u64 = 15;
+const HTTP_READ_TIMEOUT_SECS: u64 = 60;
+const HTTP_MAX_BODY_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Live HTTPS client. Not used by the default test gate.
 #[derive(Debug, Default)]
@@ -42,7 +45,11 @@ pub struct UreqClient;
 
 impl RegistryClient for UreqClient {
     fn get(&self, url: &str) -> Result<Vec<u8>, RegistryError> {
-        let agent = ureq::AgentBuilder::new().redirects(HTTP_REDIRECTS).build();
+        let agent = ureq::AgentBuilder::new()
+            .redirects(HTTP_REDIRECTS)
+            .timeout_connect(std::time::Duration::from_secs(HTTP_CONNECT_TIMEOUT_SECS))
+            .timeout_read(std::time::Duration::from_secs(HTTP_READ_TIMEOUT_SECS))
+            .build();
         let mut request = agent.get(url).set("User-Agent", HTTP_USER_AGENT);
         // The GitHub API allows 60 anonymous requests an hour; a token from
         // the environment lifts that for release listings. It is sent to
@@ -62,8 +69,14 @@ impl RegistryClient for UreqClient {
         let mut body = Vec::new();
         response
             .into_reader()
+            .take(HTTP_MAX_BODY_BYTES + 1)
             .read_to_end(&mut body)
             .map_err(|error| RegistryError::Fetch(format!("{url}: {error}")))?;
+        if body.len() as u64 > HTTP_MAX_BODY_BYTES {
+            return Err(RegistryError::Fetch(format!(
+                "{url}: response exceeds {HTTP_MAX_BODY_BYTES} bytes"
+            )));
+        }
         Ok(body)
     }
 }

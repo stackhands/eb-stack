@@ -117,6 +117,13 @@
 
 (setq org-confirm-babel-evaluate nil)
 
+;; Keep ~code~ and =verbatim= as double-backtick inline literals so
+;; filenames starting with ``*`` (e.g. ``*.eb``) are never broken by
+;; ox-rst's leading-asterisk emphasis escape.
+(setq org-rst-text-markup-alist
+      (append '((code . "``%s``") (verbatim . "``%s``"))
+              org-rst-text-markup-alist))
+
 (defun eb-stack-resolve-deferred (tree _backend _info)
   "Replace deferred properties in TREE with their computed values.
 Org 9.7 leaves :value of code and verbatim objects deferred.

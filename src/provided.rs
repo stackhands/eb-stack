@@ -75,6 +75,9 @@ pub struct ProvidedRequest {
     /// Require every active line that is not licensed, noarch, or `# keep:` to carry
     /// `# blocker: <ticket> <reason>` (Phase 8 shrink-Jenkins gate).
     pub require_route: bool,
+    /// Target toolchain generation to validate against (default `foss-2026.1`).
+    /// Accepts `foss-2026.1`, `2026.1`, `foss-2025b`, `2025b`, etc.
+    pub generation: Option<String>,
     /// Print the report as JSON. Wins over `format` when set.
     pub json: bool,
     /// Text, GitHub workflow commands, or JSON.
@@ -321,7 +324,7 @@ pub fn run_provided(args: &ProvidedRequest) -> Result<ProvidedReport> {
         }
         None => None,
     };
-    let allowed_toolchains = site_layer_toolchains()?;
+    let allowed_toolchains = site_layer_toolchains(args.generation.as_deref())?;
     let mut accum = ProvidedAccum::default();
     for path in &args.build_lists {
         let text = std::fs::read_to_string(path)
@@ -458,12 +461,25 @@ fn parse_name_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn site_layer_toolchains() -> Result<Vec<String>> {
-    let parent = Toolchain {
-        name: "foss".into(),
-        version: "2026.1".into(),
-    };
-    let hierarchy = known_hierarchy(&parent).context("foss-2026.1 hierarchy fixture")?;
+fn site_layer_toolchains(generation: Option<&str>) -> Result<Vec<String>> {
+    let spec = generation.unwrap_or("foss-2026.1").trim();
+    if spec.is_empty() {
+        return Err(usage("--generation must not be empty"));
+    }
+    let parent =
+        if let Some((name, version)) = spec.split_once('-').or_else(|| spec.split_once('/')) {
+            Toolchain {
+                name: name.to_string(),
+                version: version.to_string(),
+            }
+        } else {
+            Toolchain {
+                name: "foss".to_string(),
+                version: spec.to_string(),
+            }
+        };
+    let hierarchy = known_hierarchy(&parent)
+        .ok_or_else(|| usage(format!("unknown toolchain generation {spec:?}")))?;
     Ok(hierarchy
         .members
         .iter()

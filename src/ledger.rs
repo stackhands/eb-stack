@@ -228,6 +228,20 @@ pub fn check_fields(record: &Map<String, Value>) -> Result<()> {
     if action == "correction" && !record.contains_key("corrects") {
         bail!("a correction record names the record it corrects in corrects");
     }
+    if action == "closure" {
+        let Some(closure) = record.get("closure").and_then(Value::as_object) else {
+            bail!("a closure record requires a closure object");
+        };
+        for field in ["closure_id", "archive_sha256"] {
+            if closure
+                .get(field)
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.is_empty())
+            {
+                bail!("closure record field closure.{field} must be a non-empty string");
+            }
+        }
+    }
     if let Some(peak) = record
         .get("build")
         .and_then(Value::as_object)
@@ -1951,6 +1965,120 @@ struct ScannedBotModule {
 
 type BotArtifactFiles = Vec<(String, Vec<u8>)>;
 
+/// Maximum size for a single `.lua` modulefile or `.eb` easyconfig inside a bot
+/// tarball so streaming ingestion stays bounded even on huge archives.
+const MAX_BOT_METADATA_BYTES: u64 = 16 * 1024 * 1024;
+
+/// True when `rel` is one of the metadata paths `ingest_bot` inspects
+/// (`modules/all/<Name>/<Version>.lua` or `software/<Name>/<Version>/easybuild/*.eb`).
+fn is_bot_metadata_path(rel: &str) -> bool {
+    let mod_split = if let Some(after) = rel.strip_prefix("modules/all/") {
+        Some(after)
+    } else {
+        rel.find("/modules/all/")
+            .map(|idx| &rel[idx + "/modules/all/".len()..])
+    };
+    if let Some(after) = mod_split {
+        if let Some(mod_id) = after.strip_suffix(".lua") {
+            if let Some((name, ver)) = mod_id.split_once('/') {
+                if !name.is_empty()
+                    && !ver.is_empty()
+                    && !ver.contains('/')
+                    && !name.starts_with('.')
+                    && !ver.starts_with('.')
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    let sw_after = if let Some(after) = rel.strip_prefix("software/") {
+        Some(after)
+    } else {
+        rel.rfind("/software/")
+            .map(|idx| &rel[idx + "/software/".len()..])
+    };
+    if let Some(after) = sw_after {
+        let parts: Vec<&str> = after.split('/').collect();
+        if parts.len() == 4
+            && parts[2] == "easybuild"
+            && parts[3].ends_with(".eb")
+            && !parts[3].starts_with('.')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn stream_file_sha256_and_magic(path: &Path) -> Result<(String, [u8; 4], usize)> {
+    let mut file = std::fs::File::open(path)
+        .with_context(|| format!("open bot tarball {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut magic = [0u8; 4];
+    let mut magic_len = 0usize;
+    loop {
+        let n = file
+            .read(&mut buf)
+            .with_context(|| format!("read bot tarball {}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        if magic_len < magic.len() {
+            let take = (magic.len() - magic_len).min(n);
+            magic[magic_len..magic_len + take].copy_from_slice(&buf[..take]);
+            magic_len += take;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok((hex, magic, magic_len))
+}
+
+fn read_bot_tar_metadata<R: Read>(reader: R, path: &Path) -> Result<BotArtifactFiles> {
+    let mut archive = tar::Archive::new(reader);
+    let mut files = Vec::new();
+    for entry in archive
+        .entries()
+        .with_context(|| format!("read tar entries from {}", path.display()))?
+    {
+        let entry = entry.with_context(|| format!("read tar entry in {}", path.display()))?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .with_context(|| format!("tar entry path in {}", path.display()))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let rel = rel
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .to_string();
+        if !is_bot_metadata_path(&rel) {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        entry
+            .take(MAX_BOT_METADATA_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("read tar entry {rel} in {}", path.display()))?;
+        if bytes.len() as u64 > MAX_BOT_METADATA_BYTES {
+            bail!(
+                "tar metadata entry {rel} in {} exceeds {MAX_BOT_METADATA_BYTES} bytes",
+                path.display()
+            );
+        }
+        files.push((rel, bytes));
+    }
+    Ok(files)
+}
+
 fn read_bot_artifact_files(path: &Path) -> Result<(String, BotArtifactFiles)> {
     if path.is_dir() {
         let mut files = Vec::new();
@@ -1969,22 +2097,28 @@ fn read_bot_artifact_files(path: &Path) -> Result<(String, BotArtifactFiles)> {
         }
         return Ok((hex, files));
     }
-    let raw =
-        std::fs::read(path).with_context(|| format!("read bot tarball {}", path.display()))?;
-    let artifact_sha256 = sha256_hex(&raw);
-    let tar_bytes = if raw.starts_with(&[0x1f, 0x8b]) {
-        let mut decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(&raw));
-        let mut out = Vec::new();
-        decoder
-            .read_to_end(&mut out)
-            .with_context(|| format!("decompress gzip tarball {}", path.display()))?;
-        out
-    } else if raw.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
-        let output = std::process::Command::new("zstd")
-            .args(["-d", "-c"])
+    let (artifact_sha256, magic, magic_len) = stream_file_sha256_and_magic(path)?;
+    let files = if magic_len >= 2 && magic[..2] == [0x1f, 0x8b] {
+        let file = std::fs::File::open(path)
+            .with_context(|| format!("open gzip tarball {}", path.display()))?;
+        let decoder = flate2::read::MultiGzDecoder::new(std::io::BufReader::new(file));
+        read_bot_tar_metadata(decoder, path)?
+    } else if magic_len >= 4 && magic == [0x28, 0xb5, 0x2f, 0xfd] {
+        let mut child = std::process::Command::new("zstd")
+            .args(["-d", "-c", "--"])
             .arg(path)
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .with_context(|| format!("run zstd -d -c on {}", path.display()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("zstd stdout pipe unavailable"))?;
+        let read_res = read_bot_tar_metadata(std::io::BufReader::new(stdout), path);
+        let output = child
+            .wait_with_output()
+            .with_context(|| format!("wait for zstd -d -c on {}", path.display()))?;
         if !output.status.success() {
             bail!(
                 "zstd -d -c {} failed: {}",
@@ -1992,35 +2126,12 @@ fn read_bot_artifact_files(path: &Path) -> Result<(String, BotArtifactFiles)> {
                 String::from_utf8_lossy(&output.stderr).trim()
             );
         }
-        output.stdout
+        read_res?
     } else {
-        raw
+        let file = std::fs::File::open(path)
+            .with_context(|| format!("open tar archive {}", path.display()))?;
+        read_bot_tar_metadata(std::io::BufReader::new(file), path)?
     };
-    let mut archive = tar::Archive::new(std::io::Cursor::new(&tar_bytes));
-    let mut files = Vec::new();
-    for entry in archive
-        .entries()
-        .with_context(|| format!("read tar entries from {}", path.display()))?
-    {
-        let mut entry = entry.with_context(|| format!("read tar entry in {}", path.display()))?;
-        if !entry.header().entry_type().is_file() {
-            continue;
-        }
-        let rel = entry
-            .path()
-            .with_context(|| format!("tar entry path in {}", path.display()))?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let rel = rel
-            .trim_start_matches("./")
-            .trim_start_matches('/')
-            .to_string();
-        let mut bytes = Vec::new();
-        entry
-            .read_to_end(&mut bytes)
-            .with_context(|| format!("read tar entry {rel} in {}", path.display()))?;
-        files.push((rel, bytes));
-    }
     Ok((artifact_sha256, files))
 }
 
