@@ -68,6 +68,7 @@ pub fn parse_raku_str(text: &str) -> Result<ForeignRecipe, ForeignError> {
         residuals: Vec::new(),
         classifiers: Vec::new(),
         sanity_paths: None,
+        build_script: Vec::new(),
     })
 }
 

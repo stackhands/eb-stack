@@ -157,6 +157,9 @@ pub fn inspect_new_package(
     }
     refresh_checksum_residuals(&mut plan);
     raise_default_sanity_check(&mut plan);
+    if recipe.format == ForeignFormat::CondaForge {
+        crate::conda_build_script::raise_conda_script_residuals(&mut plan, &recipe, source);
+    }
     let sbom = package_plan_to_cyclonedx(&plan)
         .map_err(|error| PackageWorkflowError::Sbom(error.to_string()))?;
     Ok((plan, sbom))

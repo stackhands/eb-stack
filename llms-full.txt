@@ -760,6 +760,30 @@ gives paths, a conda-forge or Spack plan on a generic easyblock carries a
 `sanity:default-bin-lib` residual: EasyBuild's default check wants a
 non-empty `bin/` and `lib/`, which a library or header-only package fails.
 
+A conda-forge build script is not translated, only summarised. The plan
+reproduces the build system's configure, build and install steps; the rest of
+`build.sh` (or `build.bat`, or an inline `build: script:`) becomes a
+`build-script:<file>` judgment residual naming the steps the easyconfig does
+not run: helper files invoked from `${RECIPE_DIR}`, removals, moves and copies,
+`patch` and `git apply`, and `sed -i` edits. Meson, CMake, make, ninja, pip
+and cargo invocations, `export` and `set -o` lines, comments, licence
+bookkeeping such as `cargo-bundle-licenses`, and blocks guarded for macOS or
+Windows are left out. The summary names the first five steps and counts the
+rest; the residual's evidence lists them all. For eOn 3.7.1 it names
+`prepare_expanded_sources.py` and the `rm -f subprojects/*.wrap` lines that
+run before `meson setup`.
+
+A source unpacked to `subprojects/<name>` by `target_directory` is used by
+Meson as it stands: the wrap's `diff_files`, `patch_directory` or patch
+archive never reach it, a wrap `directory` other than `<name>` points Meson at
+a directory nobody filled, and `--wrap-mode=nodownload` stops Meson fetching
+it. When the unpacked source tree sits next to the recipe (`<name>`,
+`<name>-<version>` or `<name>-v<version>`, in the recipe directory or its
+parent) and its `subprojects/<name>.wrap` has any of those, the plan carries a
+`meson-wrap-overlay:<name>` residual; the fix is a patch on the easyconfig
+that carries the overlay. Planning downloads nothing, so without a local tree
+only the build-script residual reports the gap.
+
 Spack input is parsed as Python syntax but never imported or executed. Literal
 collections and bounded loops are evaluated statically, so data-driven
 `variant()` and `depends_on()` declarations behave like direct calls. A call

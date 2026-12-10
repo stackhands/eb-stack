@@ -8,6 +8,7 @@ Inputs for `eb-stack package inspect` and `eb-stack package plan`
 | `conda_zlib/meta.yaml` | classic conda-build `meta.yaml` | plain YAML, single source |
 | `conda_quill/meta.yaml` | classic conda-build `meta.yaml` | frozen from conda-forge quill-feedstock @878fb28; header-only, `test -d`/`test -f ${PREFIX}` checks with `[unix]`/`[win]` selectors |
 | `conda_eon/recipe.yaml` | rattler-build v1 (`context` + multi-source) | frozen from conda-forge eon-feedstock |
+| `conda_eon_buildsh/` | rattler-build v1 + `build.sh` | abridged from conda-forge eon-feedstock @9ed0d47 (eOn 3.7.1); `build.sh` runs `prepare_expanded_sources.py` and `rm -f subprojects/*.wrap` before `meson setup`; `eon-3.7.1/subprojects/` holds the wraps an unpacked tree would carry |
 | `spack_zlib/package.py` | minimal Spack DSL | single base class |
 | `spack_eon/package.py` | real Spack `Eon(MesonPackage)` | frozen from spack-packages |
 | `spack_qmcpack/package.py` | real Spack `Qmcpack(CMakePackage, CudaPackage)` | multi-base + tag versions |

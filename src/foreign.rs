@@ -274,6 +274,11 @@ pub struct ForeignRecipe {
     /// `sanity_check_paths`. `None` when the recipe states none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sanity_paths: Option<ForeignSanityPaths>,
+    /// A conda recipe's own `build: script:` lines for Linux, or the one
+    /// script file it names. Empty when the recipe leaves the build to
+    /// `build.sh` beside it, or states no script.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_script: Vec<String>,
 }
 
 /// Files and directories a foreign recipe's tests expect under the prefix,
@@ -750,6 +755,7 @@ fn parse_conda_forge(text: &str) -> Result<ForeignRecipe, ForeignError> {
         .collect();
 
     // build.number controls conda package revisions and has no EasyBuild field.
+    let mut build_script = Vec::new();
     if let Some(b) = map
         .get(YamlValue::from("build"))
         .and_then(|v| v.as_mapping())
@@ -758,10 +764,12 @@ fn parse_conda_forge(text: &str) -> Result<ForeignRecipe, ForeignError> {
             let summary = "conda: build.number present (not an EasyBuild field)";
             notes.push(summary.into());
         }
-        if b.get(YamlValue::from("script")).is_some() {
-            let summary = "conda: build.script requires EasyBuild product translation";
-            notes.push(summary.into());
-            residuals.push(foreign_residual("build-script", summary));
+        if let Some(script) = b.get(YamlValue::from("script")) {
+            build_script = conda_build_script(script, &expanded);
+            notes.push(format!(
+                "conda: build.script holds {} line(s) for Linux",
+                build_script.len()
+            ));
         }
     }
     if map.get(YamlValue::from("test")).is_some() {
@@ -816,7 +824,30 @@ fn parse_conda_forge(text: &str) -> Result<ForeignRecipe, ForeignError> {
         residuals,
         classifiers: Vec::new(),
         sanity_paths,
+        build_script,
     })
+}
+
+/// A conda `build: script:` value as the lines that run on Linux.
+///
+/// The value is a string, a list (with classic `# [sel]` or rattler-build
+/// `if:`/`then:` selectors), or a rattler-build mapping holding `content:`
+/// or `file:`. A named file comes back as its one line, the file name, for
+/// the caller to read next to the recipe.
+fn conda_build_script(script: &YamlValue, expanded: &str) -> Vec<String> {
+    if let Some(file) = script
+        .as_mapping()
+        .and_then(|entry| entry.get(YamlValue::from("file")))
+        .and_then(yaml_as_string)
+    {
+        return vec![file];
+    }
+    let mut lines = Vec::new();
+    collect_conda_script(script, &mut lines);
+    lines
+        .into_iter()
+        .filter(|line| conda_command_applies_to_linux(line, expanded))
+        .collect()
 }
 
 /// Sanity paths from a conda recipe's tests.
@@ -1861,6 +1892,7 @@ fn parse_spack_package(text: &str) -> Result<ForeignRecipe, ForeignError> {
         residuals,
         classifiers: Vec::new(),
         sanity_paths: None,
+        build_script: Vec::new(),
     })
 }
 

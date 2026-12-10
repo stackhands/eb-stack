@@ -262,6 +262,7 @@ fn recipe_from_fields(fields: CranFields<'_>) -> Result<ForeignRecipe, ForeignEr
         residuals,
         classifiers: Vec::new(),
         sanity_paths: None,
+        build_script: Vec::new(),
     })
 }
 
