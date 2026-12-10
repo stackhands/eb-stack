@@ -34,6 +34,7 @@ use crate::package_workflow::{
     inspect_new_package, plan_new_package_with, plan_package_bump_with, write_package_bundle,
     BumpPackageRequest, NewPackageRequest, PackageBundle, PackageEmitOptions,
 };
+use crate::recipe_review;
 use crate::target::{doctor_target, resolve_target_layers, BuildTarget, TargetConfigLayer};
 use crate::workspace_fs::{
     apply_suggestion_workspace, configured_workspace_root, edit_workspace_checked, grep_workspace,
@@ -278,6 +279,12 @@ fn tool_catalog() -> Vec<Value> {
             "Report what upstream checks on an easyconfig, without rewriting it: E999 (not valid Python), the easyconfigs CI lint (F541, W605, W291), the eb --check-contrib pycodestyle codes (E501, E2xx), the easyconfigs test-suite checks, and review conventions (EB_FMT_PERCENT for '...' % x, EB_FMT_CONCAT for '...' + SHLIB_EXT, EB_SHLIB_HARDCODED, ...). clean is false while any error or any in-scope EB_FMT_* finding remains; a review fix is not done while clean is false. f'lib/%(name)s.{SHLIB_EXT}' is correct and not flagged. Scope: a finding with info: true is outside the review scope and does not count. review_lines (1-based lines the review comment is anchored to) are always in scope, and EB_SHLIB_HARDCODED on them counts too; with several recipes pass review_lines_by_recipe ({recipe: [lines]}) instead. EB_SHLIB_HARDCODED also counts on every line under review_scope \"file\" and on any line you edited. With base (the file before your edit) lines unchanged from base are out of scope unless review_scope is \"file\"; pass review_scope \"file\" when a PR-level comment asks for a style everywhere (\"use f-strings\"). Without base, only untouched '%%(...)s' % X entries are out of scope. Diff-mode errors (EB_SANITY_ENTRY_REMOVED, EB_EASYBLOCK_CHANGED, EB_FMT_TEMPLATE_REMOVED) compare against base, or else against the file as this server first saw it; rebaseline true resets that only when no diff-mode error is outstanding off the review lines. An error the file already had before your edits, on a line the review does not cover, is reported as info (pre-existing) and does not block clean. With review lines, EB_DIFF_OUTSIDE_REVIEW warns about a change far from every review line that is not the reviewed change repeated, and EB_DIFF_SOURCES_CHANGED (blocks clean) about sources, crates, patches or checksums changed when no comment is about them. EB_DEP_EMPTY_VERSION is an error: look the version up with eb_dep_versions. When eb is on PATH, eb --check-contrib findings are merged. review_items lists every review comment ({id, recipe, line_start, line_end, suggestion, comment}; lines as the review showed them; suggestion null for a prose comment and \"\" for an empty suggestion): each one is reported as answered (a change touches its lines, its suggestion is in the file, or its lines are deleted) or open, and EB_REVIEW_ITEM_OPEN blocks clean while any is open. Put an id in no_change_needed when that comment needs no change (a question already answered, or the file already does it) and say why in the final answer.",
             &[("recipes", "array")],
             &[("base", "string"), ("review_lines", "array_int"), ("review_lines_by_recipe", "object_int_arrays"), ("review_scope", "string"), ("rebaseline", "boolean"), ("review_items", "array_review_items"), ("no_change_needed", "array")],
+        ),
+        tool_with_optional(
+            "eb_recipe_review",
+            "Show an easyconfig the way a maintainer's eb --review-pr does, before the pull request is opened. The framework selects the easyconfigs already in the repository for the same software (find_related_easyconfigs order: exact, major.minor, major, then any software version; within each, same versionsuffix and toolchain, then toolchain name, then no requirement) and diffs the file against them. This returns the unified diff against the closest sibling, the others it considered, and every differing line classed as expected (version, versionsuffix, toolchain version, checksums, source URLs embedding the version, dependency version bumps), structural (a parameter or dependency added or removed, changed configopts) or gratuitous (parameter order, whitespace or quoting, reworded description or homepage, comment-only changes). gratuitous lists each difference with the sibling's form to copy; minimal is true when none remain. No sibling is the normal result for a new package. Same result as `recipe review --json`; eb is not run. Pass easyconfigs_repo (a checkout) and/or easyconfigs (robot directories).",
+            &[("recipes", "array")],
+            &[("easyconfigs_repo", "string"), ("easyconfigs", "array")],
         ),
         tool_with_optional(
             "eb_dep_versions",
@@ -1050,6 +1057,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_recipe_hierarchy" => recipe_hierarchy_tool(arguments),
         "eb_dep_versions" => dep_versions_tool(arguments),
         "eb_recipe_lint" => recipe_lint(arguments),
+        "eb_recipe_review" => recipe_review_tool(arguments),
         "eb_recipe_format" => recipe_format(arguments),
         "eb_module_lint" => module_lint(arguments),
         "eb_easyblock_dry_run" => easyblock_dry_run(arguments),
@@ -2525,6 +2533,23 @@ fn build_test(arguments: &Value) -> Result<Value, String> {
         "summary": summary,
         "claims": {"builds": true, "tests_ran": test_ran},
     }))
+}
+
+fn recipe_review_tool(arguments: &Value) -> Result<Value, String> {
+    let recipes = recipe_paths(arguments)?;
+    let repo = optional_path(arguments, "easyconfigs_repo");
+    let robot = optional_paths(arguments, "easyconfigs")?;
+    if repo.is_none() && robot.is_empty() {
+        return Err(
+            "pass easyconfigs_repo or easyconfigs: the tree to search for related easyconfigs"
+                .into(),
+        );
+    }
+    let roots = recipe_review::easyconfig_roots(repo.as_deref(), &robot)
+        .map_err(|error| error.to_string())?;
+    let report =
+        recipe_review::review_recipes(&recipes, &roots).map_err(|error| format!("{error:#}"))?;
+    serde_json::to_value(report).map_err(|error| error.to_string())
 }
 
 fn recipe_lint(arguments: &Value) -> Result<Value, String> {

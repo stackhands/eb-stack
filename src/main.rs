@@ -1240,6 +1240,45 @@ enum RecipeCommand {
         #[arg(long)]
         base: Option<PathBuf>,
     },
+    /// Show an easyconfig the way a maintainer's `eb --review-pr` does.
+    ///
+    /// The framework selects the easyconfigs already in the repository for the
+    /// same software, in `find_related_easyconfigs` order, and diffs the pull
+    /// request's file against them. This command selects the same files, prints
+    /// the diff against the closest, and sorts each differing line into
+    /// expected (version, versionsuffix, toolchain version, checksums,
+    /// dependency versions), structural (a parameter or dependency added or
+    /// removed, changed configopts), and gratuitous (parameter order,
+    /// whitespace or quoting, reworded description or homepage, comment-only
+    /// changes). Gratuitous lines come with the sibling's form to copy. The
+    /// related files are chosen by name; nothing is built and `eb` is not run.
+    ///
+    /// A software with no easyconfig in the tree has no sibling: that is the
+    /// normal case for a new package, and the command says so. Status 1 only
+    /// with `--strict` and at least one gratuitous difference.
+    #[command(
+        group(clap::ArgGroup::new("trees").required(true).multiple(true).args(["easyconfigs_repo", "easyconfigs"])),
+        after_long_help = "Examples:\n  eb-stack recipe review zlib-1.3.2-GCCcore-15.2.0.eb --easyconfigs-repo ~/src/easybuild-easyconfigs\n  eb-stack recipe review new.eb --easyconfigs easybuild/easyconfigs --json\n  eb-stack recipe review new.eb --easyconfigs-repo ~/src/easybuild-easyconfigs --strict"
+    )]
+    Review {
+        /// Easyconfig files to review.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// An easybuild-easyconfigs checkout. Its `easybuild/easyconfigs`
+        /// directory is searched when it has one, else the directory itself.
+        #[arg(long)]
+        easyconfigs_repo: Option<PathBuf>,
+        /// Easyconfig tree to search, as the robot path. Repeatable. A `.eb`
+        /// file stands for the directory it sits in.
+        #[arg(long)]
+        easyconfigs: Vec<PathBuf>,
+        /// Print the review as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Exit with status 1 when any difference is gratuitous.
+        #[arg(long)]
+        strict: bool,
+    },
     /// Mechanically format EasyBuild E501 findings.
     #[command(
         after_long_help = "Examples:\n  eb-stack recipe format recipe.eb\n  eb-stack recipe format recipe.eb --out formatted.eb\n  eb-stack recipe format recipe.eb --dry-run"
@@ -3695,6 +3734,35 @@ fn run_recipe(command: RecipeCommand) -> Result<()> {
                 bail!(
                     "{style_errors} style errors ({} findings in total), {maintainer_errors} maintainer-acceptability errors",
                     style.len(),
+                );
+            }
+            Ok(())
+        }
+        RecipeCommand::Review {
+            paths,
+            easyconfigs_repo,
+            easyconfigs,
+            json,
+            strict,
+        } => {
+            for path in &paths {
+                std::fs::metadata(path).with_context(|| format!("recipe {}", path.display()))?;
+            }
+            let roots = eb_stack::recipe_review::easyconfig_roots(
+                easyconfigs_repo.as_deref(),
+                &easyconfigs,
+            )
+            .map_err(usage)?;
+            let report = eb_stack::recipe_review::review_recipes(&paths, &roots)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", eb_stack::recipe_review::render_text(&report));
+            }
+            if strict && report.gratuitous_total > 0 {
+                bail!(
+                    "{} gratuitous differences from the closest easyconfig",
+                    report.gratuitous_total
                 );
             }
             Ok(())
