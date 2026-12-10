@@ -6737,7 +6737,7 @@ digraph A {
   cap      [label="max_concurrent_shards\nlargest shards first\nunder quota minus margin", fillcolor="#004D40", fontcolor="white"];
   admit    [label="stack admit\nlock, then quota\nand live jobs"];
   ok       [label="exit 0\n<job>.json", fillcolor="#004D40", fontcolor="white"];
-  refuse   [label="exit 78\nno reservation", fillcolor="#FF655D", fontcolor="white"];
+  refuse   [label="exit 78\nno reservation", fillcolor="#FF655D", fontcolor="#111113"];
 
   list -> closure -> groups;
   groups -> prelude;
@@ -6746,6 +6746,8 @@ digraph A {
   admit -> refuse;
 }
 ```
+
+[[file:../images/sharding-admission.svg]]
 
 # What shares a shard
 
@@ -6948,13 +6950,15 @@ digraph C {
   inspect [label="package inspect\n(no claim)"];
   plan    [label="package plan / package bump\n→ resolves", fillcolor="#F1DB4B", fontcolor="#004D40"];
   build   [label="campaign run\n→ builds", fillcolor="#004D40", fontcolor="white"];
-  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="white"];
+  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="#111113"];
 
   inspect -> plan [style=dashed, label="no rung"];
   plan -> build [label="target + EasyBuild"];
   build -> verify [label="declared checks"];
 }
 ```
+
+[[file:../images/claim-ladder.svg]]
 
 # Claim 1: resolves
 
@@ -7046,7 +7050,7 @@ digraph P {
   lock      [label="profile lock"];
   emit      [label="one .eb per profile"];
   target    [label="transport + executor\n+ runtime + workload"];
-  campaign  [label="campaign state\n+ typed findings", fillcolor="#FF655D", fontcolor="white"];
+  campaign  [label="campaign state\n+ typed findings", fillcolor="#FF655D", fontcolor="#111113"];
 
   foreign -> plan;
   easybuild -> plan;
@@ -7054,6 +7058,8 @@ digraph P {
   plan -> profile -> resolvo -> lock -> emit -> target -> campaign;
 }
 ```
+
+[[file:../images/pipeline.svg]]
 
 # Command surface
 
@@ -7070,7 +7076,7 @@ digraph S {
   recipe   [label="recipe\neasyblock · templates · hierarchy\ncheck · lint · format"];
   stack    [label="stack\nsolve · sbom · order\neasystack · sections"];
   target   [label="target\nlist · doctor"];
-  campaign [label="campaign\nrun · status · finding", fillcolor="#FF655D", fontcolor="white"];
+  campaign [label="campaign\nrun · status · finding", fillcolor="#FF655D", fontcolor="#111113"];
   repro    [label="repro\nsummary"];
   mcp      [label="mcp stdio\neb_* tools", fillcolor="#004D40", fontcolor="white"];
 
@@ -7085,6 +7091,8 @@ digraph S {
   repro -> mcp [style=dashed];
 }
 ```
+
+[[file:../images/command-surface.svg]]
 
 The stack node draws the original five subcommands. `stack` also has
 `from-commit`, `arch`, `files`, `generation`, `cuda-cc`, `known-failures`,
@@ -7273,11 +7281,11 @@ digraph G {
 
     start [label="for each root,\nin priority order", shape=ellipse];
     nextver [label="take the next-newest\ncandidate version of root"];
-    trial [label="pin root == that version\n(plus every already-fixed\nhigher-priority root)\nsolve_feasibility()", fillcolor="#FF655D", fontcolor="white"];
+    trial [label="pin root == that version\n(plus every already-fixed\nhigher-priority root)\nsolve_feasibility()", fillcolor="#FF655D", fontcolor="#111113"];
     feasible [label="feasible?", shape=diamond, fillcolor="#F1DB4B"];
     keep [label="fix this version\nfor root"];
     nextroot [label="advance to\nthe next root", shape=ellipse];
-    fail [label="unsatisfiable stack:\nno version of root works\nwith higher-priority pins", fillcolor="#FF655D", fontcolor="white"];
+    fail [label="unsatisfiable stack:\nno version of root works\nwith higher-priority pins", fillcolor="#FF655D", fontcolor="#111113"];
 
     start -> nextver;
     nextver -> trial;
@@ -7288,6 +7296,8 @@ digraph G {
     nextver -> fail [label="no versions left", style=dashed];
 }
 ```
+
+[[file:../images/optimization-loop.svg]]
 
 Each trial re-solves feasibility (a fresh resolvo SAT call) with the
 candidate version pinned as an exact requirement alongside every

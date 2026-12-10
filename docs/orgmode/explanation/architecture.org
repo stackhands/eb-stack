@@ -23,7 +23,7 @@ digraph P {
   lock      [label="profile lock"];
   emit      [label="one .eb per profile"];
   target    [label="transport + executor\n+ runtime + workload"];
-  campaign  [label="campaign state\n+ typed findings", fillcolor="#FF655D", fontcolor="white"];
+  campaign  [label="campaign state\n+ typed findings", fillcolor="#FF655D", fontcolor="#111113"];
 
   foreign -> plan;
   easybuild -> plan;
@@ -50,7 +50,7 @@ digraph S {
   recipe   [label="recipe\neasyblock · templates · hierarchy\ncheck · lint · format"];
   stack    [label="stack\nsolve · sbom · order\neasystack · sections"];
   target   [label="target\nlist · doctor"];
-  campaign [label="campaign\nrun · status · finding", fillcolor="#FF655D", fontcolor="white"];
+  campaign [label="campaign\nrun · status · finding", fillcolor="#FF655D", fontcolor="#111113"];
   repro    [label="repro\nsummary"];
   mcp      [label="mcp stdio\neb_* tools", fillcolor="#004D40", fontcolor="white"];
 

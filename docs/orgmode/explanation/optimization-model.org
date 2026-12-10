@@ -56,11 +56,11 @@ digraph G {
 
     start [label="for each root,\nin priority order", shape=ellipse];
     nextver [label="take the next-newest\ncandidate version of root"];
-    trial [label="pin root == that version\n(plus every already-fixed\nhigher-priority root)\nsolve_feasibility()", fillcolor="#FF655D", fontcolor="white"];
+    trial [label="pin root == that version\n(plus every already-fixed\nhigher-priority root)\nsolve_feasibility()", fillcolor="#FF655D", fontcolor="#111113"];
     feasible [label="feasible?", shape=diamond, fillcolor="#F1DB4B"];
     keep [label="fix this version\nfor root"];
     nextroot [label="advance to\nthe next root", shape=ellipse];
-    fail [label="unsatisfiable stack:\nno version of root works\nwith higher-priority pins", fillcolor="#FF655D", fontcolor="white"];
+    fail [label="unsatisfiable stack:\nno version of root works\nwith higher-priority pins", fillcolor="#FF655D", fontcolor="#111113"];
 
     start -> nextver;
     nextver -> trial;

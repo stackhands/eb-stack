@@ -17,7 +17,7 @@ digraph C {
   inspect [label="package inspect\n(no claim)"];
   plan    [label="package plan / package bump\n→ resolves", fillcolor="#F1DB4B", fontcolor="#004D40"];
   build   [label="campaign run\n→ builds", fillcolor="#004D40", fontcolor="white"];
-  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="white"];
+  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="#111113"];
 
   inspect -> plan [style=dashed, label="no rung"];
   plan -> build [label="target + EasyBuild"];

@@ -25,6 +25,9 @@
      <p class="eb-hero-flow">foreign or .eb recipe  ->  package.plan.json + SBOM  ->  Resolvo lock + .eb  ->  shard / admit / campaign run</p>
    </div>
 
+.. meta::
+   :description: Turn conda-forge, Spack, PyPI, CRAN, Cargo, LuaRocks, Raku, and EasyBuild recipes into one canonical package plan, a planned CycloneDX SBOM, Resolvo-locked easyconfigs, and verified remote build campaigns.
+
 ============
 ``eb-stack``
 ============

@@ -27,7 +27,7 @@ digraph A {
   cap      [label="max_concurrent_shards\nlargest shards first\nunder quota minus margin", fillcolor="#004D40", fontcolor="white"];
   admit    [label="stack admit\nlock, then quota\nand live jobs"];
   ok       [label="exit 0\n<job>.json", fillcolor="#004D40", fontcolor="white"];
-  refuse   [label="exit 78\nno reservation", fillcolor="#FF655D", fontcolor="white"];
+  refuse   [label="exit 78\nno reservation", fillcolor="#FF655D", fontcolor="#111113"];
 
   list -> closure -> groups;
   groups -> prelude;
