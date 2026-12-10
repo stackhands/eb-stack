@@ -1,0 +1,31 @@
+easyblock = 'ConfigureMake'
+
+name = 'mylib'
+version = '1.0'
+
+homepage = 'https://example.org/mylib'
+description = "mylib reads and writes the mylib file format."
+
+toolchain = {'name': 'GCCcore', 'version': '14.2.0'}
+
+source_urls = ['https://example.org/mylib/releases/v1.0']
+sources = [SOURCELOWER_TAR_GZ]
+checksums = ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']
+
+builddependencies = [('binutils', '2.42')]
+
+dependencies = [
+    ('zlib', '1.3.1'),
+    ('bzip2', '1.0.8'),
+]
+
+configopts = '--enable-shared'
+buildopts = 'V=1'
+runtest = 'check'
+
+sanity_check_paths = {
+    'files': ['lib/libmylib.so'],
+    'dirs': ['include'],
+}
+
+moduleclass = 'lib'

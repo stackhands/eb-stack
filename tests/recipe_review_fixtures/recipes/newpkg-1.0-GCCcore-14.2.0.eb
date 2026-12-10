@@ -1,0 +1,15 @@
+easyblock = 'ConfigureMake'
+
+name = 'newpkg'
+version = '1.0'
+
+homepage = 'https://example.org/newpkg'
+description = "newpkg is a package no easyconfig exists for."
+
+toolchain = {'name': 'GCCcore', 'version': '14.2.0'}
+
+source_urls = ['https://example.org/newpkg/releases']
+sources = [SOURCELOWER_TAR_GZ]
+checksums = ['cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc']
+
+moduleclass = 'tools'
