@@ -1431,6 +1431,135 @@ pub fn append(request: &AppendRequest) -> Result<AppendReport> {
     })
 }
 
+/// What `ledger ingest-closure` needs.
+#[derive(Debug, Clone)]
+pub struct IngestClosureRequest {
+    /// The JSON Lines log. Created when absent.
+    pub log: PathBuf,
+    /// The receipt `eb-local closure export --json` printed for the archive.
+    pub export: PathBuf,
+    /// The root module the closure was exported for (`eOn/3.7.1-foss-2026.1`).
+    pub module: String,
+    /// Stack identifier (`2026.06`).
+    pub stack: String,
+    /// Microarchitecture target (`x86_64/amd/zen2`).
+    pub target: String,
+    /// Actor writing the record.
+    pub actor: String,
+    /// The prefix the closure was exported from.
+    pub location: String,
+    /// Expected head file before the append.
+    pub expect_head: Option<PathBuf>,
+    /// Ed25519 PKCS#8 PEM key that signs the new head.
+    pub key: PathBuf,
+    /// File for the signed head after the append.
+    pub head_out: PathBuf,
+    /// Public key to check the head against before writing the proof.
+    pub public_key: Option<PathBuf>,
+    /// The inclusion proof packet. Defaults to the archive's path with `.ledger-proof.json`.
+    pub proof_out: Option<PathBuf>,
+    /// The tile log, else the log's path with `.tiles`.
+    pub tiles: Option<PathBuf>,
+    /// The checkpoint origin, else derived from the log.
+    pub origin: Option<String>,
+}
+
+/// What `ledger ingest-closure` did.
+#[derive(Debug, Clone)]
+pub struct IngestClosureReport {
+    /// The append.
+    pub append: AppendReport,
+    /// The inclusion proof written for the appended record.
+    pub proof: ProveReport,
+    /// Where the proof packet went.
+    pub proof_out: PathBuf,
+}
+
+/// Record a closure archive in the log from its export receipt, sign the
+/// new head, and write the record's inclusion proof beside the archive.
+///
+/// The record carries `action = "closure"`, the receipt's `closure_id`,
+/// `archive_sha256` and `format`, and `build.event_id =
+/// closure:<closure_id>:<archive_sha256>`, so recording the same archive
+/// again acknowledges the existing record instead of adding one.
+pub fn ingest_closure(request: &IngestClosureRequest) -> Result<IngestClosureReport> {
+    let text = std::fs::read_to_string(&request.export)
+        .with_context(|| format!("read export receipt {}", request.export.display()))?;
+    let receipt: Value = serde_json::from_str(text.trim())
+        .with_context(|| format!("parse export receipt {}", request.export.display()))?;
+    let field = |name: &str| -> Result<String> {
+        receipt
+            .get(name)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .with_context(|| {
+                format!(
+                    "export receipt {} has no {name}; pass the output of `eb-local closure export --json`",
+                    request.export.display()
+                )
+            })
+    };
+    if receipt.get("kind").and_then(Value::as_str) != Some("closure-export") {
+        bail!(
+            "{} is not a closure-export receipt; pass the output of `eb-local closure export --json`",
+            request.export.display()
+        );
+    }
+    let closure_id = field("closure_id")?;
+    let archive_sha256 = field("archive_sha256")?;
+    let format = field("format")?;
+    let output = PathBuf::from(field("output")?);
+    let archive = output
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let record = serde_json::json!({
+        "action": "closure",
+        "actor": request.actor,
+        "stack": request.stack,
+        "target": request.target,
+        "module": request.module,
+        "location": request.location,
+        "build": { "event_id": format!("closure:{closure_id}:{archive_sha256}") },
+        "closure": {
+            "closure_id": closure_id,
+            "archive_sha256": archive_sha256,
+            "format": format,
+            "modules": [request.module],
+            "archive": archive,
+        },
+    });
+    let append = append_value(&AppendValueRequest {
+        log: request.log.clone(),
+        record,
+        label: format!("ingest-closure {}", request.export.display()),
+        expect_head: request.expect_head.clone(),
+        key: Some(request.key.clone()),
+        head_out: Some(request.head_out.clone()),
+        tiles: request.tiles.clone(),
+        origin: request.origin.clone(),
+    })?;
+    let proof_out = request.proof_out.clone().unwrap_or_else(|| {
+        let mut name = output.clone().into_os_string();
+        name.push(".ledger-proof.json");
+        PathBuf::from(name)
+    });
+    let proof = prove(&ProveRequest {
+        log: request.log.clone(),
+        record: append.index,
+        head: request.head_out.clone(),
+        public_key: request.public_key.clone(),
+        out: Some(proof_out.clone()),
+    })?;
+    Ok(IngestClosureReport {
+        append,
+        proof,
+        proof_out,
+    })
+}
+
 /// What `ledger head` needs.
 #[derive(Debug, Clone)]
 pub struct HeadRequest {
