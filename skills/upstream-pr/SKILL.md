@@ -61,6 +61,10 @@ eb --check-github --github-user=HaoZeke
 # 1) Style + SHA256 on every easyconfig in the PR
 eb --check-contrib CapnProto-….eb quill-….eb … eOn-….eb
 
+# 1b) The diff a maintainer will see, before the PR exists
+eb-stack recipe review CapnProto-….eb quill-….eb … eOn-….eb \
+   --easyconfigs-repo ~/src/easybuild-easyconfigs --strict
+
 # 2) Prefer an existing install prefix for the target generation
 export EASYBUILD_PREFIX=$HOME/scratch/eb-foss-2026.1   # example: the prefix prior SUCCESS gists used
 export MODULEPATH=$EASYBUILD_PREFIX/modules/all
@@ -83,6 +87,51 @@ Notes on flags used in this site's campaigns:
 
 eb-stack still owns planning (`package plan`, `recipe check`, fixtures). The
 **upstream** gate after recipes exist is always `eb`, not a reimplementation.
+
+### See the PR as a maintainer will (`recipe review`)
+
+Maintainers run `eb --review-pr <N>`. It prints no patch. For each
+easyconfig in the PR it finds the easyconfigs already in the repository for
+the same software and prints a multi-way diff against them. A new easyconfig
+that differs from its closest sibling by more than the version, the checksums
+and the dependency versions reads as a large change, and that is where
+pushback starts.
+
+Run `eb-stack recipe review` after `recipe lint`, `recipe check` and
+`eb --check-contrib` pass, and before the PR text is drafted. Point it at an
+up-to-date easybuild-easyconfigs checkout on `develop`
+(`--easyconfigs-repo`), the branch maintainers review against. It selects the
+related files in `find_related_easyconfigs` order (exact version, then major
+and minor, then major, then any; within each, same `versionsuffix` and
+toolchain, then toolchain name, then nothing) and diffs the recipe against the
+closest.
+
+Read the output in this order:
+
+1. **closest** and **also matched.** The version pattern and criterion say how
+   close the match is. `any` version with criterion `vi` means the reviewer
+   compares against an unrelated release; copy the structure of the nearest
+   release by hand before trusting the counts. The closest file is first by
+   reverse path sort, so `2.9.13` sorts after `2.15.1`.
+2. **expected** lines (version, checksums, toolchain version, dependency
+   versions, source URLs that embed the version) need no defence.
+3. **structural** lines are what the reviewer will ask about: a dependency
+   added or removed, changed `configopts`, a changed `sanity_check_paths`.
+   Each one needs a reason in the PR text or a comment in the recipe, and
+   tree precedent when one exists (non-negotiable 3).
+4. **gratuitous** lines are fixed, not defended: restore the sibling's
+   parameter order, quoting, whitespace, description, homepage and comments.
+   The report prints the sibling's form to copy. `--strict` exits 1 until
+   none remain.
+
+No related easyconfig is the normal result for a new package. Then the
+reviewer has nothing to diff against, and the recipe has to read like a
+sibling in a neighbouring package: copy the layout of the nearest package in
+the same toolchain generation and easyblock.
+
+`eb_recipe_review` is the same check over MCP. Re-run `recipe review` after
+every fix from review feedback: a fix that reorders or rewraps lines shows up
+as gratuitous differences against the sibling.
 
 ## Non-negotiables (each one has ended a PR)
 
@@ -366,7 +415,9 @@ Do not delete comments or invent a manual "actually it works" post.
 
 - `package plan` / `package bump` emit the conventional `.eb`; `recipe
   format`, `recipe lint`, and `recipe check` must pass against the robot
-  tree plus the draft overlay before any PR text is drafted.
+  tree plus the draft overlay before any PR text is drafted. `recipe review
+  --strict` against a `develop` checkout follows them and reports no
+  gratuitous difference from the closest sibling.
 - Then run **`eb --check-contrib`** on the EasyBuild host. `recipe lint`
   reports the easyconfigs CI lint (F541, W605, W291), the check-contrib
   pycodestyle codes (E501, E2xx), the test-suite checks and the review
