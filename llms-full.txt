@@ -35,6 +35,7 @@ Read [Why eb-stack over stock EasyBuild and EESSI-bot](https://eb-stack.rgoswami
 | Install a prebuilt archive or build from crates.io | [Installation](https://eb-stack.rgoswami.me/install.html.md) |
 | Try bundled fixtures, sharding, and exit `78` in five minutes | [Get started](https://eb-stack.rgoswami.me/get-started.html.md) |
 | Walk through porting conda-forge `eOn` into a verified campaign | [Tutorial](https://eb-stack.rgoswami.me/tutorial.html.md) |
+| See an easyconfig as a maintainer's review will, before the pull request | [Recipe review](https://eb-stack.rgoswami.me/howto/recipe-review.html.md) |
 | Run an annual toolchain bump or port a new package | [Annual bump](https://eb-stack.rgoswami.me/howto/run-annual-bump.html.md), [New package](https://eb-stack.rgoswami.me/howto/new-package.html.md) |
 | Split a Jenkins or CI build list without filling scratch inodes | [Split a build list](https://eb-stack.rgoswami.me/howto/stack-shard.html.md), [Sharding and inode admission](https://eb-stack.rgoswami.me/explanation/sharding-admission.html.md) |
 | Check EESSI rebuild blast radius, PR overlap, or OOM risk | [Rebuild set](https://eb-stack.rgoswami.me/howto/rebuild-set.html.md), [PR overlap](https://eb-stack.rgoswami.me/howto/pr-overlap.html.md), [OOM profile](https://eb-stack.rgoswami.me/howto/oom-profile.html.md) |
@@ -2658,6 +2659,221 @@ repair handling. One generation of recipes is
 [the annual bump](https://eb-stack.rgoswami.me/run-annual-bump.html.md). The same GROMACS source bumped
 to `foss/2025b`, with the SBOM recorded there, is in
 [dependency closure](https://eb-stack.rgoswami.me/../explanation/sbom-blast-radius.html.md).
+
+# See your easyconfig as a reviewer will
+
+Maintainers review an easyconfig pull request with `eb --review-pr N`. That
+command prints no patch. For each easyconfig in the pull request it finds the
+easyconfigs already in the repository for the same software and prints a
+multi-way diff against them. A new easyconfig that differs from its closest
+sibling in more than the version, the checksums and the dependency versions
+reads as a large change, and a large change draws review comments.
+
+`eb-stack recipe review` prints that comparison before the pull request is
+opened, and sorts every differing line so the lines a reviewer will question
+stand out. It needs a checkout of easybuild-easyconfigs and does not run `eb`.
+
+# Review one easyconfig
+
+Update the checkout on `develop`, the branch maintainers review against, and
+name it with `--easyconfigs-repo`. The output in this page came from
+easybuild-easyconfigs at commit `ca06dd324abe`. The example easyconfig builds
+GSL, a numerical library for C and C++.
+
+```bash
+git -C "$EB_EASYCONFIGS" switch develop
+git -C "$EB_EASYCONFIGS" pull --ff-only
+cd "$EB_EASYCONFIGS"
+eb-stack recipe review easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb --easyconfigs-repo .
+```
+
+The easyconfig above is already in the tree, so the command leaves it out of
+its own candidates, as it would be absent from `develop` before the pull
+request merges. The output:
+
+```
+== easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb (GSL 2.8, toolchain GCC/15.2.0)
+closest: easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.3.0.eb (exact version; same versionsuffix and toolchain name)
+also matched (2):
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.2.0.eb
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-13.3.0.eb
+
+--- easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.3.0.eb
++++ easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb
+@@ -8,7 +8,7 @@
+  The library provides a wide range of mathematical routines such as random number generators, special functions
+  and least-squares fitting."""
+
+-toolchain = {'name': 'GCC', 'version': '14.3.0'}
++toolchain = {'name': 'GCC', 'version': '15.2.0'}
+ toolchainopts = {'unroll': True, 'pic': True}
+
+ source_urls = [GNU_SOURCE]
+@@ -16,9 +16,9 @@
+ checksums = ['6a99eeed15632c6354895b1dd542ed5a855c0f15d9ad1326c6fe2b2c9e423190']
+
+ sanity_check_paths = {
+-    'files': ['bin/%s' % x for x in ['gsl-config', 'gsl-histogram', 'gsl-randist']] +
++    'files': [f'bin/{x}' for x in ['gsl-config', 'gsl-histogram', 'gsl-randist']] +
+              ['include/gsl/gsl_types.h'] +
+-             ['lib/lib%s.%s' % (x, SHLIB_EXT) for x in ['gsl', 'gslcblas']],
++             [f'lib/lib{x}.{SHLIB_EXT}' for x in ['gsl', 'gslcblas']],
+     'dirs': [],
+ }
+
+summary: 6 differing lines: 2 expected, 4 structural, 0 gratuitous
+structural:
+  sibling line 19: changed sanity_check_paths
+  recipe line 19: changed sanity_check_paths
+  sibling line 21: changed sanity_check_paths
+  recipe line 21: changed sanity_check_paths
+no gratuitous differences
+```
+
+Read it from the top.
+
+- **closest** is the file the diff runs against. The text in parentheses names
+  the software-version pattern and the criterion that selected it. Here the
+  version matches exactly and the toolchain name matches (the toolchain version
+  does not), which is criterion ii of six.
+- **also matched** lists the other files the same pattern selected. A reviewer
+  sees a diff against each of them, so a recipe that follows the closest file
+  and breaks with the others still draws comments.
+- The diff runs from the sibling (`---`) to the easyconfig (`+++`).
+- **summary** counts the differing lines, a `-` line and a `+` line each counting
+  once. The toolchain line is **expected**: moving to a newer toolchain changes
+  it. The four `sanity_check_paths` lines are **structural**: the easyconfig
+  moved from `%` formatting to f-strings, a change in what the recipe says, so
+  a reviewer will ask why. Put the reason in the pull request description.
+- No line is **gratuitous**, so `--strict` exits with status 0.
+
+# Remove the differences a reviewer rejects
+
+The second example is a new easyconfig for a toolchain generation the tree does
+not have yet. It starts as a copy of the easyconfig above with the toolchain
+version changed, then three edits a contributor makes by habit: `toolchainopts`
+moved below `sources`, a comment added above `checksums`, and `moduleclass`
+quoted with double quotes.
+
+```bash
+eb-stack recipe review pr/GSL-2.8-GCC-16.1.0.eb --easyconfigs-repo .
+```
+
+```
+== pr/GSL-2.8-GCC-16.1.0.eb (GSL 2.8, toolchain GCC/16.1.0)
+closest: easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb (exact version; same versionsuffix and toolchain name)
+also matched (3):
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.3.0.eb
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.2.0.eb
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-13.3.0.eb
+
+--- easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb
++++ pr/GSL-2.8-GCC-16.1.0.eb
+@@ -8,11 +8,12 @@
+  The library provides a wide range of mathematical routines such as random number generators, special functions
+  and least-squares fitting."""
+
+-toolchain = {'name': 'GCC', 'version': '15.2.0'}
+-toolchainopts = {'unroll': True, 'pic': True}
++toolchain = {'name': 'GCC', 'version': '16.1.0'}
+
+ source_urls = [GNU_SOURCE]
+ sources = [SOURCELOWER_TAR_GZ]
++toolchainopts = {'unroll': True, 'pic': True}
++# checksum from the upstream release
+ checksums = ['6a99eeed15632c6354895b1dd542ed5a855c0f15d9ad1326c6fe2b2c9e423190']
+
+ sanity_check_paths = {
+@@ -22,4 +23,4 @@
+     'dirs': [],
+ }
+
+-moduleclass = 'numlib'
++moduleclass = "numlib"
+
+summary: 7 differing lines: 2 expected, 0 structural, 5 gratuitous
+gratuitous:
+  recipe line 15: comment-only change: drop the comment; the sibling has none here
+    recipe:  # checksum from the upstream release
+    sibling: (none)
+  recipe line 15: parameter order: place `toolchainopts` after `toolchain`, as the sibling does
+    recipe:  toolchainopts = {'unroll': True, 'pic': True}
+    sibling: toolchainopts = {'unroll': True, 'pic': True} (line 12)
+  recipe line 26: whitespace or quoting: use the sibling's `moduleclass`: moduleclass = 'numlib'
+    recipe:  moduleclass = "numlib"
+    sibling: moduleclass = 'numlib' (line 25)
+```
+
+Every difference in the second list is **gratuitous**: the sibling already shows
+the form the maintainers accepted. Each entry gives the line in the easyconfig,
+the kind of difference, and the sibling's text with its line number to copy.
+Restore the sibling's form, then run the command again. With `--strict` the
+exit status is 1 while any gratuitous difference remains, and the report is
+still printed:
+
+```bash
+eb-stack recipe review pr/GSL-2.8-GCC-16.1.0.eb --easyconfigs-repo . --strict
+echo "status $?"
+```
+
+```
+error: 3 gratuitous differences from the closest easyconfig
+status 1
+```
+
+# How the files are chosen
+
+The command applies the rules of the framework's `find_related_easyconfigs` to
+file names. For the second example no file has the exact version and the exact
+toolchain, so criterion i finds nothing; criterion ii finds the four GSL 2.8
+files built with `GCC`, and the first by reverse path order is the closest. The
+order is a plain text sort, so `GSL-2.8-GCC-15.2.0.eb` comes before
+`GSL-2.8-GCC-14.3.0.eb`, and `2.9.13` sorts after `2.15.1`. The
+[CLI reference](https://eb-stack.rgoswami.me/../reference/cli.html.md) lists every pattern in order.
+
+# Use the result in a script
+
+`--json` prints the same data. These lines of the second example's report show
+the counts and the first gratuitous entry:
+
+```
+      "counts": {
+        "expected": 2,
+        "structural": 0,
+        "gratuitous": 5
+      },
+        {
+          "kind": "comment-only change",
+          "param": "",
+          "line": 15,
+          "sibling_line": null,
+          "recipe": "# checksum from the upstream release",
+          "sibling": "",
+          "advice": "drop the comment; the sibling has none here"
+        },
+```
+
+`minimal` is true when no difference is gratuitous. The Model Context
+Protocol (MCP) tool `eb_recipe_review` returns the same object, so an agent can check an
+easyconfig before it proposes the change.
+
+# A new package has no sibling
+
+When the tree has no easyconfig for the software, the command prints
+`no related easyconfig for NAME` and exits with status 0, with `--strict` too.
+The reviewer sees a new package with nothing to diff against. Read the
+easyconfigs of a similar package on the same toolchain generation and easyblock,
+and follow their layout.
+
+# Limits
+
+- The diff covers the closest file. The reviewer sees every file in the *also
+  matched* list.
+- The classes come from the text of each parameter. A dependency whose version
+  changes is **expected** even when the new version is wrong for the toolchain;
+  `recipe check` and `eb --check-contrib` answer that.
+- The result depends on the checkout. Review against `develop` as of the day the
+  pull request opens: a sibling merged since then changes the closest file.
 
 # Declare root priority for multi-root optimization
 
@@ -9129,7 +9345,7 @@ table. `reverse=0` again, for the same reason as the CMakeMake run.
 
 # The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 68 tools. `tools/list` prints
+The Model Context Protocol (MCP) catalog has 69 tools. `tools/list` prints
 their names:
 
 ```bash
@@ -9154,6 +9370,7 @@ eb_recipe_templates
 eb_recipe_hierarchy
 eb_recipe_check
 eb_recipe_lint
+eb_recipe_review
 eb_dep_versions
 eb_recipe_format
 eb_module_lint
@@ -9209,7 +9426,7 @@ eb_ledger_ingest_bot
 eb_ledger_move
 ```
 
-That is 68 tools.
+That is 69 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 `eb_stack_sbom` reads the Cbc lock:
@@ -9372,7 +9589,7 @@ reachability, toolchain family, and the claim ladder are defined in
 | 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, or the quota command or the scheduler command failed |
 | 75 | `ledger backfill` or `ledger anchor`: an append or a signature did not finish, so a record may or may not be in the log. Run the same command again |
 
-A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish.
+A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `recipe review` is status 0 unless `--strict` is set and a difference is gratuitous, which is status 1; neither `--easyconfigs-repo` nor `--easyconfigs` is status 2. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish.
 
 `--help` for every command has an example and a description of every flag. A default that the command applies is printed in that help. A directory that receives several artifacts is `--out-dir`. A single output file is `--out` (`--lock-out` for the lock `stack solve` writes). `--installed`, `--easyconfigs`, `--filter-deps`, and `--generated-at` use those names on every command that takes them.
 
@@ -9390,6 +9607,7 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `recipe templates` | Emit template constants and derived-key rules, or the values `--name` and `--version` resolve |
 | `recipe hierarchy` | Emit known toolchain hierarchies as JSON |
 | `recipe check` | Validate metadata and robot dependency availability |
+| `recipe review` | Diff an easyconfig against the closest related easyconfig as `eb --review-pr` selects it, and class each differing line as expected, structural, or gratuitous |
 | `recipe lint` / `recipe format` | Report upstream CI, test-suite, and review findings (E999, F541, W605, W291, E501, E2xx, `EB_*`; `eb --check-contrib` merged when `eb` is installed) or mechanically wrap E501 lines |
 | `stack solve` / `stack sbom` | Solve a multi-root stack or emit SBOM from a lock |
 | `stack order` | Sequence every pinned build a set of roots needs |
@@ -9723,6 +9941,9 @@ eb-stack recipe check \
   [--strict]
 
 eb-stack recipe lint RECIPE.eb [RECIPE.eb ...] [--base BEFORE.eb]
+eb-stack recipe review RECIPE.eb [RECIPE.eb ...] \
+  (--easyconfigs-repo DIR | --easyconfigs DIR [--easyconfigs DIR ...]) \
+  [--json] [--strict]
 eb-stack recipe format RECIPE.eb [RECIPE.eb ...] [--dry-run]
 eb-stack recipe format RECIPE.eb --out FORMATTED.eb
 ```
@@ -9804,6 +10025,85 @@ beside the `easyconfigs/` tree the recipe sits in, is searched first. Naming
 `--easyblocks` roots, such as an easyblocks checkout, asserts that the set is
 complete: a software-specific `EB_` class found in none of them fails the
 check with the message EasyBuild would stop on.
+
+`recipe review` shows an easyconfig the way a maintainer's `eb --review-pr`
+does. The framework prints no patch for a pull request. For each easyconfig it
+finds the easyconfigs already in the repository for the same software
+(`find_related_easyconfigs`) and prints a multi-way diff against them. A new
+easyconfig that differs from its closest sibling by more than the version, the
+checksums and the dependency versions reads as a large change.
+
+The command searches `--easyconfigs-repo` (an easybuild-easyconfigs checkout;
+its `easybuild/easyconfigs` directory when it has one) and each `--easyconfigs`
+robot directory. At least one is required, and a `.eb` file stands for the
+directory it sits in. It does not run `eb`. The related files are chosen by file
+name, in the framework's order:
+
+1. The software name is the recipe's `name`. The candidates are
+   `<name>/**.eb`, `<name>/<name>-**.eb`, `<letter>/<name>/<name>-*.eb` and
+   `<name>-*.eb` below each root, sorted in reverse by path.
+2. Software-version patterns come first: the exact version; major and minor
+   (`1.3.\w+`) when the version has two or more components; the major version
+   (`1.[\d-]+(\.\w+)*`), which the framework adds for every version; any
+   version. The first pattern that yields a file ends the search.
+3. Within each version pattern, six criteria in order: (i) the same
+   `versionsuffix` and toolchain name and version; (ii) the same
+   `versionsuffix` and toolchain name; (iii) the same `versionsuffix`; (iv) the
+   same toolchain name and version; (v) the same toolchain name; (vi) no extra
+   requirement. The system toolchain contributes no toolchain text.
+4. Every file the first matching pattern selects is kept. The first, which sorts
+   last by path, is the closest. The sort compares path text, so `2.9.13` sorts
+   after `2.15.1`.
+
+A recipe that sits in the searched tree is not its own sibling. A pattern that
+does not compile matches nothing, as the version and toolchain text enter the
+patterns unescaped.
+
+The text output names the closest file, the version pattern and criterion that
+chose it, the other files that matched, the unified diff from the closest
+sibling to the recipe, a summary, the structural lines, and each gratuitous
+difference with the sibling's form to copy. A software with no easyconfig in
+the tree has no sibling. That is the normal result for a new package: the
+command prints that no related easyconfig exists and exits with status 0, as
+the framework prints the same for a new software name.
+
+Each differing line (a `-` or `+` line of the diff) is counted once, in one
+class:
+
+- **expected**: `version`, `versionprefix`, `versionsuffix`; a `toolchain` of the
+  same name; `checksums` and any line holding a 64-digit hexadecimal digest;
+  `sources`, `source_urls`, `source_tmpl`, `download_filename` and `homepage`
+  that differ from the sibling only by the version (written `1.2.3`,
+  `1_2_3` or `1-2-3`); a dependency or `exts_list` entry whose name the
+  sibling has and whose tuple differs only in the version.
+- **structural**: a parameter added or removed; a dependency or extension added,
+  removed, or changed beyond its version; a `toolchain` of another name; any
+  other changed parameter, such as `configopts`, `buildopts` or
+  `sanity_check_paths`.
+- **gratuitous**: `parameter order` (a parameter outside a longest common
+  subsequence of the two orders, or a dependency listed in another order);
+  `whitespace or quoting` (the parameter's text matches the sibling's once
+  whitespace is removed and double quotes read as single); ~reworded
+  description` and `reworded homepage~ (the sibling sets the parameter and the
+  text differs); `comment-only change` (a `#` line added, removed or changed);
+  `blank lines`.
+
+The report `summary` gives the three counts. `--strict` exits with status 1
+when any gratuitous difference remains; the output is printed first. Without
+`--strict` the status is 0.
+
+`--json` prints `recipes`, one object per file in argument order, and
+`gratuitous_total`. Each recipe object has `recipe`, `name`, `version`,
+`versionsuffix`, `toolchain_name`, `toolchain_version`, `sibling` (null with no
+related easyconfig; otherwise `path`, `version_match` as `exact`,
+`major.minor`, `major` or `any`, `criterion` as `i` to `vi`, `criterion_text`,
+and `considered`, every matched file with the closest first), `unified_diff`,
+`changes` (each with `side`, `line`, `text`, `class`, `kind` and `param`),
+`counts` (`expected`, `structural`, `gratuitous`), `gratuitous` (each with
+`kind`, `param`, `line`, `sibling_line`, `recipe`, `sibling` and `advice`), and
+`minimal`, true when no difference is gratuitous. The MCP tool
+`eb_recipe_review` returns the same object, with `easyconfigs_repo` and
+`easyconfigs` as arguments.
 
 `recipe format` only performs deterministic physical-line wrapping. Product
 configuration, source selection, checksums, patches, and sanity paths remain
@@ -12194,7 +12494,7 @@ absolute path there.
 
 # Tools
 
-The catalog has 68 tools. `tools/list` returns one tool for each CLI
+The catalog has 69 tools. `tools/list` returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. `mcp` publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The `text` field
@@ -12213,6 +12513,7 @@ name in the schema `tools/list` returns. The
 | `recipe hierarchy` | `eb_recipe_hierarchy` |
 | `recipe check` | `eb_recipe_check` |
 | `recipe lint` | `eb_recipe_lint` |
+| `recipe review` | `eb_recipe_review` |
 | `recipe format` | `eb_recipe_format` |
 | `stack solve` | `eb_stack_solve` |
 | `stack sbom` | `eb_stack_sbom` |
