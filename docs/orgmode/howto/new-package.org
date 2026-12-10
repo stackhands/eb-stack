@@ -42,6 +42,54 @@ source spans, dependency roles, conda selectors, Spack ~when=~ conditions,
 variants, conflicts, requirements, and static build flags. Dynamic foreign
 logic becomes a residual rather than an invented fact.
 
+conda-forge compiler macros for C, C++ and Fortran (~{{ compiler('c') }}~,
+~{{ stdlib('c') }}~) are dropped, because the EasyBuild toolchain supplies
+those compilers. ~{{ compiler('rust') }}~ is kept as a build dependency on
+~Rust~: a Rust core behind CMake, as in metatensor, needs it, and the
+toolchain does not provide it.
+When the easyblock is not a Cargo one, the plan also sets
+~prebuildopts = "RUSTFLAGS='-C linker=gcc' "~ (~preinstallopts~ for
+~PythonPackage~), because Cargo otherwise links with ~cc~, which EasyBuild's
+RPATH wrappers do not cover, and the RPATH sanity check rejects the libraries.
+
+A conda-forge recipe's own install tests become ~sanity_check_paths~. Classic
+~test: commands:~ and rattler-build ~tests: - script:~ lines of the form
+~test -f ${PREFIX}/P~ or ~test -d $PREFIX/P~ give files and directories, and
+rattler-build ~package_contents~ gives its ~files~, ~include~ (under
+~include/~), ~lib~ (~lib/lib<name>.so~) and ~bin~ entries. Lines selected for
+Windows or macOS only (~# [win]~, ~if: win~) are skipped, as are globs and
+paths that still hold a shell variable. For quill, ~test -d
+${PREFIX}/include/quill~ and ~test -f ${PREFIX}/include/quill/Frontend.h~
+become ~dirs: ['include/quill']~ and ~files: ['include/quill/Frontend.h']~. A
+package config that sets ~sanity_check_paths~ replaces them. When neither
+gives paths, a conda-forge or Spack plan on a generic easyblock carries a
+~sanity:default-bin-lib~ residual: EasyBuild's default check wants a
+non-empty ~bin/~ and ~lib/~, which a library or header-only package fails.
+
+A conda-forge build script is not translated, only summarised. The plan
+reproduces the build system's configure, build and install steps; the rest of
+~build.sh~ (or ~build.bat~, or an inline ~build: script:~) becomes a
+~build-script:<file>~ judgment residual naming the steps the easyconfig does
+not run: helper files invoked from ~${RECIPE_DIR}~, removals, moves and copies,
+~patch~ and ~git apply~, and ~sed -i~ edits. Meson, CMake, make, ninja, pip
+and cargo invocations, ~export~ and ~set -o~ lines, comments, licence
+bookkeeping such as ~cargo-bundle-licenses~, and blocks guarded for macOS or
+Windows are left out. The summary names the first five steps and counts the
+rest; the residual's evidence lists them all. For eOn 3.7.1 it names
+~prepare_expanded_sources.py~ and the ~rm -f subprojects/*.wrap~ lines that
+run before ~meson setup~.
+
+A source unpacked to ~subprojects/<name>~ by ~target_directory~ is used by
+Meson as it stands: the wrap's ~diff_files~, ~patch_directory~ or patch
+archive never reach it, a wrap ~directory~ other than ~<name>~ points Meson at
+a directory nobody filled, and ~--wrap-mode=nodownload~ stops Meson fetching
+it. When the unpacked source tree sits next to the recipe (~<name>~,
+~<name>-<version>~ or ~<name>-v<version>~, in the recipe directory or its
+parent) and its ~subprojects/<name>.wrap~ has any of those, the plan carries a
+~meson-wrap-overlay:<name>~ residual; the fix is a patch on the easyconfig
+that carries the overlay. Planning downloads nothing, so without a local tree
+only the build-script residual reports the gap.
+
 Spack input is parsed as Python syntax but never imported or executed. Literal
 collections and bounded loops are evaluated statically, so data-driven
 ~variant()~ and ~depends_on()~ declarations behave like direct calls. A call
@@ -339,6 +387,17 @@ Resolution for each hole is robot-first, then:
    toolchain family is preserved: a ~GCCcore~ recipe retargets to the
    ~GCCcore~ member of the target hierarchy, not the composite parent);
 3. exactly one compatible conda-forge or Spack recipe under foreign roots.
+
+Foreign recipes are named for lookup the way the plan names its
+dependencies. A root's own ~package_config~ layers apply first. A root that
+has none, such as a ~--conda-source~ directory, uses the alias table of the
+plan's ~--package-config~ layers: with ~libmetatomic-torch = "metatomic-torch"~
+in ~examples/packages/common.toml~, ~libmetatomic-torch-feedstock~ answers the
+~metatomic-torch~ hole. When nothing answers to the name itself, a
+conda-forge ~lib<name>~ recipe (~libquill~ for ~quill~) is taken and planned
+under the name the hole asked for. A companion planned from such a root gets
+the same aliases, virtuals, and solve exclusions for its own dependencies, so
+~libtorch~ in ~libmetatensor-torch~ becomes ~PyTorch~.
 
 Ambiguous or incompatible providers fail with typed errors and candidate
 evidence. Catalog entries remain optional ordered overrides.

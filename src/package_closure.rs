@@ -30,10 +30,11 @@ use crate::package_sources::{
     SourceParseFailure,
 };
 use crate::package_workflow::{
-    complete_package_bump, complete_package_bundle, prepare_new_package_plan, prepare_package_bump,
-    relative_posix, stack_policy_with_bump_overrides, validate_path_segment, write_json,
-    write_package_bundle_into, BumpPackageRequest, NewPackageRequest, PackageBundle,
-    PackageWorkflowError, WrittenPackageBundle,
+    complete_package_bump_with_options, complete_package_bundle_with_options,
+    prepare_new_package_plan, prepare_package_bump, relative_posix,
+    stack_policy_with_bump_overrides, validate_path_segment, write_json, write_package_bundle_into,
+    BumpPackageRequest, NewPackageRequest, PackageBundle, PackageEmitOptions, PackageWorkflowError,
+    WrittenPackageBundle,
 };
 use crate::provides::existing_language_provider;
 use crate::version::matches_req;
@@ -300,6 +301,29 @@ pub fn plan_package_closure_with_sources(
     catalog: &PackageSourceCatalog,
     source_roots: &PackageSourceRoots,
 ) -> Result<PackageClosure, PackageClosureError> {
+    plan_package_closure_with_options(
+        request,
+        catalog,
+        source_roots,
+        &PackageEmitOptions::default(),
+    )
+}
+
+/// Like [`plan_package_closure_with_sources`], with emission options for the
+/// root package.
+///
+/// The options apply to the root only. With
+/// [`PackageEmitOptions::easyblock_skeleton_root`] set, the root gets its
+/// easyblock skeleton exactly as [`crate::plan_new_package_with`] renders it,
+/// while companions keep their own easyblocks and raise the
+/// `missing-easyblock` residual when one is owed: a companion is someone
+/// else's package, and a skeleton for it is a separate decision.
+pub fn plan_package_closure_with_options(
+    request: &NewPackageRequest,
+    catalog: &PackageSourceCatalog,
+    source_roots: &PackageSourceRoots,
+    root_options: &PackageEmitOptions,
+) -> Result<PackageClosure, PackageClosureError> {
     if request.easyconfig_roots.is_empty() {
         return Err(PackageWorkflowError::NoEasyconfigRoots.into());
     }
@@ -311,11 +335,18 @@ pub fn plan_package_closure_with_sources(
     let tree = crate::eb_parse::parse_easyconfig_trees(&roots)
         .map_err(|error| PackageWorkflowError::Robot(error.to_string()))?;
 
-    let source_index = PackageSourceIndex::build_with_easybuild_candidates(
+    let mut source_index = PackageSourceIndex::build_with_easybuild_candidates(
         source_roots,
         &tree.candidates,
         &request.easyconfig_roots,
     )?;
+    // The root's name-mapping policy (`common.toml` aliases) names the
+    // foreign recipes its holes are looked up against, and maps the
+    // dependencies of a companion that brings no package config of its own.
+    let name_policy = PackageConfigLayer::dependency_name_policy(&request.package_layers);
+    if let Some(policy) = &name_policy {
+        source_index.adopt_dependency_name_policy(policy);
+    }
     let target_hierarchy = hierarchy_for_with_tree(&request.toolchain, None, &tree.candidates).ok();
 
     let (plan, sbom) = prepare_new_package_plan(request)?;
@@ -329,6 +360,7 @@ pub fn plan_package_closure_with_sources(
         target_hierarchy,
         easyconfig_roots: request.easyconfig_roots.clone(),
         default_stack_policy: request.stack_policy.clone(),
+        name_policy,
     };
 
     let root_path = vec![plan.package.name.clone()];
@@ -336,6 +368,7 @@ pub fn plan_package_closure_with_sources(
         PreparedCompanion::Foreign { plan, sbom },
         &request.stack_policy,
         &root_path,
+        root_options,
     )?;
 
     let companions = state
@@ -634,6 +667,9 @@ struct ClosureState<'a> {
     target_hierarchy: Option<ToolchainHierarchy>,
     easyconfig_roots: Vec<PathBuf>,
     default_stack_policy: StackPolicy,
+    /// Aliases, virtuals and exclusions of the root's package config, for a
+    /// foreign companion that names no package config of its own.
+    name_policy: Option<PackageConfigLayer>,
 }
 
 impl ClosureState<'_> {
@@ -652,12 +688,13 @@ impl ClosureState<'_> {
         prepared: PreparedCompanion,
         stack_policy: &StackPolicy,
         path: &[String],
+        options: &PackageEmitOptions,
     ) -> Result<PackageBundle, PackageClosureError> {
         // A language root already on the robot must not hole-fill leftovers
         // as companions. complete_package_bundle short-circuits to the same
         // already-provided residual as plan_new_package.
         if language_root_already_provided(prepared.plan(), &self.universe()) {
-            return self.complete_prepared(prepared, stack_policy);
+            return self.complete_prepared(prepared, stack_policy, options);
         }
 
         // Fill holes for every requested profile before the final multi-profile solve.
@@ -670,25 +707,38 @@ impl ClosureState<'_> {
         for profile in &profiles {
             self.fill_holes_for_profile(prepared.plan(), profile, stack_policy, path)?;
         }
-        self.complete_prepared(prepared, stack_policy)
+        self.complete_prepared(prepared, stack_policy, options)
     }
 
     fn complete_prepared(
         &self,
         prepared: PreparedCompanion,
         stack_policy: &StackPolicy,
+        options: &PackageEmitOptions,
     ) -> Result<PackageBundle, PackageClosureError> {
         let candidates = self.universe();
         match prepared {
-            PreparedCompanion::Foreign { plan, sbom } => {
-                complete_package_bundle(plan, sbom, &candidates, stack_policy).map_err(Into::into)
-            }
+            PreparedCompanion::Foreign { plan, sbom } => complete_package_bundle_with_options(
+                plan,
+                sbom,
+                &candidates,
+                stack_policy,
+                None,
+                options,
+            )
+            .map_err(Into::into),
             PreparedCompanion::Bump {
                 plan,
                 request,
                 stack_policy: bump_policy,
-            } => complete_package_bump(&request, *plan, &candidates, &bump_policy)
-                .map_err(Into::into),
+            } => complete_package_bump_with_options(
+                &request,
+                *plan,
+                &candidates,
+                &bump_policy,
+                options,
+            )
+            .map_err(Into::into),
         }
     }
 
@@ -820,12 +870,18 @@ impl ClosureState<'_> {
             &provider,
             &self.easyconfig_roots,
             &self.default_stack_policy,
+            self.name_policy.as_ref(),
         )?;
 
         let mut child_path = path.to_vec();
         child_path.push(prepared.plan().package.name.clone());
 
-        let companion_bundle = self.close_package(prepared, &companion_policy, &child_path)?;
+        let companion_bundle = self.close_package(
+            prepared,
+            &companion_policy,
+            &child_path,
+            &PackageEmitOptions::default(),
+        )?;
 
         let candidates = candidates_from_bundle(&companion_bundle)?;
         // Final constraint check on emitted identity.
@@ -945,11 +1001,17 @@ fn prepare_companion_from_provider(
     provider: &PackageSourceProvider,
     easyconfig_roots: &[PathBuf],
     default_stack_policy: &StackPolicy,
+    name_policy: Option<&PackageConfigLayer>,
 ) -> Result<(PreparedCompanion, StackPolicy), PackageClosureError> {
     match provider.provider {
         CatalogProviderKind::Foreign => {
-            let companion_request =
+            let mut companion_request =
                 foreign_request_from_provider(provider, easyconfig_roots, default_stack_policy)?;
+            if provider.package_config.is_empty() {
+                companion_request
+                    .package_layers
+                    .extend(name_policy.cloned());
+            }
             let (mut companion_plan, companion_sbom) =
                 prepare_new_package_plan(&companion_request)?;
             companion_plan.package.name.clone_from(&provider.name);

@@ -740,6 +740,54 @@ source spans, dependency roles, conda selectors, Spack `when=` conditions,
 variants, conflicts, requirements, and static build flags. Dynamic foreign
 logic becomes a residual rather than an invented fact.
 
+conda-forge compiler macros for C, C++ and Fortran (`{{ compiler('c') }}`,
+`{{ stdlib('c') }}`) are dropped, because the EasyBuild toolchain supplies
+those compilers. `{{ compiler('rust') }}` is kept as a build dependency on
+`Rust`: a Rust core behind CMake, as in metatensor, needs it, and the
+toolchain does not provide it.
+When the easyblock is not a Cargo one, the plan also sets
+`prebuildopts = "RUSTFLAGS='-C linker=gcc' "` (`preinstallopts` for
+`PythonPackage`), because Cargo otherwise links with `cc`, which EasyBuild's
+RPATH wrappers do not cover, and the RPATH sanity check rejects the libraries.
+
+A conda-forge recipe's own install tests become `sanity_check_paths`. Classic
+`test: commands:` and rattler-build `tests: - script:` lines of the form
+`test -f ${PREFIX}/P` or `test -d $PREFIX/P` give files and directories, and
+rattler-build `package_contents` gives its `files`, `include` (under
+`include/`), `lib` (`lib/lib<name>.so`) and `bin` entries. Lines selected for
+Windows or macOS only (`# [win]`, `if: win`) are skipped, as are globs and
+paths that still hold a shell variable. For quill, ~test -d
+${PREFIX}/include/quill` and `test -f ${PREFIX}/include/quill/Frontend.h~
+become `dirs: ['include/quill']` and `files: ['include/quill/Frontend.h']`. A
+package config that sets `sanity_check_paths` replaces them. When neither
+gives paths, a conda-forge or Spack plan on a generic easyblock carries a
+`sanity:default-bin-lib` residual: EasyBuild's default check wants a
+non-empty `bin/` and `lib/`, which a library or header-only package fails.
+
+A conda-forge build script is not translated, only summarised. The plan
+reproduces the build system's configure, build and install steps; the rest of
+`build.sh` (or `build.bat`, or an inline `build: script:`) becomes a
+`build-script:<file>` judgment residual naming the steps the easyconfig does
+not run: helper files invoked from `${RECIPE_DIR}`, removals, moves and copies,
+`patch` and `git apply`, and `sed -i` edits. Meson, CMake, make, ninja, pip
+and cargo invocations, `export` and `set -o` lines, comments, licence
+bookkeeping such as `cargo-bundle-licenses`, and blocks guarded for macOS or
+Windows are left out. The summary names the first five steps and counts the
+rest; the residual's evidence lists them all. For eOn 3.7.1 it names
+`prepare_expanded_sources.py` and the `rm -f subprojects/*.wrap` lines that
+run before `meson setup`.
+
+A source unpacked to `subprojects/<name>` by `target_directory` is used by
+Meson as it stands: the wrap's `diff_files`, `patch_directory` or patch
+archive never reach it, a wrap `directory` other than `<name>` points Meson at
+a directory nobody filled, and `--wrap-mode=nodownload` stops Meson fetching
+it. When the unpacked source tree sits next to the recipe (`<name>`,
+`<name>-<version>` or `<name>-v<version>`, in the recipe directory or its
+parent) and its `subprojects/<name>.wrap` has any of those, the plan carries a
+`meson-wrap-overlay:<name>` residual; the fix is a patch on the easyconfig
+that carries the overlay. Planning downloads nothing, so without a local tree
+only the build-script residual reports the gap.
+
 Spack input is parsed as Python syntax but never imported or executed. Literal
 collections and bounded loops are evaluated statically, so data-driven
 `variant()` and `depends_on()` declarations behave like direct calls. A call
@@ -1037,6 +1085,17 @@ Resolution for each hole is robot-first, then:
    toolchain family is preserved: a `GCCcore` recipe retargets to the
    `GCCcore` member of the target hierarchy, not the composite parent);
 3. exactly one compatible conda-forge or Spack recipe under foreign roots.
+
+Foreign recipes are named for lookup the way the plan names its
+dependencies. A root's own `package_config` layers apply first. A root that
+has none, such as a `--conda-source` directory, uses the alias table of the
+plan's `--package-config` layers: with `libmetatomic-torch = "metatomic-torch"`
+in `examples/packages/common.toml`, `libmetatomic-torch-feedstock` answers the
+`metatomic-torch` hole. When nothing answers to the name itself, a
+conda-forge `lib<name>` recipe (`libquill` for `quill`) is taken and planned
+under the name the hole asked for. A companion planned from such a root gets
+the same aliases, virtuals, and solve exclusions for its own dependencies, so
+`libtorch` in `libmetatensor-torch` becomes `PyTorch`.
 
 Ambiguous or incompatible providers fail with typed errors and candidate
 evidence. Catalog entries remain optional ordered overrides.
@@ -2550,6 +2609,21 @@ one the release already contains or whose files are gone leaves `patches` and
 `checksums`, and one that conflicts stays as an `undecided` `patch-decision`
 residual that names the failed hunks. Such a patch needs a version rebased on
 the new release before the recipe builds.
+
+A bump that moves Python also renames any wheel a recipe builds from
+`cp%(pymajver)s%(pyminver)s`, as `PyTorch-2.9.1-foss-2025a-whl.eb` does.
+A checksum dict keyed by the old wheel's file name
+(`torch-2.9.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl`) no longer names
+the file EasyBuild downloads. The bump renames each such key to the new tag
+(`cp314-cp314`), empties its digest, and raises a blocking
+`python-wheel-checksum:<file>` residual, so the old digest never passes for
+the new wheel. With `--fetch-checksums` the digest is written: the bump reads
+the `#sha256=` fragment of the file's link on the index page
+`<source_url>/<project>/` (the PyTorch wheel index and PyPI's simple index
+publish one), or downloads the wheel and hashes it, and the residual goes
+away. A recipe that spells the old tag literally pins that wheel by name, so
+its keys stay and a `python-wheel-tag:<file>` judgment residual says the
+wheel does not match the new Python.
 
 # Check and build
 
@@ -9425,7 +9499,10 @@ per line. A range is not a version and supplies nothing.
 Passing `--easyconfigs` always uses the closure writer, because that tree is
 also a discovery root. The bundle then contains `closure.plan.json`,
 `closure.sbom.cdx.json`, and `build-order.json` even when no companion was
-needed. `--emit-easyblock` does not combine with that writer.
+needed. `--emit-easyblock` applies to the root package in that writer:
+the skeleton lands in the bundle's `easyblocks/` directory and the root
+recipes lean on it, while companions keep the `missing-easyblock` residual
+when they owe one.
 
 When a direct dependency has no compatible robot candidate, further closure
 inputs close the hole without inventing versions:
@@ -9439,8 +9516,8 @@ inputs close the hole without inventing versions:
   `easyblocks/<letter>/<module>.py`, writes it next to the recipes, names the
   derived class as the easyblock and moves the variant options out of the
   emitted recipes. Without it a package that owes an easyblock gets a
-  `missing-easyblock` residual. It does not combine with closure planning.
-  `package bump` takes the same flag.
+  `missing-easyblock` residual. Under closure planning the flag covers the
+  root package only. `package bump` takes the same flag.
 
 Robot candidates win over catalog entries. A closed plan writes companion
 packages under `packages/`, a shared `easyconfigs/` overlay, topological
@@ -9667,8 +9744,10 @@ E225/E226/E227/E228/E231; the easyconfigs test-suite checks
 `EB_FMT_MISSING_F`, `EB_FSTRING_QUOTE_REUSE`, `EB_TEMPLATE_UNKNOWN`, and
 `EB_PARAM_TUPLE_COMMA` (errors)
 and `EB_FMT_PERCENT`, `EB_FMT_CONCAT`, `EB_FMT_TEMPLATE_VAR`,
-`EB_SHLIB_HARDCODED`, `EB_DEP_DUPLICATE`, `EB_SANITY_CMD_BUILDDIR`, and
-`EB_SANITY_CMD_CD_INSTALLDIR` (warnings).
+`EB_SHLIB_HARDCODED`, `EB_DEP_DUPLICATE`, `EB_SANITY_CMD_BUILDDIR`,
+`EB_SANITY_CMD_CD_INSTALLDIR`, and `EB_RUST_LINKER_RPATH` (Rust built under a
+non-Cargo easyblock with no `-C linker`, so Cargo links with `cc` instead of
+the RPATH wrapper and the RPATH sanity check fails) (warnings).
 `clean` is false while any error or any in-scope `EB_FMT_*` finding
 remains; `error_free` counts errors only. An `EB_FMT_*` finding with
 `info` true is outside the review scope (an untouched `%%(...)s`-escaped
@@ -11802,8 +11881,8 @@ compatibility command surface.
 `source_checksums` string array, and the catalog / source-root inputs as
 `package_catalogs`, `package_sources`, `easybuild_sources`, `conda_sources`,
 `spack_sources`, and `cargo_sources` arrays. `emit_easyblock` asks for an
-easyblock skeleton in the bundle and does not combine with package-closure
-planning. `eb_package_plan` also takes `package_index`, a CRAN
+easyblock skeleton for the root package in the bundle, with or without
+package-closure planning. `eb_package_plan` also takes `package_index`, a CRAN
 `PACKAGES` file or a `name==version` list, the same input as
 `--package-index`. `eb_package_bump` optionals include `version`,
 `source_checksum`, `dependencies` (object map), `hierarchy_fixture`,
@@ -12208,8 +12287,9 @@ discovery root. `--package-catalog` and `--package-sources` add further
 providers. Companions land under `packages/<name>-<version>-<toolchain>/`,
 beside one shared `easyconfigs/` overlay. Companion providers may be
 `foreign` or `easybuild-bump`; bump companions keep `origin = easy-build`
-and use the annual-bump emitter. `--emit-easyblock` does not combine with
-this writer.
+and use the annual-bump emitter. `--emit-easyblock` renders the skeleton for
+the root package only; a companion that owes an easyblock keeps its
+`missing-easyblock` residual.
 
 # Canonical package plan
 
@@ -12554,8 +12634,9 @@ parses with the same reader that checks included modules, keeps lines within
 120 characters, and carries the EasyBuild copyright header.
 `examples/packages/easyblocks/qmcpack.py` shows a finished easyblock of this
 shape. `package bump --emit-easyblock` writes the module and updates the plan
-manifest; the retargeted recipe keeps the text of its source recipe. The flag
-does not combine with package-closure planning.
+manifest; the retargeted recipe keeps the text of its source recipe. On
+`package plan` the flag works with the closure writer that `--easyconfigs`
+always selects: the root package gets the skeleton and companions do not.
 
 # Build target configuration
 

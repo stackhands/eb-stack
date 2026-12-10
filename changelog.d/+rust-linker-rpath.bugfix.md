@@ -1,0 +1,1 @@
+`recipe lint` warns with `EB_RUST_LINKER_RPATH` when Rust is built under a non-Cargo easyblock without `-C linker`, and an easyconfig generated from a conda recipe with `compiler('rust')` under such an easyblock now sets `RUSTFLAGS='-C linker=gcc'`, so Cargo links through EasyBuild's RPATH wrapper and the RPATH sanity check passes.

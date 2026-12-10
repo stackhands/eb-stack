@@ -124,6 +124,21 @@ one the release already contains or whose files are gone leaves ~patches~ and
 residual that names the failed hunks. Such a patch needs a version rebased on
 the new release before the recipe builds.
 
+A bump that moves Python also renames any wheel a recipe builds from
+~cp%(pymajver)s%(pyminver)s~, as ~PyTorch-2.9.1-foss-2025a-whl.eb~ does.
+A checksum dict keyed by the old wheel's file name
+(~torch-2.9.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl~) no longer names
+the file EasyBuild downloads. The bump renames each such key to the new tag
+(~cp314-cp314~), empties its digest, and raises a blocking
+~python-wheel-checksum:<file>~ residual, so the old digest never passes for
+the new wheel. With ~--fetch-checksums~ the digest is written: the bump reads
+the ~#sha256=~ fragment of the file's link on the index page
+~<source_url>/<project>/~ (the PyTorch wheel index and PyPI's simple index
+publish one), or downloads the wheel and hashes it, and the residual goes
+away. A recipe that spells the old tag literally pins that wheel by name, so
+its keys stay and a ~python-wheel-tag:<file>~ judgment residual says the
+wheel does not match the new Python.
+
 * Check and build
 
 #+begin_src bash

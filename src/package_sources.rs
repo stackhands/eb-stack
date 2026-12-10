@@ -367,6 +367,28 @@ impl PackageSourceIndex {
         &self.scanned_roots
     }
 
+    /// Name foreign candidates through `policy`'s alias table when their root
+    /// brought no package config of its own.
+    ///
+    /// A `--conda-source` root carries no layers, while the package being
+    /// planned does: its alias `libmetatomic-torch = "metatomic-torch"` is
+    /// what turned the dependency into the hole `metatomic-torch`, so the
+    /// same table has to name `libmetatomic-torch-feedstock` for the hole to
+    /// find it. Only aliases rename; a root's own layers still win.
+    pub fn adopt_dependency_name_policy(&mut self, policy: &PackageConfigLayer) {
+        let layers = std::slice::from_ref(policy);
+        for candidate in &mut self.foreign {
+            if candidate.package_config.is_empty() {
+                candidate.name = provider_name_for_foreign(&candidate.name, layers);
+            }
+        }
+        for failure in &mut self.parse_failures {
+            if let Some(name) = failure.name.as_mut() {
+                *name = provider_name_for_foreign(name, layers);
+            }
+        }
+    }
+
     pub(crate) fn retargeted_candidates_for_providers(
         &self,
         providers: &[PackageSourceProvider],
@@ -911,26 +933,46 @@ pub fn discover_provider_candidates_for_hole(
         return select_easybuild_providers(&eb_matches, hole, target_parent, hierarchy);
     }
 
-    let foreign_matches = index
-        .foreign
-        .iter()
-        .filter(|candidate| package_identity(&candidate.name) == identity)
-        .filter(|candidate| matches_req(&candidate.version, &hole.version_req))
-        .filter(|candidate| hole.matches_versionsuffix(candidate.versionsuffix.as_deref()))
-        .cloned()
-        .collect::<Vec<_>>();
-
-    let parse_failures = index
-        .parse_failures
-        .iter()
-        .filter(|failure| {
-            failure
-                .name
-                .as_deref()
-                .is_some_and(|name| package_identity(name) == identity)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
+    let foreign_named = |identity: &str| {
+        index
+            .foreign
+            .iter()
+            .filter(|candidate| package_identity(&candidate.name) == identity)
+            .filter(|candidate| matches_req(&candidate.version, &hole.version_req))
+            .filter(|candidate| hole.matches_versionsuffix(candidate.versionsuffix.as_deref()))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let failures_named = |identity: &str| {
+        index
+            .parse_failures
+            .iter()
+            .filter(|failure| {
+                failure
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| package_identity(name) == identity)
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut foreign_matches = foreign_named(&identity);
+    let mut parse_failures = failures_named(&identity);
+    // conda-forge names a C or C++ library `lib<name>` (`libmetatensor`)
+    // where EasyBuild names the package `<name>`. Fall back to that spelling
+    // only when nothing answers to the name itself, and plan the companion
+    // under the name the hole asked for.
+    if foreign_matches.is_empty() && parse_failures.is_empty() {
+        let prefixed = format!("lib{identity}");
+        foreign_matches = foreign_named(&prefixed)
+            .into_iter()
+            .map(|mut candidate| {
+                candidate.name.clone_from(&hole.name);
+                candidate
+            })
+            .collect();
+        parse_failures = failures_named(&prefixed);
+    }
     if !parse_failures.is_empty() {
         return Err(ProviderDiscoveryError::SourceParseFailure {
             name: hole.name.clone(),

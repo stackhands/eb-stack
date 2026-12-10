@@ -1,0 +1,1 @@
+`package plan` source discovery names foreign recipes under a root without its own package config through the plan's alias table, falls back to a conda-forge `lib<name>` recipe, and gives such companions the same name-mapping policy, so `--conda-source` finds `libmetatomic-torch-feedstock` for `metatomic-torch`.

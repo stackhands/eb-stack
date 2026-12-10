@@ -16,6 +16,7 @@ pub mod campaign;
 pub mod cargo;
 pub mod cli_parse;
 pub mod component_reach;
+mod conda_build_script;
 pub mod cran;
 pub mod cuda_cc;
 pub mod dep_filter;
@@ -106,6 +107,7 @@ pub mod test_selector;
 mod test_support;
 pub mod upstream;
 pub mod version;
+pub mod wheel_tags;
 pub mod workflows;
 pub mod workspace_fs;
 
@@ -147,7 +149,7 @@ pub use eb_style::{
 pub use foreign::{
     detect_foreign_format, parse_foreign_path, parse_foreign_str, ForeignDep, ForeignError,
     ForeignFormat, ForeignPatch, ForeignRecipe, ForeignResidual, ForeignRule, ForeignRuleKind,
-    ForeignSource, ForeignVariant,
+    ForeignSanityPaths, ForeignSource, ForeignVariant,
 };
 pub use hierarchy::hierarchy_for_with_tree;
 pub use hierarchy::{
@@ -170,9 +172,9 @@ pub use package_catalog::{
 };
 pub use package_closure::{
     merge_closure_sboms, package_layout_segment, plan_package_closure,
-    plan_package_closure_with_sources, write_package_closure, ClosureBuildOrder, ClosurePackageRef,
-    ClosurePlanDocument, PackageClosure, PackageClosureError, WrittenPackageClosure,
-    CLOSURE_BUNDLE_SCHEMA_VERSION,
+    plan_package_closure_with_options, plan_package_closure_with_sources, write_package_closure,
+    ClosureBuildOrder, ClosurePackageRef, ClosurePlanDocument, PackageClosure, PackageClosureError,
+    WrittenPackageClosure, CLOSURE_BUNDLE_SCHEMA_VERSION,
 };
 pub use package_emit::{emit_profile_easyconfigs, EmittedEasyconfig, PackageEmitError};
 pub use package_solve::{

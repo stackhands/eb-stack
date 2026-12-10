@@ -50,6 +50,7 @@ rules that `src/eb_style/rules.rs` ports. Those scripts are not shipped here.
 | EB_DEP_EMPTY_VERSION | error | `('Name', '')`, `'0'`, `'x'` or `'TODO'` in (build)dependencies | a real version such as `'3.0.10'` | unit tests |
 | EB_DEP_DUPLICATE | warning | identical tuple twice in (build)dependencies | - | lint_dep_duplicate |
 | EB_CHECKSUM_COUNT | error (check-contrib) | sources+data_sources+patches (+ easyblock `patch_*` options such as patch_ctypes_ld_library_path) != checksums (top level), framework message | no checksums at all (not this rule), dict-per-file form with the right count | lint_checksum_count |
+| EB_RUST_LINKER_RPATH | warning | `Rust` in (build)dependencies under an `easyblock` that is not a Cargo one (MesonNinja, CMakeMake, ConfigureMake, PythonPackage, ...) with no `-C linker` / `CARGO_TARGET_*_LINKER` anywhere: Cargo links with `cc`, not the RPATH wrapper, and the `--rpath` sanity check fails | Cargo* easyblocks (they set `-C linker`), `prebuildopts = "RUSTFLAGS='-C linker=gcc' "`, no `easyblock` line | unit tests |
 
 ## Templates vs f-strings: the line the precedent draws
 

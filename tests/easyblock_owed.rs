@@ -354,3 +354,60 @@ fn emit_easyblock_ships_the_module_and_the_recipes_lean_on_it() {
         assert_eq!(recipe.contains("complex = True"), is_complex, "{recipe}");
     }
 }
+
+/// `--easyconfigs` is required on `package plan` and is always a discovery
+/// root, so the CLI always plans a closure. The flag has to survive that
+/// writer: the root gets its skeleton and the closure files are still there.
+#[test]
+fn package_plan_cli_emits_the_easyblock_under_closure_planning() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let robot = temp.path().join("robot");
+    std::fs::create_dir(&robot).expect("robot");
+    synthetic_robot(&qmcpack_plan(), &robot);
+    let policy_path = temp.path().join("policy.json");
+    std::fs::write(
+        &policy_path,
+        serde_json::to_string(&policy()).expect("serialize policy"),
+    )
+    .expect("write policy");
+    let output = temp.path().join("bundle");
+
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .args(["package", "plan", "--emit-easyblock", "--source"])
+        .arg(repo().join("fixtures/foreign_ingest/spack_qmcpack/package.py"))
+        .args(["--format", "spack", "--package-config"])
+        .arg(repo().join("examples/packages/qmcpack.toml"))
+        .args(["--toolchain", "foss/2026.1", "--source-checksum"])
+        .arg("511d5f368db002f2f77504619e1ada8d4a3034200d25feef6773d12a6ed6d18e")
+        .arg("--easyconfigs")
+        .arg(&robot)
+        .arg("--stack-policy")
+        .arg(&policy_path)
+        .arg("--out-dir")
+        .arg(&output)
+        .output()
+        .expect("run eb-stack package plan");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    let module = output.join("easyblocks/q/qmcpack.py");
+    assert!(
+        stdout.contains(&format!("easyblock={}", module.display())),
+        "{stdout}"
+    );
+    assert!(output.join("closure.plan.json").is_file());
+    let text = std::fs::read_to_string(&module).expect("read easyblock module");
+    assert!(text.contains("class EB_QMCPACK(CMakeNinja):"), "{text}");
+
+    let manifest: PackagePlan = serde_json::from_str(
+        &std::fs::read_to_string(output.join("package.plan.json")).expect("read manifest"),
+    )
+    .expect("parse manifest");
+    assert_eq!(manifest.build.easyblock.as_deref(), Some("EB_QMCPACK"));
+    assert!(
+        missing_easyblock_residuals(&manifest).is_empty(),
+        "{:?}",
+        manifest.residuals
+    );
+}
