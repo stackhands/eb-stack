@@ -73,7 +73,7 @@ pub struct ProvidedRequest {
     /// Optional ledger NDJSON log used to verify `# moved: <ledger-record-id>` annotations.
     pub ledger: Option<PathBuf>,
     /// Require every active line that is not licensed, noarch, or `# keep:` to carry
-    /// `# blocker: <ticket> <reason>` (Phase 8 shrink-Jenkins gate).
+    /// `# blocker: <ticket> <reason>`.
     pub require_route: bool,
     /// Target toolchain generation to validate against (default `foss-2026.1`).
     /// Accepts `foss-2026.1`, `2026.1`, `foss-2025b`, `2025b`, etc.

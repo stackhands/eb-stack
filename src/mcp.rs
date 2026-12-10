@@ -525,7 +525,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_admit",
-            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is dropped; the job's own earlier reservation is never counted. A refusal is a result with admitted false, not a tool error.",
+            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. A refusal is a result with admitted false, not a tool error.",
             &[
                 ("footprint", "integer"),
                 ("job", "string"),
