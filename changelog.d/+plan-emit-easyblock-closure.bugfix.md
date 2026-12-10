@@ -1,1 +1,0 @@
-`package plan --emit-easyblock` (and the `emit_easyblock` MCP argument) works with the closure writer that `--easyconfigs` always selects: the root package gets its easyblock skeleton, companions keep the `missing-easyblock` residual. It used to be rejected outright.

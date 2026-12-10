@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.11.1 - 2026-12-10
+
+### Fixed
+
+- A conda-forge plan now names what the recipe's build script does beyond configure, build and install. `build.sh` (or `build.bat`, or an inline `build: script:`) steps that run helpers from the recipe directory, remove, move or copy files, apply patches or edit sources with `sed -i` become a `build-script:<file>` judgment residual, first five steps plus a count. A source unpacked to `subprojects/<name>` whose local `subprojects/<name>.wrap` declares `diff_files`, `patch_directory` or another `directory` raises `meson-wrap-overlay:<name>`, since Meson neither applies those to a populated directory nor fetches under `--wrap-mode=nodownload`.
+- `package bump` no longer keeps a checksum dict keyed by the old wheel when it moves Python: keys built from `cp%(pymajver)s%(pyminver)s` move to the new tag with an empty digest and a blocking `python-wheel-checksum` residual, and `--fetch-checksums` writes the new digest from the index `#sha256=` link or the downloaded wheel.
+- `package plan --emit-easyblock` (and the `emit_easyblock` MCP argument) works with the closure writer that `--easyconfigs` always selects: the root package gets its easyblock skeleton, companions keep the `missing-easyblock` residual. It used to be rejected outright.
+- `package plan` source discovery names foreign recipes under a root without its own package config through the plan's alias table, falls back to a conda-forge `lib<name>` recipe, and gives such companions the same name-mapping policy, so `--conda-source` finds `libmetatomic-torch-feedstock` for `metatomic-torch`.
+- `recipe lint` warns with `EB_RUST_LINKER_RPATH` when Rust is built under a non-Cargo easyblock without `-C linker`, and an easyconfig generated from a conda recipe with `compiler('rust')` under such an easyblock now sets `RUSTFLAGS='-C linker=gcc'`, so Cargo links through EasyBuild's RPATH wrapper and the RPATH sanity check passes.
+- conda-forge `{{ compiler('rust') }}` becomes a build dependency on `Rust` instead of being dropped with the C and C++ compiler macros.
+- conda-forge install tests (`test -f/-d ${PREFIX}/...` in `test: commands:` or rattler-build `tests: - script:`, and rattler-build `package_contents`) become `sanity_check_paths` in the emitted easyconfig, skipping Windows- and macOS-only lines; a package config still wins. A conda-forge or Spack plan left with EasyBuild's `bin`/`lib` default sanity check now carries a `sanity:default-bin-lib` residual instead of failing on the build host.
+
+
 ## 0.11.0 - 2026-12-08
 
 ### Fixed
