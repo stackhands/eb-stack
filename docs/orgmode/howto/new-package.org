@@ -340,6 +340,17 @@ Resolution for each hole is robot-first, then:
    ~GCCcore~ member of the target hierarchy, not the composite parent);
 3. exactly one compatible conda-forge or Spack recipe under foreign roots.
 
+Foreign recipes are named for lookup the way the plan names its
+dependencies. A root's own ~package_config~ layers apply first. A root that
+has none, such as a ~--conda-source~ directory, uses the alias table of the
+plan's ~--package-config~ layers: with ~libmetatomic-torch = "metatomic-torch"~
+in ~examples/packages/common.toml~, ~libmetatomic-torch-feedstock~ answers the
+~metatomic-torch~ hole. When nothing answers to the name itself, a
+conda-forge ~lib<name>~ recipe (~libquill~ for ~quill~) is taken and planned
+under the name the hole asked for. A companion planned from such a root gets
+the same aliases, virtuals, and solve exclusions for its own dependencies, so
+~libtorch~ in ~libmetatensor-torch~ becomes ~PyTorch~.
+
 Ambiguous or incompatible providers fail with typed errors and candidate
 evidence. Catalog entries remain optional ordered overrides.
 

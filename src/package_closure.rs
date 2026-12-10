@@ -335,11 +335,18 @@ pub fn plan_package_closure_with_options(
     let tree = crate::eb_parse::parse_easyconfig_trees(&roots)
         .map_err(|error| PackageWorkflowError::Robot(error.to_string()))?;
 
-    let source_index = PackageSourceIndex::build_with_easybuild_candidates(
+    let mut source_index = PackageSourceIndex::build_with_easybuild_candidates(
         source_roots,
         &tree.candidates,
         &request.easyconfig_roots,
     )?;
+    // The root's name-mapping policy (`common.toml` aliases) names the
+    // foreign recipes its holes are looked up against, and maps the
+    // dependencies of a companion that brings no package config of its own.
+    let name_policy = PackageConfigLayer::dependency_name_policy(&request.package_layers);
+    if let Some(policy) = &name_policy {
+        source_index.adopt_dependency_name_policy(policy);
+    }
     let target_hierarchy = hierarchy_for_with_tree(&request.toolchain, None, &tree.candidates).ok();
 
     let (plan, sbom) = prepare_new_package_plan(request)?;
@@ -353,6 +360,7 @@ pub fn plan_package_closure_with_options(
         target_hierarchy,
         easyconfig_roots: request.easyconfig_roots.clone(),
         default_stack_policy: request.stack_policy.clone(),
+        name_policy,
     };
 
     let root_path = vec![plan.package.name.clone()];
@@ -659,6 +667,9 @@ struct ClosureState<'a> {
     target_hierarchy: Option<ToolchainHierarchy>,
     easyconfig_roots: Vec<PathBuf>,
     default_stack_policy: StackPolicy,
+    /// Aliases, virtuals and exclusions of the root's package config, for a
+    /// foreign companion that names no package config of its own.
+    name_policy: Option<PackageConfigLayer>,
 }
 
 impl ClosureState<'_> {
@@ -859,6 +870,7 @@ impl ClosureState<'_> {
             &provider,
             &self.easyconfig_roots,
             &self.default_stack_policy,
+            self.name_policy.as_ref(),
         )?;
 
         let mut child_path = path.to_vec();
@@ -989,11 +1001,17 @@ fn prepare_companion_from_provider(
     provider: &PackageSourceProvider,
     easyconfig_roots: &[PathBuf],
     default_stack_policy: &StackPolicy,
+    name_policy: Option<&PackageConfigLayer>,
 ) -> Result<(PreparedCompanion, StackPolicy), PackageClosureError> {
     match provider.provider {
         CatalogProviderKind::Foreign => {
-            let companion_request =
+            let mut companion_request =
                 foreign_request_from_provider(provider, easyconfig_roots, default_stack_policy)?;
+            if provider.package_config.is_empty() {
+                companion_request
+                    .package_layers
+                    .extend(name_policy.cloned());
+            }
             let (mut companion_plan, companion_sbom) =
                 prepare_new_package_plan(&companion_request)?;
             companion_plan.package.name.clone_from(&provider.name);
