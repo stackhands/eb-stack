@@ -7,6 +7,7 @@ use crate::build_order::{module_name, ModuleKey};
 use crate::dep_filter::FilterDeps;
 use crate::domain::{Candidate, Toolchain};
 use crate::hierarchy::{is_system_toolchain, known_hierarchy};
+use crate::observed_bindings::{render_observed_only, ActionCounts, Bindings, ObservedOnly};
 use crate::osv::ResolvedComponent;
 use crate::rebuild_set::{rebuild_set, RebuildCounts, RebuildQuery, RebuildRow, StackEasystack};
 use crate::registry::RegistryClient;
@@ -20,6 +21,15 @@ use std::collections::BTreeSet;
 /// `not-reachable`, or `unclassified` when the built-in names do not include
 /// the component. `component-reach` reads no site file.
 pub const COMPONENT_REACH_SCHEMA_VERSION: u32 = 2;
+
+/// Schema of [`ReachDocument`] and [`CveReachDocument`] when `--bindings`
+/// was given.
+///
+/// Version 3 adds `observed`, `action`, and `action_reason` to each closure
+/// row, and `action_counts` and `observed_only` to the document. A run
+/// without `--bindings` writes [`COMPONENT_REACH_SCHEMA_VERSION`] and none of
+/// these fields, so its output does not change.
+pub const COMPONENT_REACH_BINDINGS_SCHEMA_VERSION: u32 = 3;
 
 /// One run. `version_req` is an exact version, `*`, or a requirement.
 pub struct ReachQuery<'a> {
@@ -119,6 +129,32 @@ pub struct ReachDocument {
     pub closure_unresolved: Vec<String>,
     /// Compat-layer hits and closure notes.
     pub notes: Vec<String>,
+    /// Closure rows per action. Set only when `--bindings` was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_counts: Option<ActionCounts>,
+    /// Installed trees that bind to a changed module and no closure row
+    /// declares. Set only when `--bindings` was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_only: Option<Vec<ObservedOnly>>,
+}
+
+impl ReachDocument {
+    /// Join the closure with what installed trees bind to.
+    ///
+    /// Sets `observed`, `action`, and `action_reason` on the closure rows,
+    /// fills `action_counts` and `observed_only`, appends the scan's notes,
+    /// and moves the document to [`COMPONENT_REACH_BINDINGS_SCHEMA_VERSION`].
+    pub fn apply_bindings(&mut self, bindings: &Bindings) {
+        let applied = bindings.apply(&mut self.closure_rows);
+        for note in applied.notes {
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+        self.action_counts = Some(applied.action_counts);
+        self.observed_only = Some(applied.observed_only);
+        self.schema_version = COMPONENT_REACH_BINDINGS_SCHEMA_VERSION;
+    }
 }
 
 /// Find carriers in one toolchain generation.
@@ -245,6 +281,8 @@ pub fn component_reach(query: &ReachQuery<'_>) -> ReachDocument {
         missing,
         closure_unresolved,
         notes,
+        action_counts: None,
+        observed_only: None,
     }
 }
 
@@ -296,16 +334,46 @@ pub fn render_markdown(document: &ReachDocument) -> String {
             row.easyconfig, row.module, row.role, row.version
         ));
     }
-    out.push_str("\n| Changed easyconfig | Dependent | Edge kind | Class | Reason |\n|---|---|---|---|---|\n");
-    for row in &document.closure_rows {
+    if let Some(actions) = &document.action_counts {
         out.push_str(&format!(
-            "| `{}` | `{}` | {} | {} | {} |\n",
-            row.changed,
-            row.dependent,
-            row.edge_kind,
-            row.class,
-            row.reason.replace('|', "\\|")
+            "\nJoined with the installed files: {} switch, {} rebuild, {} reload, {} review, {} none. \
+             `Class` and `Reason` are the declared graph. `Observed`, `Action`, and `Action reason` \
+             come from `--bindings`.\n",
+            actions.switch, actions.rebuild, actions.reload, actions.review, actions.none
         ));
+        out.push_str("\n| Changed easyconfig | Dependent | Edge kind | Class | Reason | Observed | Action | Action reason |\n|---|---|---|---|---|---|---|---|\n");
+        for row in &document.closure_rows {
+            out.push_str(&format!(
+                "| `{}` | `{}` | {} | {} | {} | {} | {} | {} |\n",
+                row.changed,
+                row.dependent,
+                row.edge_kind,
+                row.class,
+                row.reason.replace('|', "\\|"),
+                row.observed.as_deref().unwrap_or("-"),
+                row.action.as_deref().unwrap_or("-"),
+                row.action_reason
+                    .as_deref()
+                    .unwrap_or("")
+                    .replace('|', "\\|")
+            ));
+        }
+    } else {
+        out.push_str("\n| Changed easyconfig | Dependent | Edge kind | Class | Reason |\n|---|---|---|---|---|\n");
+        for row in &document.closure_rows {
+            out.push_str(&format!(
+                "| `{}` | `{}` | {} | {} | {} |\n",
+                row.changed,
+                row.dependent,
+                row.edge_kind,
+                row.class,
+                row.reason.replace('|', "\\|")
+            ));
+        }
+    }
+    if let Some(items) = &document.observed_only {
+        out.push('\n');
+        out.push_str(&render_observed_only(items));
     }
     out
 }
@@ -419,6 +487,16 @@ pub fn cve_reach(
         results,
         notes: notes.to_vec(),
         unresolved: listed,
+    }
+}
+
+impl CveReachDocument {
+    /// Join every package's closure with what installed trees bind to.
+    pub fn apply_bindings(&mut self, bindings: &Bindings) {
+        for result in &mut self.results {
+            result.apply_bindings(bindings);
+        }
+        self.schema_version = COMPONENT_REACH_BINDINGS_SCHEMA_VERSION;
     }
 }
 

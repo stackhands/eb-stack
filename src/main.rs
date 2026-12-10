@@ -376,6 +376,17 @@ struct RebuildSetArgs {
     /// another library is a false must-rebuild.
     #[arg(long)]
     check_static: bool,
+    /// JSON of `eb-local consumers NAME/VERSION --json`. Repeatable.
+    ///
+    /// Joins the declared closure with what the installed files bind to.
+    /// Each row of the document's module gains `observed` (`through-forwarder`,
+    /// `bound-to-base`, `bound-to-local`, `follows-name`, `declared-only`, or
+    /// `not-installed`), `action` (`switch`, `rebuild`, `reload`, `review`, or
+    /// `none`), and `action_reason`. `class` and `reason` do not change.
+    /// Consumers the files show and the closure does not name go to
+    /// `observed_only`. A file that is not that document is refused.
+    #[arg(long = "bindings")]
+    bindings: Vec<PathBuf>,
     /// Output directory: `rebuild-set.json`, `rebuild-set.md`, `rebuilds/`.
     ///
     /// With `--findings`, also `findings.json`, `findings.md`, `findings.csv`,
@@ -424,6 +435,17 @@ struct ComponentReachArgs {
     /// Dependencies to drop before the closure, EasyBuild `--filter-deps`.
     #[arg(long, value_delimiter = ',')]
     filter_deps: Vec<String>,
+    /// JSON of `eb-local consumers NAME/VERSION --json`. Repeatable.
+    ///
+    /// Joins the declared closure with what the installed files bind to.
+    /// Each row of the document's module gains `observed` (`through-forwarder`,
+    /// `bound-to-base`, `bound-to-local`, `follows-name`, `declared-only`, or
+    /// `not-installed`), `action` (`switch`, `rebuild`, `reload`, `review`, or
+    /// `none`), and `action_reason`. `class` and `reason` do not change.
+    /// Consumers the files show and the closure does not name go to
+    /// `observed_only`. A file that is not that document is refused.
+    #[arg(long = "bindings")]
+    bindings: Vec<PathBuf>,
     /// Timestamp to record (RFC 3339); defaults to now, in UTC.
     #[arg(long)]
     generated_at: Option<String>,
@@ -3059,6 +3081,7 @@ fn run_rebuild_set(args: RebuildSetArgs) -> Result<()> {
             generated_at: args.generated_at,
             prefix: args.prefix,
             check_static: args.check_static,
+            bindings: args.bindings,
             out_dir: args.out_dir,
         })?;
     println!("{}", report.summary());
@@ -3079,6 +3102,7 @@ fn run_component_reach(args: ComponentReachArgs) -> Result<()> {
             easystack_urls: args.easystack_urls,
             compat_layer: args.compat_layer,
             filter_deps: args.filter_deps,
+            bindings: args.bindings,
             generated_at: args.generated_at,
             out_dir: args.out_dir,
             osv_cache: args.osv_cache,

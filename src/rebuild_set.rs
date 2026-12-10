@@ -240,9 +240,11 @@ impl RebuildDocument {
     /// moves the document to [`REBUILD_SET_BINDINGS_SCHEMA_VERSION`].
     pub fn apply_bindings(&mut self, bindings: &Bindings) {
         let applied = bindings.apply(&mut self.rows);
-        self.notes.extend(applied.notes);
-        self.notes.sort();
-        self.notes.dedup();
+        for note in applied.notes {
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
         self.action_counts = Some(applied.action_counts);
         self.observed_only = Some(applied.observed_only);
         self.schema_version = REBUILD_SET_BINDINGS_SCHEMA_VERSION;
