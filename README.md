@@ -511,6 +511,13 @@ of the current history. A new append still requires the exact current head.
 Head signature trust is checked through `ledger verify`; the expected-head
 argument is an optimistic history check.
 
+## Lesson
+
+The [stackhands lesson](https://supersurf.rgoswami.me/stackhands/) runs `eb-stack` on a production cluster. Each step shows the command, the output it printed, and the EasyBuild, EESSI and Slurm commands that do the same job by hand. Its [reference page](https://supersurf.rgoswami.me/stackhands/reference.html) maps every command to an episode.
+
+- [Planning and pipelining a stack](https://supersurf.rgoswami.me/stackhands/04-planning-and-pipelining-a-stack.html)
+- [From scratch: adding eOn and a variant to an EESSI stack](https://supersurf.rgoswami.me/stackhands/07-from-scratch-eon.html)
+
 <!-- stackhands:begin -->
 ## Part of stackhands
 
