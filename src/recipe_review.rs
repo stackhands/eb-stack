@@ -1261,14 +1261,14 @@ mod tests {
             &query("1.3.1", "", "GCCcore", "14.2.0"),
         )
         .is_none());
-        // `zlib-ng-2.0.eb` reads as `zlib-` + version `ng` + `-2.0`: the any-version,
-        // no-requirement pattern the framework ends with accepts it.
+        // `zlib-ng-2.0.eb` reads as `zlib-` + version `ng` + `-2.0`: with an empty
+        // versionsuffix the any-version `\S*` criterion (iii) accepts it.
         let found = select_related(
             cands(&["z/zlib/zlib-ng-2.0.eb"]),
             &query("1.3.1", "", "GCCcore", "14.2.0"),
         )
         .unwrap();
-        assert_eq!((found.version_match, found.criterion), ("any", "vi"));
+        assert_eq!((found.version_match, found.criterion), ("any", "iii"));
     }
 
     #[test]
