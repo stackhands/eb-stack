@@ -4057,6 +4057,7 @@ fn every_cli_subcommand_has_an_mcp_tool() {
         ("eb_recipe_hierarchy", &["recipe", "hierarchy"]),
         ("eb_recipe_check", &["recipe", "check"]),
         ("eb_recipe_lint", &["recipe", "lint"]),
+        ("eb_recipe_review", &["recipe", "review"]),
         ("eb_recipe_format", &["recipe", "format"]),
         ("eb_stack_solve", &["stack", "solve"]),
         ("eb_stack_sbom", &["stack", "sbom"]),
