@@ -454,7 +454,8 @@ check-contrib pycodestyle codes themselves, and it also runs
 `eb --check-contrib` and merges the findings when `eb` is installed. `EB_STACK_EB`
 names the `eb` to run, and `EB_STACK_EB=none` skips that check with the
 report saying why, which keeps a lint deterministic on a host whose `eb`
-would judge a recipe the local checks accept. `eb_recipe_grep`
+would judge a recipe the local checks accept. An empty `EB_STACK_EB` counts as
+unset. `eb_recipe_grep`
 searches the workspace.
 
 ## Skills

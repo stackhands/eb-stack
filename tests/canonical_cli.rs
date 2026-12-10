@@ -664,3 +664,32 @@ fn recipe_check_file_roots_match_directories_and_preserve_later_precedence() {
         assert_eq!(reversed.stdout, directory.stdout);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn recipe_lint_treats_an_empty_eb_stack_eb_as_unset() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let binary = env!("CARGO_BIN_EXE_eb-stack");
+    let temp = tempfile::tempdir().expect("tempdir");
+    let bin = temp.path().join("bin");
+    std::fs::create_dir(&bin).expect("bin dir");
+    let fake = bin.join("eb");
+    std::fs::write(&fake, "#!/bin/sh\nexit 0\n").expect("fake eb");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let recipe = temp.path().join("plain.eb");
+    std::fs::write(
+        &recipe,
+        "easyblock = 'Bundle'\nname = 'plain'\nversion = '1.0'\nhomepage = 'https://example.invalid/plain'\ndescription = 'synthetic'\ntoolchain = SYSTEM\n",
+    )
+    .expect("write recipe");
+    let output = Command::new(binary)
+        .env("EB_STACK_EB", "")
+        .env("PATH", &bin)
+        .args(["recipe", "lint", recipe.to_str().expect("utf8 path")])
+        .output()
+        .expect("recipe lint");
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    let body: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
+    assert_eq!(body["check_contrib"]["ran"], true, "{body}");
+}

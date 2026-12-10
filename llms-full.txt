@@ -9764,8 +9764,9 @@ and not flagged. When `eb` is on `PATH`, the command also runs
 `eb --check-contrib` and merges those findings (`origin` is
 `eb --check-contrib`). `EB_STACK_EB` names the `eb` to run instead, and
 `EB_STACK_EB=none` skips the check, which keeps a lint deterministic on a
-host whose `eb` would judge a recipe the local checks accept; the report
-says the check was skipped and why. A missing `eb` is reported in
+host whose `eb` would judge a recipe the local checks accept. An empty
+`EB_STACK_EB` counts as unset, here and wherever else eb-stack runs `eb`.
+The report says the check was skipped and why. A missing `eb` is reported in
 `check_contrib` and does not by itself fail the command. Error-severity findings do; warnings do not. `recipe format` only wraps mechanical E501 lines; the other codes stay in
 `remaining`.
 
