@@ -653,7 +653,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_component_reach",
-            "List every easyconfig in one toolchain generation that carries a component, directly or as a bundle component, extension, Cargo crate, or Python wheel, and return the reverse-dependency closure. Pass component plus version, a purl, or a cve id resolved through OSV. easystack_url entries must be https. The result is the same document component-reach writes.",
+            "List every easyconfig in one toolchain generation that carries a component, directly or as a bundle component, extension, Cargo crate, or Python wheel, and return the reverse-dependency closure. Pass component plus version, a purl, or a cve id resolved through OSV. easystack_url entries must be https. bindings are eb-local consumers --json files; each adds observed, action, and action_reason to the closure rows of its module, plus action_counts and observed_only. The result is the same document component-reach writes.",
             &[("generation", "string"), ("easyconfigs", "array_min1")],
             &[
                 ("component", "string"),
@@ -665,6 +665,7 @@ fn tool_catalog() -> Vec<Value> {
                 ("easystack_url", "array"),
                 ("compat_layer", "string"),
                 ("filter_deps", "array"),
+                ("bindings", "array"),
                 ("generated_at", "string"),
                 ("out_dir", "string"),
                 ("osv_cache", "string"),
@@ -743,7 +744,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_rebuild_set",
-            "Classify the installed reverse dependents of easyconfigs patched in place. With findings, also write a backport list and fix-cost.json, fix-cost.tsv, and fix-cost.md: per finding, the cost of a version bump and of an in-place patch, a recommended route, and the fraction of the stack each strategy rebuilds. reachability is a site file of name-to-class lines and requires findings.",
+            "Classify the installed reverse dependents of easyconfigs patched in place. With findings, also write a backport list and fix-cost.json, fix-cost.tsv, and fix-cost.md: per finding, the cost of a version bump and of an in-place patch, a recommended route, and the fraction of the stack each strategy rebuilds. reachability is a site file of name-to-class lines and requires findings. bindings are eb-local consumers --json files; each adds observed, action, and action_reason to the rows of its module, plus action_counts and observed_only, and the result carries action_counts and the observed_only count.",
             &[
                 ("changed", "array"),
                 ("easystack", "array"),
@@ -762,6 +763,7 @@ fn tool_catalog() -> Vec<Value> {
                 ("generated_at", "string"),
                 ("prefix", "string"),
                 ("check_static", "boolean"),
+                ("bindings", "array"),
                 ("out_dir", "string"),
             ],
         ),
@@ -4310,11 +4312,12 @@ fn rebuild_set_tool(arguments: &Value) -> Result<Value, String> {
         generated_at: optional_string(arguments, "generated_at"),
         prefix: optional_path(arguments, "prefix"),
         check_static: optional_bool(arguments, "check_static"),
+        bindings: optional_paths(arguments, "bindings")?,
         out_dir: optional_path(arguments, "out_dir")
             .unwrap_or_else(|| PathBuf::from("rebuild-set")),
     })
     .map_err(|error| error.to_string())?;
-    Ok(json!({
+    let mut body = json!({
         "changed": report.changed,
         "rows": report.rows,
         "must_rebuild": report.must_rebuild,
@@ -4325,7 +4328,12 @@ fn rebuild_set_tool(arguments: &Value) -> Result<Value, String> {
         "skipped_easyconfigs": report.skipped_easyconfigs,
         "out": report.out_dir,
         "summary": report.summary(),
-    }))
+    });
+    if let (Some(counts), Some(object)) = (&report.action_counts, body.as_object_mut()) {
+        object.insert("action_counts".to_string(), json!(counts));
+        object.insert("observed_only".to_string(), json!(report.observed_only));
+    }
+    Ok(body)
 }
 
 fn component_reach_tool(arguments: &Value) -> Result<Value, String> {
@@ -4342,6 +4350,7 @@ fn component_reach_tool(arguments: &Value) -> Result<Value, String> {
             easystack_urls: string_array(arguments, "easystack_url")?,
             compat_layer: optional_path(arguments, "compat_layer"),
             filter_deps: filter_dep_specs(arguments)?,
+            bindings: optional_paths(arguments, "bindings")?,
             generated_at: optional_string(arguments, "generated_at"),
             out_dir: optional_path(arguments, "out_dir")
                 .unwrap_or_else(|| PathBuf::from("component-reach")),

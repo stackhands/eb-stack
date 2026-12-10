@@ -64,6 +64,7 @@ mod patch_apply;
 pub mod merge_order;
 pub mod miner;
 pub mod modulerc;
+pub mod observed_bindings;
 pub mod oom_profile;
 pub mod osv;
 mod osv_git;

@@ -1779,6 +1779,9 @@ Medium,\"GHSA-a,b\",\"py \"\"x\"\"\",2.0,2.1,not-fixed,PyApp/1.0-GCCcore-15.2.0\
             class: class.to_string(),
             reason: String::new(),
             eb_version: None,
+            observed: None,
+            action: None,
+            action_reason: None,
         }
     }
 
@@ -1801,6 +1804,8 @@ Medium,\"GHSA-a,b\",\"py \"\"x\"\"\",2.0,2.1,not-fixed,PyApp/1.0-GCCcore-15.2.0\
             },
             rows,
             reach: BTreeMap::new(),
+            action_counts: None,
+            observed_only: None,
         }
     }
 

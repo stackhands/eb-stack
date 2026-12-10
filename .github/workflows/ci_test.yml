@@ -231,6 +231,7 @@ jobs:
             --test llms_txt \
             --test mcp_registry \
             --test mcp_stdio \
+            --test observed_bindings_cli \
             --test module_tree_dump_script \
             --test oom_profile \
             --test optimisation_criteria \

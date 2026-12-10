@@ -41,6 +41,7 @@ use crate::domain::Candidate;
 use crate::easystack::parse_easystack_entries;
 use crate::eb_easyblock::encode_class_name;
 use crate::eb_parse::merge_candidates_with_precedence;
+use crate::observed_bindings::{render_observed_only, ActionCounts, Bindings, ObservedOnly};
 use crate::pr_overlap::{eb_version_of, EasyblockCatalog};
 use crate::version::cmp_version;
 use serde::Serialize;
@@ -51,6 +52,14 @@ use thiserror::Error;
 ///
 /// Version 5 adds `reach`, the class of each patched easyconfig.
 pub const REBUILD_SET_SCHEMA_VERSION: u32 = 5;
+
+/// Schema of [`RebuildDocument`] when `--bindings` was given.
+///
+/// Version 6 adds `observed`, `action`, and `action_reason` to each row,
+/// `action_counts`, and `observed_only`. A run without `--bindings` writes
+/// [`REBUILD_SET_SCHEMA_VERSION`] and none of these fields, so its output
+/// does not change.
+pub const REBUILD_SET_BINDINGS_SCHEMA_VERSION: u32 = 6;
 
 /// Class for a runtime dependency, direct or through other runtime dependencies.
 pub const CLASS_NO_REBUILD: &str = "no-rebuild";
@@ -146,6 +155,20 @@ pub struct RebuildRow {
     /// the dependent. Omitted when no easystack filename carried one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eb_version: Option<String>,
+    /// What the installed files show: `through-forwarder`, `bound-to-base`,
+    /// `bound-to-local`, `follows-name`, `declared-only`, or `not-installed`.
+    /// Set only when `--bindings` was given and a file covers the changed
+    /// module. The patched easyconfig's own row has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<String>,
+    /// What to do about the row given [`Self::observed`]: `switch`,
+    /// `rebuild`, `reload`, `review`, or `none`. `class` and `reason` stay as
+    /// the declared graph set them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// Why [`Self::action`] was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_reason: Option<String>,
 }
 
 /// How many rows fell in each class.
@@ -200,6 +223,32 @@ pub struct RebuildDocument {
     /// `changed` lists every patched easyconfig that put it there. The other
     /// classes stay one row per edge.
     pub rows: Vec<RebuildRow>,
+    /// Rows per action. Set only when `--bindings` was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_counts: Option<ActionCounts>,
+    /// Installed trees that bind to a changed module and no closure row
+    /// declares. Set only when `--bindings` was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_only: Option<Vec<ObservedOnly>>,
+}
+
+impl RebuildDocument {
+    /// Join the closure with what installed trees bind to.
+    ///
+    /// Sets `observed`, `action`, and `action_reason` on the rows, fills
+    /// `action_counts` and `observed_only`, appends the scan's notes, and
+    /// moves the document to [`REBUILD_SET_BINDINGS_SCHEMA_VERSION`].
+    pub fn apply_bindings(&mut self, bindings: &Bindings) {
+        let applied = bindings.apply(&mut self.rows);
+        for note in applied.notes {
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+        self.action_counts = Some(applied.action_counts);
+        self.observed_only = Some(applied.observed_only);
+        self.schema_version = REBUILD_SET_BINDINGS_SCHEMA_VERSION;
+    }
 }
 
 /// A class `must-rebuild` easystack, one EasyBuild version per file.
@@ -344,6 +393,8 @@ pub fn rebuild_set(query: &RebuildQuery) -> Result<RebuildDocument, RebuildError
         notes: notes.into_iter().collect(),
         counts,
         rows,
+        action_counts: None,
+        observed_only: None,
     })
 }
 
@@ -395,17 +446,47 @@ pub fn render_markdown(document: &RebuildDocument) -> String {
         }
         out.push('\n');
     }
-    out.push_str("| Changed easyconfig | Dependent | Edge kind | Class | Reason |\n");
-    out.push_str("|---|---|---|---|---|\n");
-    for row in &document.rows {
+    if let Some(actions) = &document.action_counts {
         out.push_str(&format!(
-            "| `{}` | `{}` | {} | {} | {} |\n",
-            row.changed,
-            row.dependent,
-            row.edge_kind,
-            row.class,
-            escape_cell(&row.reason),
+            "Joined with the installed files: {} switch, {} rebuild, {} reload, {} review, {} none. \
+             `Class` and `Reason` are the declared graph. `Observed`, `Action`, and `Action reason` \
+             come from `--bindings`.\n\n",
+            actions.switch, actions.rebuild, actions.reload, actions.review, actions.none
         ));
+        out.push_str(
+            "| Changed easyconfig | Dependent | Edge kind | Class | Reason | Observed | Action | Action reason |\n",
+        );
+        out.push_str("|---|---|---|---|---|---|---|---|\n");
+        for row in &document.rows {
+            out.push_str(&format!(
+                "| `{}` | `{}` | {} | {} | {} | {} | {} | {} |\n",
+                row.changed,
+                row.dependent,
+                row.edge_kind,
+                row.class,
+                escape_cell(&row.reason),
+                row.observed.as_deref().unwrap_or("-"),
+                row.action.as_deref().unwrap_or("-"),
+                escape_cell(row.action_reason.as_deref().unwrap_or("")),
+            ));
+        }
+    } else {
+        out.push_str("| Changed easyconfig | Dependent | Edge kind | Class | Reason |\n");
+        out.push_str("|---|---|---|---|---|\n");
+        for row in &document.rows {
+            out.push_str(&format!(
+                "| `{}` | `{}` | {} | {} | {} |\n",
+                row.changed,
+                row.dependent,
+                row.edge_kind,
+                row.class,
+                escape_cell(&row.reason),
+            ));
+        }
+    }
+    if let Some(items) = &document.observed_only {
+        out.push('\n');
+        out.push_str(&render_observed_only(items));
     }
     if document.symbols_checked {
         out.push_str(
@@ -726,6 +807,9 @@ fn classify_one(
         class: CLASS_MUST_REBUILD.to_string(),
         reason: "patched easyconfig".to_string(),
         eb_version: eb_version.clone(),
+        observed: None,
+        action: None,
+        action_reason: None,
     }];
     let mut dependents: Vec<_> = states.into_iter().collect();
     dependents.sort_by(|left, right| left.0.cmp(&right.0));
@@ -768,6 +852,9 @@ fn classify_one(
             class: class.to_string(),
             reason,
             eb_version: version,
+            observed: None,
+            action: None,
+            action_reason: None,
         });
     }
     rows
@@ -851,6 +938,9 @@ fn merge_review(mut group: Vec<RebuildRow>) -> RebuildRow {
         class: CLASS_REVIEW.to_string(),
         reason,
         eb_version: newest_version(&versions),
+        observed: None,
+        action: None,
+        action_reason: None,
     }
 }
 

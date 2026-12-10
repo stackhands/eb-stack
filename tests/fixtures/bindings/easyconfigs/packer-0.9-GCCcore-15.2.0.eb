@@ -1,0 +1,4 @@
+name = 'packer'
+version = '0.9'
+toolchain = {'name': 'GCCcore', 'version': '15.2.0'}
+builddependencies = [('libfoo', '2.1')]
