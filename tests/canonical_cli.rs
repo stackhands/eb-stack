@@ -430,9 +430,11 @@ fn package_bump_cli_writes_an_sbom_resolvo_bundle() {
 }
 
 /// An overlay that is not a full robot has to name the missing package and
-/// the flag that supplies an upstream easyconfigs tree.
+/// the flag that supplies an upstream easyconfigs tree. The eOn recipe's
+/// `compiler('rust')` is a build dependency on Rust, which neither fixture
+/// tree carries, so Rust is the first hole named.
 #[test]
-fn overlay_plan_without_cmake_names_an_upstream_easyconfigs_tree() {
+fn overlay_plan_without_build_tools_names_an_upstream_easyconfigs_tree() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let output = tempfile::tempdir().expect("tempdir");
     let result = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
@@ -464,7 +466,7 @@ fn overlay_plan_without_cmake_names_an_upstream_easyconfigs_tree() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert!(!result.status.success(), "{err}");
-    assert!(err.contains("no package source for CMake"), "{err}");
+    assert!(err.contains("no package source for Rust"), "{err}");
     assert!(err.contains("--easyconfigs"), "{err}");
     assert!(err.contains("scripts/fetch-upstream-trees.sh"), "{err}");
     assert!(err.contains("fixtures/eon_core_rgpot/easyconfigs"), "{err}");

@@ -740,6 +740,12 @@ source spans, dependency roles, conda selectors, Spack `when=` conditions,
 variants, conflicts, requirements, and static build flags. Dynamic foreign
 logic becomes a residual rather than an invented fact.
 
+conda-forge compiler macros for C, C++ and Fortran (`{{ compiler('c') }}`,
+`{{ stdlib('c') }}`) are dropped, because the EasyBuild toolchain supplies
+those compilers. `{{ compiler('rust') }}` is kept as a build dependency on
+`Rust`: a Rust core behind CMake, as in metatensor, needs it, and the
+toolchain does not provide it.
+
 Spack input is parsed as Python syntax but never imported or executed. Literal
 collections and bounded loops are evaluated statically, so data-driven
 `variant()` and `depends_on()` declarations behave like direct calls. A call

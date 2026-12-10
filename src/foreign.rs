@@ -5,7 +5,8 @@
 //! Supports classic `meta.yaml` (conda-build) and v1 `recipe.yaml` (rattler-build):
 //! - expands a **restricted** Jinja subset: `{% set x = "..." %}`, `context:` scalars,
 //!   `${{ var }}` / `{{ var }}` / `{{ var|lower }}` (no filters beyond lower, no
-//!   `compiler()` evaluation — those lines are dropped as build-tool noise);
+//!   `compiler()` evaluation — those lines are dropped as build-tool noise,
+//!   except `compiler('rust')`, which becomes a build requirement on `Rust`);
 //! - parses multi-entry `source:` lists and single mapping sources;
 //! - walks `requirements.{build,host,run}` list items, including selector-wrapped
 //!   maps (`- if: ... then: ...`) by taking the first string leaf.
@@ -936,6 +937,18 @@ fn expand_conda_templates(text: &str) -> (String, Vec<String>, Vec<ForeignResidu
         notes.push(format!(
             "removed {control_count} unevaluated Jinja control statement(s); branch contents preserved"
         ));
+    }
+
+    // The C, C++ and Fortran compilers come with the EasyBuild toolchain, so
+    // their macros are build-tool noise. Rust does not: `compiler('rust')` is
+    // a real build requirement (metatensor's Rust core behind CMake), and it
+    // becomes the EasyBuild `Rust` package instead of disappearing.
+    let rust_compiler_re =
+        static_regex!(r#"(?:\$\{\{|\{\{)\s*compiler\(\s*['"]rust['"]\s*\)\s*\}\}"#);
+    let rust_compiler_count = rust_compiler_re.find_iter(&out).count();
+    if rust_compiler_count > 0 {
+        out = rust_compiler_re.replace_all(&out, "Rust").to_string();
+        notes.push("mapped conda compiler('rust') to the build requirement Rust".into());
     }
 
     let pure_macro_requirement_re =
@@ -2362,6 +2375,54 @@ about:
             "compiler macros skipped: {names:?}"
         );
         assert_eq!(r.homepage.as_deref(), Some("https://eondocs.org/"));
+    }
+
+    #[test]
+    fn conda_rust_compiler_is_a_build_requirement_on_rust() {
+        let recipe = r#"{% set version = "0.2.7" %}
+
+package:
+  name: libmetatensor
+  version: {{ version }}
+
+source:
+  url: https://example.invalid/metatensor-core-cxx-{{ version }}.tar.gz
+  sha256: 42e33e60067e2d62b70f4b44ee0e1601049decd80f5c5673739bb426d2ebcd31
+
+requirements:
+  build:
+    - {{ compiler('c') }}  # [unix]
+    - {{ compiler('cxx') }}
+    - {{ compiler('rust') }}
+    - {{ stdlib("c") }}
+    - cmake
+"#;
+        let r = parse_conda_forge(recipe).expect("conda");
+        let rust: Vec<_> = r
+            .dependencies
+            .iter()
+            .filter(|dep| dep.name == "Rust")
+            .collect();
+        assert_eq!(rust.len(), 1, "{:?}", r.dependencies);
+        assert_eq!(rust[0].role, "build");
+        let names: Vec<_> = r.dependencies.iter().map(|d| d.name.as_str()).collect();
+        assert!(names.contains(&"cmake"), "{names:?}");
+        assert!(
+            !names
+                .iter()
+                .any(|name| name.contains("compiler") || name.contains("stdlib")),
+            "C/C++ compiler and stdlib macros stay dropped: {names:?}"
+        );
+
+        let rattler = recipe
+            .replace("{{ compiler('rust') }}", "${{ compiler(\"rust\") }}")
+            .replace("{{ version }}", "0.2.7");
+        let r = parse_conda_forge(&rattler).expect("rattler");
+        assert!(
+            r.dependencies.iter().any(|dep| dep.name == "Rust"),
+            "{:?}",
+            r.dependencies
+        );
     }
 
     #[test]
