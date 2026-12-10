@@ -71,7 +71,7 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~ledger head~ | Sign a ledger's current head and the tile log's checkpoint, for a published anchor |
 | ~ledger tiles~ | Write the tile log beside a ledger, or bring it up to date |
 | ~ledger find~ | Find records by ~field=value~ keys through the tile log's sidecars, each proven in the checkpoint |
-| ~ledger show~ | List ledger records newest first, for one module or software name |
+| ~ledger show~ | List ledger records newest first, for one module or software name, or say what provided a module at a time |
 | ~ledger verify~ | Check that a record is in a signed head, or that one signed head extends another, and that the tile log agrees; with ~--links~, that every link names an earlier record of the same module and target |
 | ~ledger prove~ | Export a standalone RFC 9162 inclusion proof packet for one record against a signed head (consumed by ~eb-local closure verify --ledger-proof~) |
 | ~ledger backfill~ | Append ~finding~ records for software observed at a stated time, from a manifest pinned by its SHA-256 |
@@ -2063,6 +2063,10 @@ eb-stack ledger find \
 
 eb-stack ledger show --log ledger/2026.06.jsonl [--package NAME] [--json]
 
+eb-stack ledger show \
+  --log ledger/2026.06.jsonl --provider MODULE \
+  [--target x86_64/amd/zen4] [--at RFC3339] [--json]
+
 eb-stack ledger verify \
   --log ledger/2026.06.jsonl --public-key KEY.pub \
   --record N --head HEAD.json [--tiles DIR] [--origin ORIGIN] [--links]
@@ -2245,6 +2249,58 @@ depends on the shared file system's lock support. ~show~ prints ~index~,
 first, then ~K of N records~; ~stage~ is empty for a record without one.
 ~--package~ matches a whole module name, or the software
 name before its ~/~. ~--json~ prints the records as a JSON array.
+
+*Provider.* ~show --provider MODULE~ answers what provided a module at a
+time. ~MODULE~ is the full module name. ~--at~ is an RFC 3339 time;
+records with a later ~ts~ are left out, and without ~--at~ every record
+counts. ~--target~ picks the CPU target and is needed only when the
+module has records on several; without it that case is status 2 and the
+message lists the targets. The command reads the log as ~show~ does and
+prints, oldest first, the ~install~, ~rebuild-inplace~, ~rebuild-bump~,
+~retire~, ~unretire~, ~move~, ~remove~, ~forward~, ~unforward~ and
+~correction~ records of the module: ~index~, ~ts~, ~action~, ~stage~,
+~status~, ~location~ and, for a forward, what the location leads to.
+The ~status~ of a record is one of:
+
+| Status | Meaning |
+|-
+| ~effective~ | Stageless or ~finished~, and not voided |
+| ~corrected~ | Voided by a later ~correction~ or ~unforward~ that is stageless or ~finished~ and names it in ~corrects~ |
+| ~started~ | Stage ~started~, and a later record of the same ~action~, ~corrects~ and ~build.run_id~ finished or aborted it |
+| ~open~ | Stage ~started~, and nothing finished or aborted it up to ~--at~ |
+| ~aborted~ | Stage ~aborted~ |
+
+The provider is read from the newest ~effective~ record. An open record
+is never the provider. After the table comes the line ~provider of
+MODULE on TARGET at TIME: STATE LOCATION -> TREE; end condition: TEXT;
+record N id ID (ACTION at TS)~, or ~provider of MODULE: no record~ when
+no record decides it, which is status 0. Each open record follows on a
+line ~open: record N ACTION started at TS and has not finished~. ~STATE~ is
+~installed~ (~install~, a rebuild or ~unretire~), ~moved~, ~retired~,
+~removed~, ~forwarded~ or ~absent~. For a ~forward~, ~TREE~ is
+~build.new_target~ and the end condition is ~build.end_condition~. A
+finished ~unforward~ puts the location back: ~forwarded~ to
+~build.old_target~ when the forward replaced a link, ~installed~ when it
+replaced a directory, and ~absent~ when there was nothing; the end
+condition is the one of the earlier forward that led to the same tree,
+when the log has it. ~--json~ prints one object with ~module~, ~target~,
+~at~, ~chain~ (per record: ~index~, ~id~, ~ts~, ~action~, ~stage~,
+~status~, ~location~, ~old_target~, ~new_target~, ~corrects~,
+~corrected_by~), ~open~ (the indices of open records) and ~provider~
+(~state~, ~location~, ~leads_to~, ~end_condition~, ~index~, ~id~,
+~action~, ~ts~), or ~null~ for ~provider~.
+
+#+begin_src bash
+eb-stack ledger show --log ledger/2026.06.jsonl \
+  --provider PETSc/3.25.0-foss-2026.1 --at 2026-11-05T00:00:00Z
+#+end_src
+
+#+begin_example
+index	ts	action	stage	status	location	leads to
+0	2026-11-03T10:00:00Z	forward	started	started	/project/mygroup/eb-overlay/software/PETSc/3.25.0-foss-2026.1	/project/mygroup/eb-overlay/state/generations/r1/software/PETSc/3.25.0-foss-2026.1
+1	2026-11-03T10:00:05Z	forward	finished	effective	/project/mygroup/eb-overlay/software/PETSc/3.25.0-foss-2026.1	/project/mygroup/eb-overlay/state/generations/r1/software/PETSc/3.25.0-foss-2026.1
+provider of PETSc/3.25.0-foss-2026.1 on x86_64/amd/zen4 at 2026-11-05T00:00:00Z: forwarded /project/mygroup/eb-overlay/software/PETSc/3.25.0-foss-2026.1 -> /project/mygroup/eb-overlay/state/generations/r1/software/PETSc/3.25.0-foss-2026.1; end condition: the base stack carries PETSc 3.25.1; record 1 id 9f2c... (forward at 2026-11-03T10:00:05Z)
+#+end_example
 
 ~verify --record N --head HEAD~ checks HEAD's signature against
 ~--public-key~, computes the inclusion proof of record N from the first
@@ -2617,7 +2673,9 @@ takes ~tiles~. ~eb_ledger_find~ requires ~log~, ~public_key~ and ~keys~
 ~origin~ and ~json~; it returns ~found~ (index and record per hit),
 ~unsigned~, ~checkpoint_size~ and ~checkpoint_root~.
 ~eb_ledger_show~ requires ~log~ and takes ~package~ and ~json~, and returns
-the records. ~eb_ledger_verify~ requires
+the records; with ~provider~ (a full module name) it takes ~target~ and
+~at~ and returns ~module~, ~target~, ~at~, ~chain~, ~open~ and ~provider~
+as ~show --provider --json~ prints them. ~eb_ledger_verify~ requires
 ~log~ and ~public_key~, and either ~record~ (an integer) with ~head~, or
 ~from~ with ~to~, and takes ~tiles~, ~origin~ and ~links~; it returns the
 proof nodes, the tile log's ~tiles_size~ and ~tiles_root~, and ~links~
