@@ -112,7 +112,7 @@ Read the output in this order:
    close the match is. `any` version with criterion `vi` means the reviewer
    compares against an unrelated release; copy the structure of the nearest
    release by hand before trusting the counts. The closest file is first by
-   reverse path sort, so `2.9.13` sorts after `2.15.1`.
+   reverse path sort, so `2.9.13` comes before `2.15.1`.
 2. **expected** lines (version, checksums, toolchain version, dependency
    versions, source URLs that embed the version) need no defence.
 3. **structural** lines are what the reviewer will ask about: a dependency
