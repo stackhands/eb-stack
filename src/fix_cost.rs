@@ -1437,6 +1437,9 @@ mod tests {
             class: class.to_string(),
             reason: reason.to_string(),
             eb_version: None,
+            observed: None,
+            action: None,
+            action_reason: None,
         }
     }
 
@@ -1459,6 +1462,8 @@ mod tests {
             },
             reach: std::collections::BTreeMap::new(),
             rows,
+            action_counts: None,
+            observed_only: None,
         }
     }
 

@@ -1,0 +1,214 @@
+{
+  "schema_version": 1,
+  "kind": "consumers",
+  "module": "libfoo/2.1-GCCcore-15.2.0",
+  "kind_filter": null,
+  "consumers_counted_in": [
+    "/opt/user"
+  ],
+  "providers": [
+    {
+      "root": "/opt/base/software/libfoo/2.1-GCCcore-15.2.0",
+      "layer": "base",
+      "target": "x86_64/amd/zen4",
+      "active": false,
+      "present": true,
+      "mtime": 1760000000,
+      "identity": "path+module-file-mtime",
+      "forwarder": null,
+      "consumers": [
+        {
+          "module": "basefirst/1.0",
+          "root": "/opt/user/software/basefirst/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "bypass",
+          "label": "basefirst/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "rpath",
+              "count": 1
+            },
+            {
+              "kind": "needed",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        },
+        {
+          "module": "viabase/1.0",
+          "root": "/opt/user/software/viabase/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "bypass",
+          "label": "viabase/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "rpath",
+              "count": 1
+            },
+            {
+              "kind": "needed",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        },
+        {
+          "module": "localfirst/1.0",
+          "root": "/opt/user/software/localfirst/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "path",
+          "label": "localfirst/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "rpath",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        },
+        {
+          "module": "undeclared/1.0",
+          "root": "/opt/user/software/undeclared/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "bypass",
+          "label": "undeclared/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "rpath",
+              "count": 1
+            },
+            {
+              "kind": "needed",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        }
+      ]
+    },
+    {
+      "root": "/opt/user/software/libfoo/2.1-GCCcore-15.2.0",
+      "layer": "user",
+      "target": "x86_64/amd/zen4",
+      "active": true,
+      "present": true,
+      "mtime": 1760000000,
+      "identity": "path+module-file-mtime",
+      "forwarder": {
+        "link": "/opt/base/software/libfoo/2.1-GCCcore-15.2.0",
+        "target": "/opt/base/software/libfoo/2.1-GCCcore-15.2.0",
+        "target_kind": "base"
+      },
+      "consumers": [
+        {
+          "module": "viaforwarder/1.0",
+          "root": "/opt/user/software/viaforwarder/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "path",
+          "label": "viaforwarder/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "rpath",
+              "count": 1
+            },
+            {
+              "kind": "needed",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        },
+        {
+          "module": "localfirst/1.0",
+          "root": "/opt/user/software/localfirst/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "path",
+          "label": "localfirst/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "rpath",
+              "count": 1
+            },
+            {
+              "kind": "needed",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        },
+        {
+          "module": "basefirst/1.0",
+          "root": "/opt/user/software/basefirst/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "path",
+          "label": "basefirst/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "rpath",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        },
+        {
+          "module": "byname/1.0",
+          "root": "/opt/user/software/byname/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "name",
+          "label": "byname/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "module",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        },
+        {
+          "module": "compiledin/1.0",
+          "root": "/opt/user/software/compiledin/1.0",
+          "layer": "user",
+          "target": "x86_64/amd/zen4",
+          "group": "built_in",
+          "label": "compiledin/1.0 [user]",
+          "kinds": [
+            {
+              "kind": "declared",
+              "count": 1
+            }
+          ],
+          "source": "scan",
+          "record_stale": false
+        }
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "link": "/opt/user/software/libfoo/2.1-GCCcore-15.2.0",
+      "target": "x86_64/amd/zen4",
+      "through_forwarder": 2,
+      "bind_base_directly": 3,
+      "follow_name": 1,
+      "compiled_in": 1,
+      "not_determined": "Trees that load it as a plugin of another program, such as Python extensions and MPI components, get the copy the host process loaded first; this scan does not determine them."
+    }
+  ]
+}
