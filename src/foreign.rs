@@ -5,7 +5,8 @@
 //! Supports classic `meta.yaml` (conda-build) and v1 `recipe.yaml` (rattler-build):
 //! - expands a **restricted** Jinja subset: `{% set x = "..." %}`, `context:` scalars,
 //!   `${{ var }}` / `{{ var }}` / `{{ var|lower }}` (no filters beyond lower, no
-//!   `compiler()` evaluation — those lines are dropped as build-tool noise);
+//!   `compiler()` evaluation — those lines are dropped as build-tool noise,
+//!   except `compiler('rust')`, which becomes a build requirement on `Rust`);
 //! - parses multi-entry `source:` lists and single mapping sources;
 //! - walks `requirements.{build,host,run}` list items, including selector-wrapped
 //!   maps (`- if: ... then: ...`) by taking the first string leaf.
@@ -269,6 +270,43 @@ pub struct ForeignRecipe {
     /// classifiers today. This is what a moduleclass is derived from.
     #[serde(default)]
     pub classifiers: Vec<String>,
+    /// Install paths the recipe's own tests check for, as EasyBuild
+    /// `sanity_check_paths`. `None` when the recipe states none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sanity_paths: Option<ForeignSanityPaths>,
+    /// A conda recipe's own `build: script:` lines for Linux, or the one
+    /// script file it names. Empty when the recipe leaves the build to
+    /// `build.sh` beside it, or states no script.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub build_script: Vec<String>,
+}
+
+/// Files and directories a foreign recipe's tests expect under the prefix,
+/// relative to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ForeignSanityPaths {
+    /// Paths that must exist (`test -f`, `test -e`, `package_contents`).
+    pub files: Vec<String>,
+    /// Directories that must exist and be non-empty (`test -d`).
+    pub dirs: Vec<String>,
+}
+
+impl ForeignSanityPaths {
+    fn push_file(&mut self, path: String) {
+        if !self.files.contains(&path) {
+            self.files.push(path);
+        }
+    }
+
+    fn push_dir(&mut self, path: String) {
+        if !self.dirs.contains(&path) {
+            self.dirs.push(path);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.dirs.is_empty()
+    }
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -717,6 +755,7 @@ fn parse_conda_forge(text: &str) -> Result<ForeignRecipe, ForeignError> {
         .collect();
 
     // build.number controls conda package revisions and has no EasyBuild field.
+    let mut build_script = Vec::new();
     if let Some(b) = map
         .get(YamlValue::from("build"))
         .and_then(|v| v.as_mapping())
@@ -725,16 +764,26 @@ fn parse_conda_forge(text: &str) -> Result<ForeignRecipe, ForeignError> {
             let summary = "conda: build.number present (not an EasyBuild field)";
             notes.push(summary.into());
         }
-        if b.get(YamlValue::from("script")).is_some() {
-            let summary = "conda: build.script requires EasyBuild product translation";
-            notes.push(summary.into());
-            residuals.push(foreign_residual("build-script", summary));
+        if let Some(script) = b.get(YamlValue::from("script")) {
+            build_script = conda_build_script(script, &expanded);
+            notes.push(format!(
+                "conda: build.script holds {} line(s) for Linux",
+                build_script.len()
+            ));
         }
     }
     if map.get(YamlValue::from("test")).is_some() {
         let summary = "conda: test section requires EasyBuild sanity translation";
         notes.push(summary.into());
         residuals.push(foreign_residual("test-metadata", summary));
+    }
+    let sanity_paths = conda_sanity_paths(map, &expanded);
+    if let Some(paths) = &sanity_paths {
+        notes.push(format!(
+            "conda: tests check {} file(s) and {} dir(s) under the prefix; written as sanity_check_paths",
+            paths.files.len(),
+            paths.dirs.len()
+        ));
     }
 
     // Build system hints from build deps
@@ -774,7 +823,185 @@ fn parse_conda_forge(text: &str) -> Result<ForeignRecipe, ForeignError> {
         notes,
         residuals,
         classifiers: Vec::new(),
+        sanity_paths,
+        build_script,
     })
+}
+
+/// A conda `build: script:` value as the lines that run on Linux.
+///
+/// The value is a string, a list (with classic `# [sel]` or rattler-build
+/// `if:`/`then:` selectors), or a rattler-build mapping holding `content:`
+/// or `file:`. A named file comes back as its one line, the file name, for
+/// the caller to read next to the recipe.
+fn conda_build_script(script: &YamlValue, expanded: &str) -> Vec<String> {
+    if let Some(file) = script
+        .as_mapping()
+        .and_then(|entry| entry.get(YamlValue::from("file")))
+        .and_then(yaml_as_string)
+    {
+        return vec![file];
+    }
+    let mut lines = Vec::new();
+    collect_conda_script(script, &mut lines);
+    lines
+        .into_iter()
+        .filter(|line| conda_command_applies_to_linux(line, expanded))
+        .collect()
+}
+
+/// Sanity paths from a conda recipe's tests.
+///
+/// Classic `test: commands:` and rattler-build `tests: - script:` lines of
+/// the form `test -f ${PREFIX}/P`, `test -d $PREFIX/P` or `test -e ...` give
+/// files and directories; rattler-build `package_contents` gives `files`,
+/// `include` (under `include/`), `lib` (`lib/lib<name>.so`) and `bin`
+/// entries. A command whose selector is Windows- or macOS-only is skipped.
+/// Globs and paths that still hold a shell variable are not paths EasyBuild
+/// can check, and are skipped.
+fn conda_sanity_paths(map: &serde_yaml::Mapping, expanded: &str) -> Option<ForeignSanityPaths> {
+    let mut paths = ForeignSanityPaths::default();
+    let mut commands = Vec::new();
+    if let Some(test) = map
+        .get(YamlValue::from("test"))
+        .and_then(|v| v.as_mapping())
+    {
+        if let Some(list) = test.get(YamlValue::from("commands")) {
+            collect_conda_script(list, &mut commands);
+        }
+    }
+    if let Some(tests) = map
+        .get(YamlValue::from("tests"))
+        .and_then(|v| v.as_sequence())
+    {
+        for test in tests.iter().filter_map(|test| test.as_mapping()) {
+            if let Some(script) = test.get(YamlValue::from("script")) {
+                collect_conda_script(script, &mut commands);
+            }
+            if let Some(contents) = test
+                .get(YamlValue::from("package_contents"))
+                .and_then(|v| v.as_mapping())
+            {
+                collect_package_contents(contents, &mut paths);
+            }
+        }
+    }
+    for command in commands {
+        if !conda_command_applies_to_linux(&command, expanded) {
+            continue;
+        }
+        for part in command.split("&&") {
+            if let Some((kind, path)) = prefix_test_path(part) {
+                match kind {
+                    'd' => paths.push_dir(path),
+                    _ => paths.push_file(path),
+                }
+            }
+        }
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
+fn collect_conda_script(value: &YamlValue, out: &mut Vec<String>) {
+    match value {
+        YamlValue::String(text) => out.extend(text.lines().map(str::to_string)),
+        YamlValue::Sequence(items) => {
+            for item in items {
+                collect_conda_script(item, out);
+            }
+        }
+        YamlValue::Mapping(entry) => {
+            // rattler-build `- if: unix then: ...`; the `else` branch is the
+            // other platforms.
+            let condition = entry.get(YamlValue::from("if")).and_then(yaml_as_string);
+            if condition.as_deref().is_some_and(selector_applies_to_linux) {
+                if let Some(then) = entry.get(YamlValue::from("then")) {
+                    collect_conda_script(then, out);
+                }
+            } else if let Some(other) = entry.get(YamlValue::from("else")) {
+                collect_conda_script(other, out);
+            }
+            if let Some(content) = entry.get(YamlValue::from("content")) {
+                collect_conda_script(content, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_package_contents(contents: &serde_yaml::Mapping, paths: &mut ForeignSanityPaths) {
+    let entries = |key: &str| -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(value) = contents.get(YamlValue::from(key)) {
+            collect_conda_script(value, &mut out);
+        }
+        out.into_iter()
+            .map(|entry| entry.trim().trim_start_matches("./").to_string())
+            .filter(|entry| checkable_path(entry))
+            .collect()
+    };
+    for file in entries("files") {
+        paths.push_file(file);
+    }
+    for header in entries("include") {
+        paths.push_file(format!("include/{header}"));
+    }
+    for library in entries("lib") {
+        paths.push_file(format!("lib/lib{library}.so"));
+    }
+    for binary in entries("bin") {
+        paths.push_file(format!("bin/{binary}"));
+    }
+}
+
+/// `test -f ${PREFIX}/include/x.h` as `('f', "include/x.h")`.
+fn prefix_test_path(command: &str) -> Option<(char, String)> {
+    let re = static_regex!(
+        r#"^\s*(?:\[\s*-(?P<k1>[fde])|test\s+-(?P<k2>[fde]))\s+["']?\$(?:\{PREFIX\}|PREFIX\b)/(?P<path>[^\s"';|&\]]+)["']?\s*(?:\])?\s*$"#
+    );
+    let caps = re.captures(command)?;
+    let kind = caps
+        .name("k1")
+        .or_else(|| caps.name("k2"))?
+        .as_str()
+        .chars()
+        .next()?;
+    let path = caps["path"].trim_end_matches('/').to_string();
+    checkable_path(&path).then_some((kind, path))
+}
+
+fn checkable_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains(['$', '%', '*', '?', '{', '\\'])
+        && !path.split('/').any(|segment| segment == "..")
+}
+
+/// Whether a conda command runs on Linux, read from the `# [selector]` the
+/// raw line carries. No selector means every platform.
+fn conda_command_applies_to_linux(command: &str, expanded: &str) -> bool {
+    let command = command.trim();
+    if command.is_empty() {
+        return false;
+    }
+    let selector_re = static_regex!(r"#\s*\[(?P<selector>[^\]]+)\]\s*$");
+    expanded
+        .lines()
+        .find(|line| line.contains(command))
+        .and_then(|line| selector_re.captures(line))
+        .is_none_or(|caps| selector_applies_to_linux(&caps["selector"]))
+}
+
+fn selector_applies_to_linux(selector: &str) -> bool {
+    let selector = selector.to_ascii_lowercase();
+    let selector = selector.trim();
+    if selector.contains("unix") || selector.contains("linux") {
+        return !selector.starts_with("not ");
+    }
+    if selector.contains("win") || selector.contains("osx") {
+        return selector.starts_with("not ");
+    }
+    true
 }
 
 fn structure_conda_requirement_selectors(text: &str) -> String {
@@ -936,6 +1163,18 @@ fn expand_conda_templates(text: &str) -> (String, Vec<String>, Vec<ForeignResidu
         notes.push(format!(
             "removed {control_count} unevaluated Jinja control statement(s); branch contents preserved"
         ));
+    }
+
+    // The C, C++ and Fortran compilers come with the EasyBuild toolchain, so
+    // their macros are build-tool noise. Rust does not: `compiler('rust')` is
+    // a real build requirement (metatensor's Rust core behind CMake), and it
+    // becomes the EasyBuild `Rust` package instead of disappearing.
+    let rust_compiler_re =
+        static_regex!(r#"(?:\$\{\{|\{\{)\s*compiler\(\s*['"]rust['"]\s*\)\s*\}\}"#);
+    let rust_compiler_count = rust_compiler_re.find_iter(&out).count();
+    if rust_compiler_count > 0 {
+        out = rust_compiler_re.replace_all(&out, "Rust").to_string();
+        notes.push("mapped conda compiler('rust') to the build requirement Rust".into());
     }
 
     let pure_macro_requirement_re =
@@ -1652,6 +1891,8 @@ fn parse_spack_package(text: &str) -> Result<ForeignRecipe, ForeignError> {
         notes,
         residuals,
         classifiers: Vec::new(),
+        sanity_paths: None,
+        build_script: Vec::new(),
     })
 }
 
@@ -2362,6 +2603,54 @@ about:
             "compiler macros skipped: {names:?}"
         );
         assert_eq!(r.homepage.as_deref(), Some("https://eondocs.org/"));
+    }
+
+    #[test]
+    fn conda_rust_compiler_is_a_build_requirement_on_rust() {
+        let recipe = r#"{% set version = "0.2.7" %}
+
+package:
+  name: libmetatensor
+  version: {{ version }}
+
+source:
+  url: https://example.invalid/metatensor-core-cxx-{{ version }}.tar.gz
+  sha256: 42e33e60067e2d62b70f4b44ee0e1601049decd80f5c5673739bb426d2ebcd31
+
+requirements:
+  build:
+    - {{ compiler('c') }}  # [unix]
+    - {{ compiler('cxx') }}
+    - {{ compiler('rust') }}
+    - {{ stdlib("c") }}
+    - cmake
+"#;
+        let r = parse_conda_forge(recipe).expect("conda");
+        let rust: Vec<_> = r
+            .dependencies
+            .iter()
+            .filter(|dep| dep.name == "Rust")
+            .collect();
+        assert_eq!(rust.len(), 1, "{:?}", r.dependencies);
+        assert_eq!(rust[0].role, "build");
+        let names: Vec<_> = r.dependencies.iter().map(|d| d.name.as_str()).collect();
+        assert!(names.contains(&"cmake"), "{names:?}");
+        assert!(
+            !names
+                .iter()
+                .any(|name| name.contains("compiler") || name.contains("stdlib")),
+            "C/C++ compiler and stdlib macros stay dropped: {names:?}"
+        );
+
+        let rattler = recipe
+            .replace("{{ compiler('rust') }}", "${{ compiler(\"rust\") }}")
+            .replace("{{ version }}", "0.2.7");
+        let r = parse_conda_forge(&rattler).expect("rattler");
+        assert!(
+            r.dependencies.iter().any(|dep| dep.name == "Rust"),
+            "{:?}",
+            r.dependencies
+        );
     }
 
     #[test]

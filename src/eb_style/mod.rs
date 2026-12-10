@@ -73,8 +73,36 @@ pub fn severity_for(code: &str) -> Severity {
         | "EB_DIFF_SOURCES_CHANGED"
         | "EB_REVIEW_ITEM_OPEN"
         | "EB_SANITY_CMD_BUILDDIR"
-        | "EB_SANITY_CMD_CD_INSTALLDIR" => Severity::Warning,
+        | "EB_SANITY_CMD_CD_INSTALLDIR"
+        | "EB_RUST_LINKER_RPATH" => Severity::Warning,
         _ => Severity::Error,
+    }
+}
+
+/// True for the Cargo easyblocks (`Cargo`, `CargoPythonPackage`,
+/// `CargoPythonBundle`, and the others named after them). They set
+/// `RUSTFLAGS="-C linker=<gcc>"` themselves (`set_cargo_vars`), so the Rust
+/// code they build links through EasyBuild's RPATH wrapper.
+fn is_cargo_easyblock(easyblock: &str) -> bool {
+    easyblock.starts_with("Cargo")
+}
+
+/// What a non-Cargo easyblock that builds Rust needs in front of its build
+/// command: Cargo links with `cc`, which EasyBuild does not wrap, while `gcc`
+/// on `PATH` is the RPATH wrapper under `--rpath`.
+pub const RUST_RPATH_LINKER_OPTS: &str = "RUSTFLAGS='-C linker=gcc' ";
+
+/// The `*opts` parameter that has to carry [`RUST_RPATH_LINKER_OPTS`] when
+/// `easyblock` builds Rust code: none for the Cargo easyblocks, the install
+/// step's for the Python ones (pip runs maturin there), the build step's for
+/// the rest.
+pub fn rust_linker_option(easyblock: &str) -> Option<&'static str> {
+    if is_cargo_easyblock(easyblock) {
+        None
+    } else if vocab::PYTHON_EASYBLOCKS.contains(&easyblock) {
+        Some("preinstallopts")
+    } else {
+        Some("prebuildopts")
     }
 }
 

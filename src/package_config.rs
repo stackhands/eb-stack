@@ -276,6 +276,53 @@ impl PackageConfigLayer {
         Ok(layer)
     }
 
+    /// The name-mapping policy of `layers` as one layer: their aliases,
+    /// virtuals and solve exclusions, later layers winning on one name.
+    ///
+    /// Nothing package-specific comes along (no package identity, build
+    /// settings, profiles or added requirements), so the result can be
+    /// applied to other packages, such as the companions a closure plans.
+    /// `None` when no layer maps a name.
+    pub fn dependency_name_policy(layers: &[PackageConfigLayer]) -> Option<PackageConfigLayer> {
+        let mut policy = DependencyPatch::default();
+        for dependencies in layers
+            .iter()
+            .filter_map(|layer| layer.dependencies.as_ref())
+        {
+            policy.aliases.extend(
+                dependencies
+                    .aliases
+                    .iter()
+                    .map(|(name, alias)| (name.clone(), alias.clone())),
+            );
+            policy.virtuals.extend(
+                dependencies
+                    .virtuals
+                    .iter()
+                    .map(|(name, capability)| (name.clone(), capability.clone())),
+            );
+            for name in &dependencies.exclude_from_solve {
+                if !policy.exclude_from_solve.contains(name) {
+                    policy.exclude_from_solve.push(name.clone());
+                }
+            }
+        }
+        if policy.aliases.is_empty()
+            && policy.virtuals.is_empty()
+            && policy.exclude_from_solve.is_empty()
+        {
+            return None;
+        }
+        Some(PackageConfigLayer {
+            schema_version: PACKAGE_CONFIG_SCHEMA_VERSION,
+            package: None,
+            build: None,
+            dependencies: Some(policy),
+            profiles: Vec::new(),
+            source_checksums: Vec::new(),
+        })
+    }
+
     /// Parse a layer from a file, resolving relative patch paths against the
     /// file's own directory so a layer is movable with its patches.
     pub fn from_path(path: &Path) -> Result<Self, PackageConfigError> {

@@ -67,6 +67,8 @@ pub fn parse_raku_str(text: &str) -> Result<ForeignRecipe, ForeignError> {
         notes: vec!["parsed from META6.json".into()],
         residuals: Vec::new(),
         classifiers: Vec::new(),
+        sanity_paths: None,
+        build_script: Vec::new(),
     })
 }
 

@@ -1,0 +1,49 @@
+# Abridged from conda-forge eon-feedstock @9ed0d47 (recipe/recipe.yaml):
+# the main source plus one subproject source unpacked by target_directory.
+context:
+  version: "3.7.1"
+
+package:
+  name: eon
+  version: ${{ version }}
+
+source:
+  - url: https://github.com/TheochemUI/eOn/archive/refs/tags/v${{ version }}.tar.gz
+    sha256: 69dc95c91631fb933c03cb1ff932d665ebb6a184592cc07770e18bbc0efd54b0
+  # rginstanton 0.1.0 is the fixed-energy LI-NEB solver. eOn's wrap overlay
+  # builds its C ABI as one cdylib installed beside libeonclib.
+  - url: https://github.com/lode-org/rginstanton/archive/refs/tags/v0.1.0.tar.gz
+    sha256: 86870d0a8b28ec7fd3ec1228a1eb551cc5a9e744a6cec6d4d499ffa7701e1787
+    target_directory: subprojects/rginstanton
+
+build:
+  number: 0
+
+requirements:
+  build:
+    - ${{ compiler('c') }}
+    - ${{ stdlib('c') }}
+    - ${{ compiler('cxx') }}
+    - ${{ compiler('rust') }}
+    - cargo-bundle-licenses
+    - meson
+    - ninja
+    - pkg-config
+  host:
+    - python
+    - numpy
+    - eigen >=3.4,<3.5
+  run:
+    - python
+    - numpy
+
+tests:
+  - script:
+      - eonclient --version
+
+about:
+  homepage: https://eondocs.org/
+  license: BSD-3-Clause
+  license_file:
+    - LICENSE
+  summary: "Algorithms for long time scales and potential energy surface exploration"

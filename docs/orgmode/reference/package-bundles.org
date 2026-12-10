@@ -31,8 +31,9 @@ discovery root. ~--package-catalog~ and ~--package-sources~ add further
 providers. Companions land under ~packages/<name>-<version>-<toolchain>/~,
 beside one shared ~easyconfigs/~ overlay. Companion providers may be
 ~foreign~ or ~easybuild-bump~; bump companions keep ~origin = easy-build~
-and use the annual-bump emitter. ~--emit-easyblock~ does not combine with
-this writer.
+and use the annual-bump emitter. ~--emit-easyblock~ renders the skeleton for
+the root package only; a companion that owes an easyblock keeps its
+~missing-easyblock~ residual.
 
 * Canonical package plan
 
@@ -377,5 +378,6 @@ parses with the same reader that checks included modules, keeps lines within
 120 characters, and carries the EasyBuild copyright header.
 ~examples/packages/easyblocks/qmcpack.py~ shows a finished easyblock of this
 shape. ~package bump --emit-easyblock~ writes the module and updates the plan
-manifest; the retargeted recipe keeps the text of its source recipe. The flag
-does not combine with package-closure planning.
+manifest; the retargeted recipe keeps the text of its source recipe. On
+~package plan~ the flag works with the closure writer that ~--easyconfigs~
+always selects: the root package gets the skeleton and companions do not.

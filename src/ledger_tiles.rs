@@ -85,6 +85,17 @@ pub fn keys_of(entry: &[u8]) -> Vec<Vec<u8>> {
     {
         keys.push(format!("job={job}"));
     }
+    if let Some(closure) = record.get("closure").and_then(Value::as_object) {
+        for field in ["closure_id", "archive_sha256"] {
+            if let Some(value) = closure
+                .get(field)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+            {
+                keys.push(format!("{field}={value}"));
+            }
+        }
+    }
     keys.into_iter().map(String::into_bytes).collect()
 }
 
@@ -274,8 +285,14 @@ fn open_split(dir: &Path) -> Result<Store<PosixStore>> {
 }
 
 fn stale_path(dir: &Path) -> PathBuf {
+    static STALE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = STALE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut name = dir.as_os_str().to_owned();
-    name.push(format!(".stale-{}", Utc::now().format("%Y%m%dT%H%M%SZ")));
+    name.push(format!(
+        ".stale-{}-{}-{seq}",
+        Utc::now().format("%Y%m%dT%H%M%S%.6fZ"),
+        std::process::id()
+    ));
     PathBuf::from(name)
 }
 

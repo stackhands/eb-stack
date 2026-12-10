@@ -685,3 +685,147 @@ requirements:
         other => panic!("expected Cycle, got {other}"),
     }
 }
+
+fn feedstock(conda: &Path, name: &str, version: &str, build: &[&str], host: &[&str]) {
+    let list = |items: &[&str]| {
+        items
+            .iter()
+            .map(|item| format!("    - {item}\n"))
+            .collect::<String>()
+    };
+    write(
+        &conda.join(format!("{name}-feedstock/recipe/meta.yaml")),
+        &format!(
+            r#"package:
+  name: {name}
+  version: "{version}"
+source:
+  url: https://example.invalid/{name}-{version}.tar.gz
+  sha256: {CHECKSUM}
+requirements:
+  build:
+{build}  host:
+{host}"#,
+            build = list(build),
+            host = list(host),
+        ),
+    );
+}
+
+/// The metatomic stack as conda-forge ships it: `lib<name>-feedstock`
+/// directories, found under `--conda-source` with no catalog entry, named
+/// through the root's own alias table.
+fn metatomic_stack(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let robot = root.join("robot");
+    let conda = root.join("conda");
+    std::fs::create_dir_all(&robot).unwrap();
+    for (name, version) in [("CMake", "4.0.3"), ("PyTorch", "2.9.1"), ("Rust", "1.91.1")] {
+        robot_eb(&robot, name, version);
+    }
+    let app = conda_recipe(
+        root,
+        "app.yaml",
+        "app",
+        "1.0",
+        &["libmetatomic-torch >=0.1.15,<0.2"],
+    );
+    feedstock(
+        &conda,
+        "libmetatomic-torch",
+        "0.1.20",
+        &["cmake"],
+        &[
+            "libmetatensor >=0.2.7,<0.3",
+            "libmetatensor-torch >=0.10.9,<0.11",
+            "libtorch",
+        ],
+    );
+    feedstock(
+        &conda,
+        "libmetatensor-torch",
+        "0.10.9",
+        &["cmake"],
+        &["libmetatensor >=0.2.7,<0.3", "libtorch"],
+    );
+    feedstock(
+        &conda,
+        "libmetatensor",
+        "0.2.7",
+        &["cmake", "{{ compiler('rust') }}"],
+        &[],
+    );
+    (app, robot, conda)
+}
+
+#[test]
+fn conda_source_discovery_honours_the_alias_table_for_lib_feedstocks() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (app, robot, conda) = metatomic_stack(temp.path());
+    let mut request = request(app, robot);
+    request.package_layers = vec![eb_stack::package_config::PackageConfigLayer::from_path(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/packages/common.toml"),
+    )
+    .expect("common package config")];
+    let mut sources = PackageSourceRoots {
+        schema_version: 1,
+        source_roots: Vec::new(),
+    };
+    sources.push(SourceRootKind::CondaForge, conda);
+
+    let closure = plan_package_closure_with_sources(&request, &empty_catalog(), &sources)
+        .expect("lib feedstocks close the metatomic-torch hole");
+
+    let mut names: Vec<&str> = closure
+        .companions
+        .iter()
+        .map(|companion| companion.plan.package.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["metatensor", "metatensor-torch", "metatomic-torch"],
+        "companions are named as EasyBuild names them"
+    );
+    let metatomic = closure
+        .companions
+        .iter()
+        .find(|companion| companion.plan.package.name == "metatomic-torch")
+        .expect("metatomic-torch companion");
+    assert_eq!(metatomic.plan.package.version, "0.1.20");
+    let torch = metatomic
+        .plan
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.name == "libtorch")
+        .expect("libtorch intent");
+    assert_eq!(
+        torch.eb_name.as_deref(),
+        Some("PyTorch"),
+        "the companion maps its own dependencies through the same aliases"
+    );
+}
+
+#[test]
+fn conda_source_discovery_finds_a_lib_prefixed_feedstock_without_aliases() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = temp.path();
+    let robot = root.join("robot");
+    let conda = root.join("conda");
+    std::fs::create_dir_all(&robot).unwrap();
+    let app = conda_recipe(root, "app.yaml", "app", "1.0", &["quill >=10.0"]);
+    feedstock(&conda, "libquill", "10.2.0", &["cmake"], &[]);
+    robot_eb(&robot, "CMake", "4.0.3");
+    let mut sources = PackageSourceRoots {
+        schema_version: 1,
+        source_roots: Vec::new(),
+    };
+    sources.push(SourceRootKind::CondaForge, conda);
+
+    let closure =
+        plan_package_closure_with_sources(&request(app, robot), &empty_catalog(), &sources)
+            .expect("libquill-feedstock closes the quill hole");
+
+    assert_eq!(closure.companions.len(), 1);
+    assert_eq!(closure.companions[0].plan.package.name, "quill");
+    assert_eq!(closure.companions[0].plan.package.version, "10.2.0");
+}

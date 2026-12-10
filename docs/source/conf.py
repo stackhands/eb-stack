@@ -9,7 +9,7 @@ from docutils import nodes
 project = "eb-stack"
 copyright = "Copyright (c) eb-stack developers"
 author = "eb-stack developers"
-release = "0.10.0"
+release = "0.11.0"
 
 # -- General configuration ---------------------------------------------------
 extensions = [

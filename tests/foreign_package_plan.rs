@@ -1,4 +1,4 @@
-use eb_stack::package::{package_plan_to_cyclonedx, PackageRuleKind, ProfileLock};
+use eb_stack::package::{package_plan_to_cyclonedx, EasyconfigValue, PackageRuleKind, ProfileLock};
 use eb_stack::{
     emit_profile_easyconfigs, package_plan_from_foreign, parse_foreign_path, parse_foreign_str,
     ForeignFormat, Toolchain,
@@ -103,6 +103,29 @@ fn eon_canonical_sbom_has_unique_component_references() {
         references.len(),
         unique.len(),
         "CycloneDX bom-ref values must be unique: {references:?}"
+    );
+}
+
+#[test]
+fn conda_rust_under_meson_points_cargo_at_the_rpath_wrapped_gcc() {
+    let recipe = parse_foreign_path(
+        &fixture("fixtures/foreign_ingest/conda_eon/recipe.yaml"),
+        Some(ForeignFormat::CondaForge),
+    )
+    .expect("parse eOn");
+    let plan = package_plan_from_foreign(&recipe, &toolchain());
+    assert!(
+        plan.dependencies
+            .iter()
+            .any(|dependency| dependency.name == "Rust"),
+        "compiler('rust') is a Rust build dependency"
+    );
+    assert_eq!(plan.build.easyblock.as_deref(), Some("MesonNinja"));
+    assert_eq!(
+        plan.build.easyconfig_parameters.get("prebuildopts"),
+        Some(&EasyconfigValue::String(
+            "RUSTFLAGS='-C linker=gcc' ".into()
+        ))
     );
 }
 

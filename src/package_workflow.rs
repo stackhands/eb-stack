@@ -156,9 +156,73 @@ pub fn inspect_new_package(
             .map_err(|error| PackageWorkflowError::Config(error.to_string()))?;
     }
     refresh_checksum_residuals(&mut plan);
+    raise_default_sanity_check(&mut plan);
+    if recipe.format == ForeignFormat::CondaForge {
+        crate::conda_build_script::raise_conda_script_residuals(&mut plan, &recipe, source);
+    }
     let sbom = package_plan_to_cyclonedx(&plan)
         .map_err(|error| PackageWorkflowError::Sbom(error.to_string()))?;
     Ok((plan, sbom))
+}
+
+/// Easyblocks whose own sanity check replaces EasyBuild's `bin`/`lib` default.
+const OWN_SANITY_EASYBLOCKS: [&str; 6] = [
+    "PythonPackage",
+    "PythonBundle",
+    "RPackage",
+    "Cargo",
+    "CargoPythonPackage",
+    "CargoPythonBundle",
+];
+
+/// Report a conda-forge or Spack plan that leaves EasyBuild's default sanity
+/// check in place.
+///
+/// With no `sanity_check_paths`, a generic easyblock checks for a non-empty
+/// `bin/` and `lib/` or `lib64/`. A header-only or library package has no
+/// `bin/` and fails that check on the build host, so the gap is stated in the
+/// plan rather than found there. Neither the recipe's tests nor any package
+/// config gave paths when this fires.
+fn raise_default_sanity_check(plan: &mut PackagePlan) {
+    if !matches!(
+        plan.origin,
+        PackageOrigin::CondaForge | PackageOrigin::Spack
+    ) {
+        return;
+    }
+    let easyblock = plan.build.easyblock.as_deref().unwrap_or("ConfigureMake");
+    if easyblock.starts_with("EB_") || OWN_SANITY_EASYBLOCKS.contains(&easyblock) {
+        return;
+    }
+    let stated = plan
+        .build
+        .easyconfig_parameters
+        .contains_key("sanity_check_paths")
+        || plan.profiles.iter().any(|profile| {
+            profile
+                .easyconfig_parameters
+                .contains_key("sanity_check_paths")
+        });
+    if stated {
+        return;
+    }
+    let id = "sanity:default-bin-lib".to_string();
+    if plan.residuals.iter().any(|residual| residual.id == id) {
+        return;
+    }
+    plan.residuals.push(Residual {
+        id,
+        stage: ResidualStage::Emit,
+        category: "sanity-check".into(),
+        severity: ResidualSeverity::Judgment,
+        summary: format!(
+            "no sanity_check_paths: {easyblock} falls back to EasyBuild's default, a non-empty \
+             bin/ and lib/ or lib64/, which a library or header-only package fails; set \
+             sanity_check_paths in a package config"
+        ),
+        evidence: None,
+        provenance: None,
+    });
 }
 
 fn materialize_foreign_local_patches(
@@ -911,6 +975,22 @@ fn require_source_checksums(plan: &PackagePlan) -> Result<(), PackageWorkflowErr
         }
     }
     Ok(())
+}
+
+/// The Python a recipe depends on before and after a bump, when it moved.
+/// Runtime dependencies are read first, then build dependencies.
+fn python_versions_moved(source: &ResolvedEasyconfig, emitted: &str) -> Option<(String, String)> {
+    fn python(recipe: &ResolvedEasyconfig) -> Option<String> {
+        recipe
+            .dependencies
+            .iter()
+            .chain(recipe.builddependencies.iter())
+            .find(|dependency| dependency.name == "Python")
+            .map(|dependency| dependency.version.clone())
+    }
+    let old = python(source)?;
+    let new = python(&crate::eb_parse::resolve_easyconfig_str(emitted).ok()?)?;
+    (old != new).then_some((old, new))
 }
 
 fn refresh_checksum_residuals(plan: &mut PackagePlan) {
@@ -1761,6 +1841,25 @@ pub fn complete_package_bump_with_options(
                     .retain(|w| !w.contains("patches were not modified"));
             }
             patch_calls = patch_plan.calls;
+        }
+    }
+
+    // A wheel named from `cp%(pymajver)s%(pyminver)s` follows the Python the
+    // bump selected, while a checksum dict keyed by file name still names the
+    // old wheel and its digest. Rename those keys and empty the digests so the
+    // stale value cannot pass for the new file.
+    if let Some((old_python, new_python)) = python_versions_moved(&source_recipe, &result.text) {
+        if let (Some(old_tag), Some(new_tag)) = (
+            crate::wheel_tags::cpython_tag(&old_python),
+            crate::wheel_tags::cpython_tag(&new_python),
+        ) {
+            let retag = crate::wheel_tags::retag_wheel_checksums(&result.text, &old_tag, &new_tag);
+            plan.residuals.extend(crate::wheel_tags::retag_residuals(
+                &retag,
+                &old_python,
+                &new_python,
+            ));
+            result.text = retag.text;
         }
     }
 

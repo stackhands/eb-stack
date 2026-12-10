@@ -3,7 +3,7 @@
 
 max_concurrency = 8
 timeout = 20
-accept = [200, 206, 429, 500, 502, 503, 504]
+accept = [200, 206, 429]
 # GitHub occasionally answers 5xx on a pull-request URL during a full-site crawl.
 max_retries = 5
 retry_wait_time = 2

@@ -1,0 +1,6 @@
+[wrap-file]
+directory = xtb
+source_url = https://example.invalid/xtb.tar.gz
+
+[provide]
+dependency_names = xtb

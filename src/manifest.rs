@@ -68,6 +68,7 @@ pub fn package_plan_from_foreign(recipe: &ForeignRecipe, toolchain: &Toolchain) 
 
     let mut easyblock_notes = Vec::new();
     let easyblock = guess_easyblock(recipe, &mut easyblock_notes);
+    let easyconfig_parameters = foreign_easyconfig_parameters(recipe, &easyblock);
     let mut features = BTreeMap::new();
     let mut parameters = BTreeMap::new();
     for variant in &recipe.variants {
@@ -219,7 +220,7 @@ pub fn package_plan_from_foreign(recipe: &ForeignRecipe, toolchain: &Toolchain) 
                 })
                 .collect(),
             easyblocks: Vec::new(),
-            easyconfig_parameters: foreign_easyconfig_parameters(recipe),
+            easyconfig_parameters,
         },
         profiles: vec![profile],
         outputs: vec![OutputRequest {
@@ -232,7 +233,10 @@ pub fn package_plan_from_foreign(recipe: &ForeignRecipe, toolchain: &Toolchain) 
     }
 }
 
-fn foreign_easyconfig_parameters(recipe: &ForeignRecipe) -> BTreeMap<String, EasyconfigValue> {
+fn foreign_easyconfig_parameters(
+    recipe: &ForeignRecipe,
+    easyblock: &str,
+) -> BTreeMap<String, EasyconfigValue> {
     let mut parameters = BTreeMap::new();
     if recipe.format == ForeignFormat::Cran {
         let mut paths = BTreeMap::new();
@@ -246,12 +250,40 @@ fn foreign_easyconfig_parameters(recipe: &ForeignRecipe) -> BTreeMap<String, Eas
         );
         parameters.insert("sanity_check_paths".into(), EasyconfigValue::Table(paths));
     }
+    if let Some(sanity) = &recipe.sanity_paths {
+        // What the recipe's own tests check for under the prefix. Without
+        // it EasyBuild falls back to a non-empty bin/ and lib/, which a
+        // header-only or library package does not have.
+        let list = |paths: &[String]| {
+            EasyconfigValue::List(paths.iter().cloned().map(EasyconfigValue::String).collect())
+        };
+        let mut paths = BTreeMap::new();
+        paths.insert("files".into(), list(&sanity.files));
+        paths.insert("dirs".into(), list(&sanity.dirs));
+        parameters.insert("sanity_check_paths".into(), EasyconfigValue::Table(paths));
+    }
     if recipe.format == ForeignFormat::Cargo {
         // Host Cargo wrapper env (sccache) is not in the EESSI module graph.
         parameters.insert(
             "preinstallopts".into(),
             EasyconfigValue::String(crate::cargo::eessi_cargo_host_isolation().into()),
         );
+    }
+    // conda `compiler('rust')` becomes a `Rust` build dependency. Outside the
+    // Cargo easyblocks nothing points Cargo at EasyBuild's RPATH-wrapped gcc,
+    // so it links with cc and the RPATH sanity check rejects the libraries.
+    // A recipe that already sets the step's options keeps them, and
+    // EB_RUST_LINKER_RPATH reports the gap instead.
+    if recipe
+        .dependencies
+        .iter()
+        .any(|dependency| dependency.name == "Rust")
+    {
+        if let Some(option) = crate::eb_style::rust_linker_option(easyblock) {
+            parameters.entry(option.to_string()).or_insert_with(|| {
+                EasyconfigValue::String(crate::eb_style::RUST_RPATH_LINKER_OPTS.into())
+            });
+        }
     }
     parameters
 }

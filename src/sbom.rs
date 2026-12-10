@@ -34,12 +34,15 @@ fn bom_ref(
     versionsuffix: Option<&str>,
     toolchain_label: &str,
 ) -> String {
+    let enc_name = crate::sbom_det::encode_purl_qualifier(name);
+    let enc_version = crate::sbom_det::encode_purl_qualifier(version);
+    let enc_tc = crate::sbom_det::encode_purl_qualifier(toolchain_label);
     match versionsuffix.filter(|s| !s.is_empty()) {
         Some(suffix) => format!(
-            "pkg:generic/{name}@{version}?toolchain={toolchain_label}&versionsuffix={}",
+            "pkg:generic/{enc_name}@{enc_version}?toolchain={enc_tc}&versionsuffix={}",
             crate::sbom_det::encode_purl_qualifier(suffix)
         ),
-        None => format!("pkg:generic/{name}@{version}?toolchain={toolchain_label}"),
+        None => format!("pkg:generic/{enc_name}@{enc_version}?toolchain={enc_tc}"),
     }
 }
 
@@ -93,9 +96,22 @@ fn component_ref(refs: &HashMap<String, String>, token: &str) -> Option<String> 
 fn mapped<'a, T>(
     map: &'a HashMap<String, T>,
     package: &crate::domain::LockPackage,
+    refs: &HashMap<String, String>,
 ) -> Option<&'a T> {
-    map.get(&package_identity(package))
-        .or_else(|| map.get(&package.name))
+    if let Some(found) = map.get(&package_identity(package)) {
+        return Some(found);
+    }
+    let unique = refs
+        .keys()
+        .filter(|key| identity_name(key) == package.name)
+        .take(2)
+        .count()
+        == 1;
+    if unique {
+        map.get(&package.name)
+    } else {
+        None
+    }
 }
 
 /// What an easyconfig states about the artifact one component builds from.
@@ -278,7 +294,7 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
             }
         }
         if let Some(bmap) = build_dep_map {
-            if let Some(bdeps) = mapped(bmap, p) {
+            if let Some(bdeps) = mapped(bmap, p, &package_refs) {
                 if !bdeps.is_empty() {
                     let joined = bdeps
                         .iter()
@@ -292,7 +308,7 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
 
         let mut sha256 = Vec::new();
         let mut external_references = Vec::new();
-        if let Some(facts) = artifacts.and_then(|m| mapped(m, p)) {
+        if let Some(facts) = artifacts.and_then(|m| mapped(m, p, &package_refs)) {
             // A checksum the spec cannot express as a hash is still evidence,
             // and dropping it silently would hide that the recipe states one.
             for stated in &facts.checksums {
@@ -337,7 +353,7 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
             .clone();
         let mut depends_on = Vec::new();
         if let Some(map) = runtime_dep_map {
-            for token in mapped(map, p).into_iter().flatten() {
+            for token in mapped(map, p, &package_refs).into_iter().flatten() {
                 if let Some(dep_ref) = component_ref(&package_refs, token) {
                     // A recipe that names one dependency twice would repeat
                     // the ref. CycloneDX 1.5 requires the items to be unique.
@@ -363,6 +379,22 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
     // Sorting the edges would rewrite the dependsOn list a recipe declared.
     // The serial is applied after the formulation, which is EasyBuild-specific,
     // is attached.
+    let mut metadata_properties = vec![
+        (
+            "eb_stack:document_kind".to_string(),
+            "planned-sbom-from-lock".to_string(),
+        ),
+        (
+            "eb_stack:solver_engine".to_string(),
+            lock.solver.engine.clone(),
+        ),
+        ("eb_stack:toolchain".to_string(), toolchain_label),
+    ];
+    if let Some(missing) = unresolved {
+        for req in missing {
+            metadata_properties.push(("eb_stack:unresolved_requirement".to_string(), req.clone()));
+        }
+    }
     let mut bom = Document {
         version: 1,
         timestamp: Some(lock.solver.timestamp.clone()),
@@ -385,17 +417,7 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
             properties: Vec::new(),
             external_references: Vec::new(),
         },
-        metadata_properties: vec![
-            (
-                "eb_stack:document_kind".to_string(),
-                "planned-sbom-from-lock".to_string(),
-            ),
-            (
-                "eb_stack:solver_engine".to_string(),
-                lock.solver.engine.clone(),
-            ),
-            ("eb_stack:toolchain".to_string(), toolchain_label),
-        ],
+        metadata_properties,
         lifecycle: Some(LifecyclePhase::PreBuild),
         components,
         dependencies,
@@ -447,13 +469,13 @@ fn build_formula(
             continue;
         };
         let uid = input_hashes
-            .and_then(|m| mapped(m, package).cloned())
+            .and_then(|m| mapped(m, package, package_refs).cloned())
             .unwrap_or_else(|| package_ref.clone());
 
         let mut input_refs: Vec<String> = Vec::new();
         let mut edges: Vec<String> = Vec::new();
         for map in [runtime_dep_map, build_dep_map].into_iter().flatten() {
-            for dep_name in mapped(map, package).into_iter().flatten() {
+            for dep_name in mapped(map, package, package_refs).into_iter().flatten() {
                 if let Some(dep_ref) = component_ref(package_refs, dep_name) {
                     input_refs.push(dep_ref.clone());
                     edges.push(task_ref(&dep_ref));
@@ -535,6 +557,7 @@ fn build_formula(
         let edge = Dependency {
             dependency_ref: task_ref(package_ref),
             dependencies: edges,
+            provides: Vec::new(),
         };
         if !task_edges.contains(&edge) {
             task_edges.push(edge);

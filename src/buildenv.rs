@@ -231,7 +231,7 @@ mod tests {
     const LIST: &str = "\
 # a comment
 FFTW-3.3.10-GCC-15.2.0.eb
-HDF5-1.14.6-gompi-2026.1.eb --include-systems=snel-zen4
+HDF5-1.14.6-gompi-2026.1.eb --include-systems=site-zen4
 HDF5-1.14.6-iimpi-2026.1.eb
 VASP6-6.6.1-NVHPC-26.9-CUDA-13.3.0-ACC.eb
 QuantumESPRESSO-7.5-foss-2026.1.eb
