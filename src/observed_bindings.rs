@@ -684,6 +684,50 @@ mod tests {
             .expect("row")
     }
 
+    /// Output of `eb-local consumers GSL/2.8-GCC-15.2.0 --json` from eb-local
+    /// 3.10.0, with the prefix path replaced.
+    const RELEASED: &str =
+        include_str!("../tests/fixtures/bindings/consumers-gsl-eb-local-3.10.0.json");
+
+    #[test]
+    fn a_document_written_by_eb_local_joins_a_closure() {
+        let gsl = "GSL/2.8-GCC-15.2.0";
+        let mut changed = row(gsl, "changed", CLASS_MUST_REBUILD);
+        changed.dependent_easyconfig = "GSL-2.8-GCC-15.2.0.eb".into();
+        let mut rows = vec![changed];
+        for dependent in [
+            "fwdhello/1.0-GCC-15.2.0",
+            "fwdleak/1.0-GCC-15.2.0",
+            "absent/1.0-GCC-15.2.0",
+        ] {
+            let mut next = row(dependent, "runtime", "no-rebuild");
+            next.changed = "GSL-2.8-GCC-15.2.0.eb".into();
+            rows.push(next);
+        }
+        let applied = bindings(RELEASED).apply(&mut rows);
+        let through = get(&rows, "fwdhello/1.0-GCC-15.2.0");
+        assert_eq!(through.observed.as_deref(), Some("through-forwarder"));
+        assert_eq!(through.action.as_deref(), Some("switch"));
+        let bypass = get(&rows, "fwdleak/1.0-GCC-15.2.0");
+        assert_eq!(bypass.observed.as_deref(), Some("bound-to-base"));
+        assert_eq!(bypass.action.as_deref(), Some("rebuild"));
+        let absent = get(&rows, "absent/1.0-GCC-15.2.0");
+        assert_eq!(absent.observed.as_deref(), Some("not-installed"));
+        let unseen: Vec<&str> = applied
+            .observed_only
+            .iter()
+            .map(|entry| entry.consumer.as_str())
+            .collect();
+        assert_eq!(
+            unseen,
+            [
+                "fwdauto/1.0-GCC-15.2.0",
+                "fwdfilt/1.0-GCC-15.2.0",
+                "fwdnone/1.0-GCC-15.2.0"
+            ]
+        );
+    }
+
     #[test]
     fn the_forwarder_fixture_parses_with_its_real_shape() {
         let document = parse_document("fixture.json", FORWARDER).expect("parse");
