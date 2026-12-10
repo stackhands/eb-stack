@@ -20,6 +20,9 @@ extensions = [
     "sphinx_rustdoc_postprocess",
 ]
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_ext"))
+extensions += ["graphviz_dark", "stackhands_a11y"]
+
 templates_path = ["_templates"]
 exclude_patterns = []
 
