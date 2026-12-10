@@ -19,7 +19,7 @@ reachability, toolchain family, and the claim ladder are defined in
 | 78 | ~stack admit~ refused the job. The quota leaves too few inodes for the footprint and the margin, or the quota command or the scheduler command failed |
 | 75 | ~ledger backfill~ or ~ledger anchor~: an append or a signature did not finish, so a record may or may not be in the log. Run the same command again |
 
-A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails ~recipe lint~ or ~recipe check~ is status 1: the files were read and the check failed. ~stack from-commit~ is status 1 when any pin is ~released~, and status 0 when every pin is ~newer~ or ~unknown~ or the files name no pin. A file name with no ~eb-X.Y.Z~, and no ~--easybuild-version~, is status 2. ~stack arch~ is status 1 when an entry is unsupported or flagged, or when ~--probe-sources~ reports ~unreachable~ or ~arch-missing~ sources. ~stack files~ is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are ~no_url~ or ~unchecked~. ~stack generation~ is status 1 on any finding, and status 2 when an easystack path names no EESSI version and ~--eessi-version~ is absent. ~stack known-failures~ is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with ~--strict~ it is status 1 when a warning remains, and status 0 when every hit is remedied. ~stack oom~ is status 0 when it warns: the warnings are advice, not a failed check. A ~--node~ value that is not ~CORES:MEMORY_MIB~ or ~CORES:MEMORY_MIB:TARGET~ is status 2, and so is a command with none of ~--easystack~, ~--node~, and ~--hooks~, or a ~--parallel~ or ~--max-parallel~ of 0. A ~--hooks~ file that is not valid Python, has no module-level ~PARALLELISM_LIMITS~, or has a row the model cannot follow is status 1, and the message names the line. ~stack bot-classify~ is status 0 for every class, and status 2 when a path is a directory. ~stack batch~ is status 1 when the plan includes, or depends on, an entry the architecture cannot build. ~stack provided~ is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets ~--hooks~, or belongs in a ~--family-lock~. A group-restricted warning is status 0 unless ~--strict~. Status 2 is when neither ~--installed~ nor ~--baseline-lock~ is set. ~stack shard~ is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a ~--commit-cache~ download fails before an HTTP status, and writes nothing in either case. ~--shards 0~, a list with no lines, and a ~--commit-tree~ or ~--pr-tree~ that is not ~COMMIT=DIR~ or ~N=DIR~ are status 2. ~stack shadow~ is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. ~ledger verify~ is status 1 when a proof or a head signature does not check, and status 2 without exactly one of ~--record~ with ~--head~ and ~--from~ with ~--to~. ~ledger append~ is status 1 when the record is outside the format, the log no longer reads, or the log is not at ~--expect-head~; it then writes nothing. ~ledger backfill~, ~ledger anchor~, ~ledger verify-anchors~ and ~ledger project~ are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to ~--manifest-sha256~ or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. ~ledger backfill~ and ~ledger anchor~ are status 75 when an append or a signature did not finish.
+A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails ~recipe lint~ or ~recipe check~ is status 1: the files were read and the check failed. ~recipe review~ is status 0 unless ~--strict~ is set and a difference is gratuitous, which is status 1; neither ~--easyconfigs-repo~ nor ~--easyconfigs~ is status 2. ~stack from-commit~ is status 1 when any pin is ~released~, and status 0 when every pin is ~newer~ or ~unknown~ or the files name no pin. A file name with no ~eb-X.Y.Z~, and no ~--easybuild-version~, is status 2. ~stack arch~ is status 1 when an entry is unsupported or flagged, or when ~--probe-sources~ reports ~unreachable~ or ~arch-missing~ sources. ~stack files~ is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are ~no_url~ or ~unchecked~. ~stack generation~ is status 1 on any finding, and status 2 when an easystack path names no EESSI version and ~--eessi-version~ is absent. ~stack known-failures~ is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with ~--strict~ it is status 1 when a warning remains, and status 0 when every hit is remedied. ~stack oom~ is status 0 when it warns: the warnings are advice, not a failed check. A ~--node~ value that is not ~CORES:MEMORY_MIB~ or ~CORES:MEMORY_MIB:TARGET~ is status 2, and so is a command with none of ~--easystack~, ~--node~, and ~--hooks~, or a ~--parallel~ or ~--max-parallel~ of 0. A ~--hooks~ file that is not valid Python, has no module-level ~PARALLELISM_LIMITS~, or has a row the model cannot follow is status 1, and the message names the line. ~stack bot-classify~ is status 0 for every class, and status 2 when a path is a directory. ~stack batch~ is status 1 when the plan includes, or depends on, an entry the architecture cannot build. ~stack provided~ is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets ~--hooks~, or belongs in a ~--family-lock~. A group-restricted warning is status 0 unless ~--strict~. Status 2 is when neither ~--installed~ nor ~--baseline-lock~ is set. ~stack shard~ is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a ~--commit-cache~ download fails before an HTTP status, and writes nothing in either case. ~--shards 0~, a list with no lines, and a ~--commit-tree~ or ~--pr-tree~ that is not ~COMMIT=DIR~ or ~N=DIR~ are status 2. ~stack shadow~ is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. ~ledger verify~ is status 1 when a proof or a head signature does not check, and status 2 without exactly one of ~--record~ with ~--head~ and ~--from~ with ~--to~. ~ledger append~ is status 1 when the record is outside the format, the log no longer reads, or the log is not at ~--expect-head~; it then writes nothing. ~ledger backfill~, ~ledger anchor~, ~ledger verify-anchors~ and ~ledger project~ are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to ~--manifest-sha256~ or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. ~ledger backfill~ and ~ledger anchor~ are status 75 when an append or a signature did not finish.
 
 ~--help~ for every command has an example and a description of every flag. A default that the command applies is printed in that help. A directory that receives several artifacts is ~--out-dir~. A single output file is ~--out~ (~--lock-out~ for the lock ~stack solve~ writes). ~--installed~, ~--easyconfigs~, ~--filter-deps~, and ~--generated-at~ use those names on every command that takes them.
 
@@ -37,6 +37,7 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~recipe templates~ | Emit template constants and derived-key rules, or the values `--name` and `--version` resolve |
 | ~recipe hierarchy~ | Emit known toolchain hierarchies as JSON |
 | ~recipe check~ | Validate metadata and robot dependency availability |
+| ~recipe review~ | Diff an easyconfig against the closest related easyconfig as ~eb --review-pr~ selects it, and class each differing line as expected, structural, or gratuitous |
 | ~recipe lint~ / ~recipe format~ | Report upstream CI, test-suite, and review findings (E999, F541, W605, W291, E501, E2xx, ~EB_*~; ~eb --check-contrib~ merged when ~eb~ is installed) or mechanically wrap E501 lines |
 | ~stack solve~ / ~stack sbom~ | Solve a multi-root stack or emit SBOM from a lock |
 | ~stack order~ | Sequence every pinned build a set of roots needs |
@@ -370,6 +371,9 @@ eb-stack recipe check \
   [--strict]
 
 eb-stack recipe lint RECIPE.eb [RECIPE.eb ...] [--base BEFORE.eb]
+eb-stack recipe review RECIPE.eb [RECIPE.eb ...] \
+  (--easyconfigs-repo DIR | --easyconfigs DIR [--easyconfigs DIR ...]) \
+  [--json] [--strict]
 eb-stack recipe format RECIPE.eb [RECIPE.eb ...] [--dry-run]
 eb-stack recipe format RECIPE.eb --out FORMATTED.eb
 #+end_src
@@ -451,6 +455,85 @@ beside the ~easyconfigs/~ tree the recipe sits in, is searched first. Naming
 ~--easyblocks~ roots, such as an easyblocks checkout, asserts that the set is
 complete: a software-specific ~EB_~ class found in none of them fails the
 check with the message EasyBuild would stop on.
+
+~recipe review~ shows an easyconfig the way a maintainer's ~eb --review-pr~
+does. The framework prints no patch for a pull request. For each easyconfig it
+finds the easyconfigs already in the repository for the same software
+(~find_related_easyconfigs~) and prints a multi-way diff against them. A new
+easyconfig that differs from its closest sibling by more than the version, the
+checksums and the dependency versions reads as a large change.
+
+The command searches ~--easyconfigs-repo~ (an easybuild-easyconfigs checkout;
+its ~easybuild/easyconfigs~ directory when it has one) and each ~--easyconfigs~
+robot directory. At least one is required, and a ~.eb~ file stands for the
+directory it sits in. It does not run ~eb~. The related files are chosen by file
+name, in the framework's order:
+
+1. The software name is the recipe's ~name~. The candidates are
+   ~<name>/*.eb~, ~<name>/<name>-*.eb~, ~<letter>/<name>/<name>-*.eb~ and
+   ~<name>-*.eb~ below each root, sorted in reverse by path.
+2. Software-version patterns come first: the exact version; major and minor
+   (~1.3.\w+~) when the version has two or more components; the major version
+   (~1.[\d-]+(\.\w+)*~), which the framework adds for every version; any
+   version. The first pattern that yields a file ends the search.
+3. Within each version pattern, six criteria in order: (i) the same
+   ~versionsuffix~ and toolchain name and version; (ii) the same
+   ~versionsuffix~ and toolchain name; (iii) the same ~versionsuffix~; (iv) the
+   same toolchain name and version; (v) the same toolchain name; (vi) no extra
+   requirement. The system toolchain contributes no toolchain text.
+4. Every file the first matching pattern selects is kept. The first, which sorts
+   last by path, is the closest. The sort compares path text, so ~2.9.13~ sorts
+   after ~2.15.1~.
+
+A recipe that sits in the searched tree is not its own sibling. A pattern that
+does not compile matches nothing, as the version and toolchain text enter the
+patterns unescaped.
+
+The text output names the closest file, the version pattern and criterion that
+chose it, the other files that matched, the unified diff from the closest
+sibling to the recipe, a summary, the structural lines, and each gratuitous
+difference with the sibling's form to copy. A software with no easyconfig in
+the tree has no sibling. That is the normal result for a new package: the
+command prints that no related easyconfig exists and exits with status 0, as
+the framework prints the same for a new software name.
+
+Each differing line (a ~-~ or ~+~ line of the diff) is counted once, in one
+class:
+
+- *expected*: ~version~, ~versionprefix~, ~versionsuffix~; a ~toolchain~ of the
+  same name; ~checksums~ and any line holding a 64-digit hexadecimal digest;
+  ~sources~, ~source_urls~, ~source_tmpl~, ~download_filename~ and ~homepage~
+  that differ from the sibling only by the version (written ~1.2.3~,
+  ~1_2_3~ or ~1-2-3~); a dependency or ~exts_list~ entry whose name the
+  sibling has and whose tuple differs only in the version.
+- *structural*: a parameter added or removed; a dependency or extension added,
+  removed, or changed beyond its version; a ~toolchain~ of another name; any
+  other changed parameter, such as ~configopts~, ~buildopts~ or
+  ~sanity_check_paths~.
+- *gratuitous*: ~parameter order~ (a parameter outside a longest common
+  subsequence of the two orders, or a dependency listed in another order);
+  ~whitespace or quoting~ (the parameter's text matches the sibling's once
+  whitespace is removed and double quotes read as single); ~reworded
+  description~ and ~reworded homepage~ (the sibling sets the parameter and the
+  text differs); ~comment-only change~ (a ~#~ line added, removed or changed);
+  ~blank lines~.
+
+The report ~summary~ gives the three counts. ~--strict~ exits with status 1
+when any gratuitous difference remains; the output is printed first. Without
+~--strict~ the status is 0.
+
+~--json~ prints ~recipes~, one object per file in argument order, and
+~gratuitous_total~. Each recipe object has ~recipe~, ~name~, ~version~,
+~versionsuffix~, ~toolchain_name~, ~toolchain_version~, ~sibling~ (null with no
+related easyconfig; otherwise ~path~, ~version_match~ as ~exact~,
+~major.minor~, ~major~ or ~any~, ~criterion~ as ~i~ to ~vi~, ~criterion_text~,
+and ~considered~, every matched file with the closest first), ~unified_diff~,
+~changes~ (each with ~side~, ~line~, ~text~, ~class~, ~kind~ and ~param~),
+~counts~ (~expected~, ~structural~, ~gratuitous~), ~gratuitous~ (each with
+~kind~, ~param~, ~line~, ~sibling_line~, ~recipe~, ~sibling~ and ~advice~), and
+~minimal~, true when no difference is gratuitous. The MCP tool
+~eb_recipe_review~ returns the same object, with ~easyconfigs_repo~ and
+~easyconfigs~ as arguments.
 
 ~recipe format~ only performs deterministic physical-line wrapping. Product
 configuration, source selection, checksums, patches, and sanity paths remain

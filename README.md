@@ -316,6 +316,13 @@ eb-stack recipe check \
   --easyconfigs /tmp/eon/easyconfigs
 ```
 
+Before opening an easyconfig pull request, see it as the maintainer will. `eb --review-pr` prints no patch: it diffs each new easyconfig against the closest related easyconfigs already in the repository. `recipe review` selects the same files by the framework's rules and prints the diff against the closest one, with every differing line classed as expected (version, checksums, dependency versions), structural, or gratuitous (parameter order, quoting, reworded text, comments). `--strict` fails while a gratuitous difference remains:
+
+```sh
+eb-stack recipe review /tmp/eon/easyconfigs/e/eOn/eOn-2.16.0-foss-2026.1.eb \
+  --easyconfigs-repo ~/src/easybuild-easyconfigs --strict
+```
+
 Checksums are positional: sources first, then patches. Missing dependency output includes compatible hierarchy members and candidates found in other generations. Fix the recipe or companion; do not bypass the check.
 
 ## Configure and run builds
@@ -420,7 +427,7 @@ recipe file tools.
   `eb_recipe_grep`, `eb_recipe_apply_suggestion`, `eb_recipe_diff`,
   `eb_dep_versions`;
 - `eb_recipe_easyblock`, `eb_recipe_templates`, `eb_recipe_hierarchy`;
-- `eb_recipe_check`, `eb_recipe_lint`, `eb_recipe_format`;
+- `eb_recipe_check`, `eb_recipe_lint`, `eb_recipe_review`, `eb_recipe_format`;
 - `eb_module_lint`, `eb_easyblock_dry_run`, `eb_build_log`, `eb_build_test`
   (easyblocks; `eb_build_test` only with `EB_STACK_ALLOW_BUILD=1`);
 - `eb_stack_solve`, `eb_stack_sbom`, `eb_stack_order`,
