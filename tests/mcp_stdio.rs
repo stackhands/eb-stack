@@ -394,6 +394,7 @@ fn mcp_stdio_catalog_lists_the_overlap_and_reach_tools() {
         "eb_recipe_easyblock",
         "eb_recipe_templates",
         "eb_recipe_hierarchy",
+        "eb_recipe_review",
         "eb_repro_summary",
         "eb_ledger_append",
         "eb_ledger_head",

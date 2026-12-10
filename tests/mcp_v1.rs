@@ -3128,6 +3128,7 @@ fn mcp_schemas_cover_cli_flags() {
         ("eb_recipe_hierarchy", "recipe hierarchy"),
         ("eb_recipe_check", "recipe check"),
         ("eb_recipe_lint", "recipe lint"),
+        ("eb_recipe_review", "recipe review"),
         ("eb_recipe_format", "recipe format"),
         ("eb_stack_solve", "stack solve"),
         ("eb_stack_sbom", "stack sbom"),
@@ -3278,6 +3279,12 @@ fn mcp_schemas_cover_cli_flags() {
             "eb_stack_bot_classify",
             "json",
             "the tool always returns JSON",
+        ),
+        ("eb_recipe_review", "json", "the tool always returns JSON"),
+        (
+            "eb_recipe_review",
+            "strict",
+            "the result carries gratuitous_total and minimal for the caller to test",
         ),
         (
             "eb_ledger_find",
