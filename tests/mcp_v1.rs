@@ -3078,6 +3078,63 @@ fn mcp_component_reach_lists_osv_cache() {
     );
 }
 
+/// `--bindings` is on both commands, so both tools list it as an optional
+/// array, and the reach tool returns the joined document.
+#[test]
+fn mcp_reach_tools_take_bindings() {
+    let listed = handle_message(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": {}
+    }))
+    .expect("tools/list");
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    for name in ["eb_component_reach", "eb_rebuild_set"] {
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(
+            tool["inputSchema"]["properties"]["bindings"]["type"], "array",
+            "{tool}"
+        );
+        let required = tool["inputSchema"]["required"]
+            .as_array()
+            .expect("required");
+        assert!(required.iter().all(|item| item != "bindings"), "{name}");
+    }
+    let _guard = WORKSPACE_ENV_LOCK.lock().expect("lock");
+    let previous = std::env::var_os("EASYBUILD_FILTER_DEPS");
+    std::env::remove_var("EASYBUILD_FILTER_DEPS");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bindings");
+    let out = tempfile::tempdir().expect("temp");
+    let response = call(
+        1,
+        "eb_component_reach",
+        json!({
+            "generation": "2026.1",
+            "component": "libfoo",
+            "version": "2.1",
+            "easyconfigs": [root.join("easyconfigs").display().to_string()],
+            "bindings": [root.join("consumers-forwarder.json").display().to_string()],
+            "generated_at": "2026-10-22T12:00:00Z",
+            "out_dir": out.path().join("out").display().to_string(),
+        }),
+    );
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let body = &response["result"]["structuredContent"];
+    assert_eq!(body["schema_version"], 3, "{body}");
+    assert_eq!(body["action_counts"]["switch"], 2, "{body}");
+    assert_eq!(
+        body["observed_only"][0]["consumer"],
+        "scratch/0.1-GCCcore-15.2.0"
+    );
+    if let Some(previous) = previous {
+        std::env::set_var("EASYBUILD_FILTER_DEPS", previous);
+    }
+}
+
 /// `merged` and `impact` are arrays on the CLI. A bare number is not one.
 #[test]
 fn mcp_pr_overlap_rejects_a_scalar_merged_or_impact() {
