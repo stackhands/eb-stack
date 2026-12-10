@@ -41,8 +41,11 @@ use std::sync::Arc;
 
 use crate::ledger::{self, Entry};
 
-/// The values `route` can take: where the build ran.
-pub const ROUTES: &[&str] = &["native", "kvm", "qemu"];
+/// The values `route` can take: where the build ran. `cpuid`, `kvm` and
+/// `tcg` are the names `eb-local --cpu-target` writes into
+/// `eb-local-build-mode.json`; `qemu` stays for records that name the
+/// emulator without its mode.
+pub const ROUTES: &[&str] = &["native", "cpuid", "kvm", "tcg", "qemu"];
 
 /// Fields whose value becomes a `field=value` key as it stands.
 const KEYED: &[&str] = &["target", "action", "route", "actor", "id"];
@@ -912,6 +915,15 @@ mod tests {
         wrong["route"] = json!("docker");
         assert!(ledger::seal_record(&wrong, 0, "").is_err());
         for route in ROUTES {
+            let mut right = record();
+            right["route"] = json!(route);
+            ledger::seal_record(&right, 0, "").unwrap();
+        }
+    }
+
+    #[test]
+    fn the_routes_eb_local_records_are_sealed() {
+        for route in ["native", "cpuid", "kvm", "tcg"] {
             let mut right = record();
             right["route"] = json!(route);
             ledger::seal_record(&right, 0, "").unwrap();

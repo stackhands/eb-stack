@@ -1,0 +1,1 @@
+The ledger accepts `cpuid` and `tcg` as a `route`, the names `eb-local --cpu-target` writes into `eb-local-build-mode.json`. A record of a CPUID-masked build was refused before, because the list held only `native`, `kvm` and `qemu`.
