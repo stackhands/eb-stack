@@ -2098,7 +2098,7 @@ order and spacing append the same line.
 | ~location~ | The installation path that RPATHs use |
 | ~action~ | ~install~, ~rebuild-inplace~, ~rebuild-bump~, ~retire~, ~unretire~, ~move~, ~access~, ~remove~, ~finding~, ~correction~, or ~closure~ |
 | ~stage~ | Optional: ~started~, ~finished~, or ~aborted~, for an operation that runs in steps |
-| ~route~ | Optional: ~native~, ~kvm~, or ~qemu~, where the build ran |
+| ~route~ | Optional: ~native~, ~cpuid~, ~kvm~, ~tcg~ or ~qemu~, where the build ran; the first four are the routes ~eb-local --cpu-target~ records |
 | ~reason~, ~easyconfig~, ~sources~, ~sbom~, ~modulefile~, ~build~, ~closure~ | Optional JSON: free text or an object of references and SHA-256 sums. ~build~ as an object may carry ~job~ (a ~ledger find~ key) and ~inodes_peak~, the most inodes the build tree held on scratch, a whole number, which ~stack footprints~ reads. ~closure~ carries closure metadata (such as ~closure_id~, ~manifest_sha256~, ~archive_sha256~, ~format~, and ~modules~) for ~action = "closure"~ records |
 | ~supersedes~, ~superseded_by~, ~moved_from~, ~moved_to~, ~corrects~ | Optional ~id~ of a related record. A ~correction~ needs ~corrects~ |
 | ~index~ | Leaf number. Written by ~append~; a record that carries another value is refused |

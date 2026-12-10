@@ -694,7 +694,7 @@ fn a_record_with_an_unknown_route_is_refused() {
         &head,
     ));
     assert!(
-        error.contains("route \"docker\" is not one of native, kvm, qemu"),
+        error.contains("route \"docker\" is not one of native, cpuid, kvm, tcg, qemu"),
         "{error}"
     );
     assert!(
