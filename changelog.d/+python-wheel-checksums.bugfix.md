@@ -1,1 +1,0 @@
-`package bump` no longer keeps a checksum dict keyed by the old wheel when it moves Python: keys built from `cp%(pymajver)s%(pyminver)s` move to the new tag with an empty digest and a blocking `python-wheel-checksum` residual, and `--fetch-checksums` writes the new digest from the index `#sha256=` link or the downloaded wheel.
