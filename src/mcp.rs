@@ -830,7 +830,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_ledger_verify",
-            "Check that a ledger record is in a signed head (record and head), or that one signed head extends another (from and to), and that the tile log extends the head with the same lines. Same checks as `ledger verify`.",
+            "Check that a ledger record is in a signed head (record and head), or that one signed head extends another (from and to), and that the tile log extends the head with the same lines. With links, fail when a link does not name an earlier record of the same module and target. Same checks as `ledger verify`.",
             &[("log", "string"), ("public_key", "string")],
             &[
                 ("record", "integer"),
@@ -839,6 +839,7 @@ fn tool_catalog() -> Vec<Value> {
                 ("to", "string"),
                 ("tiles", "string"),
                 ("origin", "string"),
+                ("links", "boolean"),
             ],
         ),
         tool_with_optional(
@@ -4099,12 +4100,25 @@ fn ledger_verify_tool(arguments: &Value) -> Result<Value, String> {
         origin: optional_string(arguments, "origin"),
     })
     .map_err(workflow_error)?;
+    if optional_bool(arguments, "links") && !report.links.is_empty() {
+        return Err(format!(
+            "{} ledger links do not name an earlier record of the same module and target: {}",
+            report.links.len(),
+            report
+                .links
+                .iter()
+                .map(crate::ledger::LinkProblem::summary)
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
     Ok(json!({
         "text": report.stdout,
         "kind": report.kind,
         "proof": report.proof,
         "tiles_size": report.tiles_size,
         "tiles_root": report.tiles_root,
+        "links": report.links,
     }))
 }
 

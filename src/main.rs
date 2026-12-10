@@ -611,9 +611,12 @@ enum LedgerCommand {
     /// must be signed by `--public-key`. The tile log must extend the head
     /// and hold the same lines, and a checkpoint it holds must be signed by
     /// the same key. Exit status 1 when a proof, a signature or the tile
-    /// log does not check.
+    /// log does not check. `--links` also checks that every `supersedes`,
+    /// `superseded_by`, `moved_from`, `moved_to` and `corrects` names an
+    /// earlier record of the same module and target, prints each one that
+    /// does not, and exits with status 1 when there is one.
     #[command(
-        after_long_help = "Examples:\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --record 3 --head head.json\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --from anchor-1102.json --to anchor-1103.json",
+        after_long_help = "Examples:\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --record 3 --head head.json\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --from anchor-1102.json --to anchor-1103.json\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --from anchor-1102.json --to anchor-1103.json --links",
         group(clap::ArgGroup::new("proof").required(true).args(["record", "from"]))
     )]
     Verify {
@@ -641,6 +644,9 @@ enum LedgerCommand {
         /// Checkpoint origin. Defaults to `eb-stack-ledger/<stack>/<year>` from the first record.
         #[arg(long)]
         origin: Option<String>,
+        /// Also check that every link names an earlier record of the same module and target.
+        #[arg(long)]
+        links: bool,
     },
     /// Export a standalone RFC 9162 inclusion proof packet for one record.
     ///
@@ -2773,6 +2779,7 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
             to,
             tiles,
             origin,
+            links,
         } => {
             let mode = match (record, head, from, to) {
                 (Some(record), Some(head), None, None) => {
@@ -2793,6 +2800,19 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
                 origin,
             })?;
             print!("{}", report.stdout);
+            if links {
+                for problem in &report.links {
+                    println!("link problem: {}", problem.summary());
+                }
+                if report.links.is_empty() {
+                    println!("every link names an earlier record of the same module and target");
+                } else {
+                    bail!(
+                        "{} ledger links do not name an earlier record of the same module and target",
+                        report.links.len()
+                    );
+                }
+            }
         }
         LedgerCommand::Prove {
             log,
