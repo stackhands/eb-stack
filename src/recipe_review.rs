@@ -1255,12 +1255,20 @@ mod tests {
     }
 
     #[test]
-    fn other_software_never_matches() {
+    fn other_software_does_not_match_but_a_hyphenated_name_does_last() {
         assert!(select_related(
-            cands(&["z/zlib/zlib-ng-2.0.eb", "z/zlib/zlibx-1.3.1.eb"]),
+            cands(&["z/zlib/zlibx-1.3.1.eb", "z/zlib/other-1.3.1.eb"]),
             &query("1.3.1", "", "GCCcore", "14.2.0"),
         )
         .is_none());
+        // `zlib-ng-2.0.eb` reads as `zlib-` + version `ng` + `-2.0`: the any-version,
+        // no-requirement pattern the framework ends with accepts it.
+        let found = select_related(
+            cands(&["z/zlib/zlib-ng-2.0.eb"]),
+            &query("1.3.1", "", "GCCcore", "14.2.0"),
+        )
+        .unwrap();
+        assert_eq!((found.version_match, found.criterion), ("any", "vi"));
     }
 
     #[test]
