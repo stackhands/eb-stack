@@ -88,7 +88,7 @@ absolute path there.
 
 * Tools
 
-The catalog has 68 tools. ~tools/list~ returns one tool for each CLI
+The catalog has 69 tools. ~tools/list~ returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. ~mcp~ publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The ~text~ field
@@ -107,6 +107,7 @@ name in the schema ~tools/list~ returns. The
 | ~recipe hierarchy~ | ~eb_recipe_hierarchy~ |
 | ~recipe check~ | ~eb_recipe_check~ |
 | ~recipe lint~ | ~eb_recipe_lint~ |
+| ~recipe review~ | ~eb_recipe_review~ |
 | ~recipe format~ | ~eb_recipe_format~ |
 | ~stack solve~ | ~eb_stack_solve~ |
 | ~stack sbom~ | ~eb_stack_sbom~ |
