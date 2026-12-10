@@ -1,6 +1,6 @@
 //! Per-stack software ledger: one append-only JSON Lines file of install,
-//! rebuild, retire, move, access, removal, finding, correction and closure
-//! events, hashed as an RFC 9162 Merkle log.
+//! rebuild, retire, move, forward, access, removal, finding, correction and
+//! closure events, hashed as an RFC 9162 Merkle log.
 //!
 //! Each line is the canonical JSON of one record: keys sorted by their UTF-8
 //! bytes, no whitespace outside strings, integers only. The leaf of record
@@ -45,12 +45,18 @@ pub const ACTIONS: &[&str] = &[
     "retire",
     "unretire",
     "move",
+    "forward",
+    "unforward",
     "access",
     "remove",
     "finding",
     "correction",
     "closure",
 ];
+
+/// What a `forward` found at the stable path, in `build.old_kind`: nothing,
+/// a real directory, or a link.
+pub const FORWARD_OLD_KINDS: &[&str] = &["missing", "directory", "link"];
 
 /// Stages of an operation that runs in steps.
 pub const STAGES: &[&str] = &["started", "finished", "aborted"];
@@ -251,7 +257,118 @@ pub fn check_fields(record: &Map<String, Value>) -> Result<()> {
             bail!("ledger field build.inodes_peak must be a whole number of inodes, not {peak}");
         }
     }
+    if action == "forward" || action == "unforward" {
+        check_forward(action, record)?;
+    }
     event_id(record)?;
+    Ok(())
+}
+
+fn is_hex64(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Check the `build` object of a `forward` or `unforward` record.
+///
+/// A forward changes what a stable path `software/NAME/VERSION` leads to.
+/// `build.new_target` is the tree the path leads to after a `forward`, and
+/// `build.old_target` the text of the link it replaced. `build.old_target`
+/// is `null` only when `build.old_kind` says the path was `missing` or a
+/// `directory`. An `unforward` carries the `build` of the `forward` it
+/// undoes and names that record in `corrects`.
+///
+/// Optional members are checked when present: `old_kind` is one of
+/// [`FORWARD_OLD_KINDS`]; `end_condition` is a string or `null`;
+/// `old_tree_sha256` and `new_tree_sha256` are 64 lower-case hex characters
+/// or `null`; `abi` is an object whose members are integers, booleans or
+/// strings; `consumers` is an object of non-negative integer counts, with an
+/// optional `bindings_sha256` of 64 lower-case hex characters.
+fn check_forward(action: &str, record: &Map<String, Value>) -> Result<()> {
+    let Some(build) = record.get("build").and_then(Value::as_object) else {
+        bail!("a {action} record requires a build object");
+    };
+    match build.get("new_target") {
+        Some(Value::String(text)) if !text.is_empty() => {}
+        _ => bail!("{action} record field build.new_target must be a non-empty string"),
+    }
+    let old_kind = match build.get("old_kind") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(kind)) if FORWARD_OLD_KINDS.contains(&kind.as_str()) => {
+            Some(kind.as_str())
+        }
+        Some(other) => bail!(
+            "{action} record field build.old_kind is {other}, not one of {}",
+            FORWARD_OLD_KINDS.join(", ")
+        ),
+    };
+    match build.get("old_target") {
+        Some(Value::String(text)) if !text.is_empty() => {}
+        Some(Value::Null) if matches!(old_kind, Some("missing" | "directory")) => {}
+        _ => bail!(
+            "{action} record field build.old_target must be a non-empty string, or null \
+             when build.old_kind is missing or directory"
+        ),
+    }
+    match build.get("end_condition") {
+        None | Some(Value::Null | Value::String(_)) => {}
+        Some(other) => {
+            bail!("{action} record field build.end_condition must be a string, not {other}")
+        }
+    }
+    for field in ["old_tree_sha256", "new_tree_sha256"] {
+        match build.get(field) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(text)) if is_hex64(text) => {}
+            Some(other) => bail!(
+                "{action} record field build.{field} must be 64 lower-case hex characters, \
+                 not {other}"
+            ),
+        }
+    }
+    if let Some(abi) = build.get("abi") {
+        let Some(abi) = abi.as_object() else {
+            bail!("{action} record field build.abi must be an object, not {abi}");
+        };
+        for (name, value) in abi {
+            let plain = match value {
+                Value::Bool(_) | Value::String(_) => true,
+                Value::Number(number) => !number.is_f64(),
+                _ => false,
+            };
+            if !plain {
+                bail!(
+                    "{action} record field build.abi.{name} must be an integer, a boolean \
+                     or a string, not {value}"
+                );
+            }
+        }
+    }
+    if let Some(consumers) = build.get("consumers") {
+        let Some(consumers) = consumers.as_object() else {
+            bail!("{action} record field build.consumers must be an object, not {consumers}");
+        };
+        for (name, value) in consumers {
+            if name == "bindings_sha256" {
+                if !value.as_str().is_some_and(is_hex64) {
+                    bail!(
+                        "{action} record field build.consumers.bindings_sha256 must be 64 \
+                         lower-case hex characters, not {value}"
+                    );
+                }
+            } else if value.as_u64().is_none() {
+                bail!(
+                    "{action} record field build.consumers.{name} must be a non-negative integer, \
+                     not {value}"
+                );
+            }
+        }
+    }
+    if action == "unforward" && !record.contains_key("corrects") {
+        bail!("an unforward record names the forward it undoes in corrects");
+    }
     Ok(())
 }
 
