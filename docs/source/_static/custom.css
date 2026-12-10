@@ -56,3 +56,66 @@
   font-size: 0.82rem;
   opacity: 0.85;
 }
+
+/*
+ * Figures. stackhands_a11y.py puts a light and a dark rendering of a drawing
+ * in the page (fig-light, fig-dark) and tags a drawing that has only a light
+ * rendering (sh-figure). The theme script sets html.light or html.dark, also
+ * for the auto mode; the media query covers a page whose script has not run.
+ */
+img.fig-dark {
+  display: none;
+}
+
+html.dark img.fig-light {
+  display: none;
+}
+
+html.dark img.fig-dark {
+  display: inline;
+}
+
+html.dark img.sh-figure {
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: #fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not(.light):not(.dark) img.fig-light {
+    display: none;
+  }
+
+  html:not(.light):not(.dark) img.fig-dark {
+    display: inline;
+  }
+
+  html:not(.light):not(.dark) img.sh-figure {
+    padding: 0.75rem;
+    border-radius: 8px;
+    background: #fff;
+  }
+}
+
+/* A wide drawing keeps its size on a phone and scrolls inside its figure. */
+@media (max-width: 640px) {
+  figure:has(> img.fig-light, > img.sh-figure) {
+    overflow-x: auto;
+  }
+
+  img.fig-light,
+  img.fig-dark,
+  img.sh-figure {
+    max-width: none;
+  }
+}
+
+/* Keyboard focus: the theme leaves the search fields without a ring. */
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+.searchbox input:focus-visible,
+.searchform input[name="q"]:focus-visible {
+  outline: 2px solid var(--accent-11, #008573);
+  outline-offset: 2px;
+}

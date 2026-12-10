@@ -553,6 +553,7 @@ fn run_check_contrib(
 
 /// The `eb` that runs `--check-contrib`: the explicit path, else
 /// `EB_STACK_EB` (a path, or `none` to skip the check), else `eb` on PATH.
+/// An empty `EB_STACK_EB` counts as unset.
 /// `none` makes a lint deterministic on a host whose `eb` would judge a
 /// recipe the local checks accept (EasyBuild 5.4.1 refuses a fixture with
 /// no toolchain, homepage or description); the report says the check was
@@ -564,10 +565,10 @@ fn resolve_eb(explicit: Option<&Path>) -> Result<PathBuf, String> {
         }
         return Err(format!("eb program {} is not a file", path.display()));
     }
-    if let Some(value) = std::env::var_os("EB_STACK_EB") {
+    if let Some(value) = std::env::var_os("EB_STACK_EB").filter(|value| !value.is_empty()) {
         let value = value.to_string_lossy();
         let value = value.trim();
-        if value.is_empty() || value.eq_ignore_ascii_case("none") {
+        if value.eq_ignore_ascii_case("none") {
             return Err(
                 "EB_STACK_EB=none: eb --check-contrib skipped; local easyconfig style checks still ran"
                     .into(),

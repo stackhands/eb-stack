@@ -394,7 +394,7 @@ struct ComponentReachArgs {
     /// Exact version, `*`, or a requirement such as `>=8,<9`.
     ///
     /// Required with `--component`. With `--purl`, it replaces the version
-    /// in the URL. Ignored with `--cve`, which takes versions from OSV.
+    /// in the URL. Not allowed with `--cve`, which takes versions from OSV.
     #[arg(long)]
     version: Option<String>,
     /// Package URL, for example `pkg:cargo/rustls-webpki@0.102.8`.
@@ -782,7 +782,7 @@ enum LedgerCommand {
         /// CVMFS mount prefix (`/cvmfs/software.example.org`, `/cvmfs/software.eessi.io`).
         #[arg(long, default_value = "/cvmfs/software.eessi.io")]
         prefix: String,
-        /// Optional execution route (`native`, `kvm`, `qemu`).
+        /// Optional execution route (`native`, `cpuid`, `kvm`, `tcg`, `qemu`).
         #[arg(long)]
         route: Option<String>,
         /// Optional reason text.
@@ -849,7 +849,7 @@ enum LedgerCommand {
         /// Optional reason text.
         #[arg(long)]
         reason: Option<String>,
-        /// Optional execution route (`native`, `kvm`, `qemu`).
+        /// Optional execution route (`native`, `cpuid`, `kvm`, `tcg`, `qemu`).
         #[arg(long)]
         route: Option<String>,
         /// Optional RFC 3339 UTC timestamp override.
@@ -1904,7 +1904,7 @@ enum StackCommand {
         #[arg(long)]
         ledger: Option<PathBuf>,
         /// Require every active line that is not licensed, noarch, or `# keep:` to carry
-        /// `# blocker: <ticket> <reason>` (Phase 8 shrink-Jenkins gate).
+        /// `# blocker: <ticket> <reason>`.
         #[arg(long)]
         require_route: bool,
         /// Target toolchain generation to allow on the site layer
@@ -2007,7 +2007,8 @@ enum StackCommand {
     /// Admits when the inodes the quota still allows, minus the reservations
     /// of the jobs in `--live-jobs`, cover `--footprint` plus `--margin`.
     /// On admit, writes `<job>.json` under `--reservations`. A reservation
-    /// of a job not in `--live-jobs` is dropped; this job's own earlier
+    /// of a job not in `--live-jobs` is not counted, and its file is removed
+    /// only under `--drop-stale`; this job's own earlier
     /// reservation is never counted. Prints one JSON line. Exits 0 when
     /// admitted, 78 when refused.
     #[command(
@@ -2307,7 +2308,7 @@ enum StackCommand {
         max_parallel: Option<u32>,
     },
     /// Say what an EESSI bot job's FAILURE was: a real failure, ERROR-only
-    /// noise, an empty tarball, or infra.
+    /// noise, an empty tarball, infra, success, or unclassified.
     ///
     /// Each file is a saved bot comment, a `_bot_job<id>.result` file, or a
     /// job output file (`slurm-<id>.out`). Files that name the same job id

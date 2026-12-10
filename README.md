@@ -107,6 +107,8 @@ Add `~/.local/bin` to `PATH`. `eb-stack --version` then prints
 `eb-stack 0.11.1`. The test suite is `cargo test --locked`, in
 [Tests](#tests). It is not required before the first solve.
 
+The ledger commands `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` need a Unix system; on any other they exit with an error.
+
 Build the Rust binary on a suitable build host. EasyBuild installs belong on the target selected by the public target configuration, not necessarily on the machine running the CLI.
 
 Documentation: [https://eb-stack.rgoswami.me](https://eb-stack.rgoswami.me)
@@ -447,11 +449,13 @@ unless `replace_all` is set. `eb_recipe_check` requires at least one
 refuses a recipe that is not valid Python. `eb_recipe_lint` reports the
 easyconfigs CI lint (F541, W605, W291), the check-contrib pycodestyle codes,
 the easyconfigs test-suite checks and the review conventions (`EB_*`), plus
-E999 for syntax errors, with a `clean` flag; it does not rely on
-`eb --check-contrib` but merges it when `eb` is installed. `EB_STACK_EB`
+E999 for syntax errors, with a `clean` flag; the local rules cover the
+check-contrib pycodestyle codes themselves, and it also runs
+`eb --check-contrib` and merges the findings when `eb` is installed. `EB_STACK_EB`
 names the `eb` to run, and `EB_STACK_EB=none` skips that check with the
 report saying why, which keeps a lint deterministic on a host whose `eb`
-would judge a recipe the local checks accept. `eb_recipe_grep`
+would judge a recipe the local checks accept. An empty `EB_STACK_EB` counts as
+unset. `eb_recipe_grep`
 searches the workspace.
 
 ## Skills
@@ -507,6 +511,13 @@ An acknowledged retry accepts `--expect-head` only when it matches a prefix
 of the current history. A new append still requires the exact current head.
 Head signature trust is checked through `ledger verify`; the expected-head
 argument is an optimistic history check.
+
+## Lesson
+
+The [stackhands lesson](https://supersurf.rgoswami.me/stackhands/) runs `eb-stack` on a production cluster. Each step shows the command, the output it printed, and the EasyBuild, EESSI and Slurm commands that do the same job by hand. Its [reference page](https://supersurf.rgoswami.me/stackhands/reference.html) maps every command to an episode.
+
+- [Planning and pipelining a stack](https://supersurf.rgoswami.me/stackhands/04-planning-and-pipelining-a-stack.html)
+- [From scratch: adding eOn and a variant to an EESSI stack](https://supersurf.rgoswami.me/stackhands/07-from-scratch-eon.html)
 
 <!-- stackhands:begin -->
 ## Part of stackhands

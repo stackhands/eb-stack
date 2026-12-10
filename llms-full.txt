@@ -6737,7 +6737,7 @@ digraph A {
   cap      [label="max_concurrent_shards\nlargest shards first\nunder quota minus margin", fillcolor="#004D40", fontcolor="white"];
   admit    [label="stack admit\nlock, then quota\nand live jobs"];
   ok       [label="exit 0\n<job>.json", fillcolor="#004D40", fontcolor="white"];
-  refuse   [label="exit 78\nno reservation", fillcolor="#FF655D", fontcolor="white"];
+  refuse   [label="exit 78\nno reservation", fillcolor="#FF655D", fontcolor="#111113"];
 
   list -> closure -> groups;
   groups -> prelude;
@@ -6746,6 +6746,8 @@ digraph A {
   admit -> refuse;
 }
 ```
+
+[[file:../images/sharding-admission.svg]]
 
 # What shares a shard
 
@@ -6948,13 +6950,15 @@ digraph C {
   inspect [label="package inspect\n(no claim)"];
   plan    [label="package plan / package bump\n→ resolves", fillcolor="#F1DB4B", fontcolor="#004D40"];
   build   [label="campaign run\n→ builds", fillcolor="#004D40", fontcolor="white"];
-  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="white"];
+  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="#111113"];
 
   inspect -> plan [style=dashed, label="no rung"];
   plan -> build [label="target + EasyBuild"];
   build -> verify [label="declared checks"];
 }
 ```
+
+[[file:../images/claim-ladder.svg]]
 
 # Claim 1: resolves
 
@@ -7046,7 +7050,7 @@ digraph P {
   lock      [label="profile lock"];
   emit      [label="one .eb per profile"];
   target    [label="transport + executor\n+ runtime + workload"];
-  campaign  [label="campaign state\n+ typed findings", fillcolor="#FF655D", fontcolor="white"];
+  campaign  [label="campaign state\n+ typed findings", fillcolor="#FF655D", fontcolor="#111113"];
 
   foreign -> plan;
   easybuild -> plan;
@@ -7054,6 +7058,8 @@ digraph P {
   plan -> profile -> resolvo -> lock -> emit -> target -> campaign;
 }
 ```
+
+[[file:../images/pipeline.svg]]
 
 # Command surface
 
@@ -7070,7 +7076,7 @@ digraph S {
   recipe   [label="recipe\neasyblock · templates · hierarchy\ncheck · lint · format"];
   stack    [label="stack\nsolve · sbom · order\neasystack · sections"];
   target   [label="target\nlist · doctor"];
-  campaign [label="campaign\nrun · status · finding", fillcolor="#FF655D", fontcolor="white"];
+  campaign [label="campaign\nrun · status · finding", fillcolor="#FF655D", fontcolor="#111113"];
   repro    [label="repro\nsummary"];
   mcp      [label="mcp stdio\neb_* tools", fillcolor="#004D40", fontcolor="white"];
 
@@ -7085,6 +7091,8 @@ digraph S {
   repro -> mcp [style=dashed];
 }
 ```
+
+[[file:../images/command-surface.svg]]
 
 The stack node draws the original five subcommands. `stack` also has
 `from-commit`, `arch`, `files`, `generation`, `cuda-cc`, `known-failures`,
@@ -7273,11 +7281,11 @@ digraph G {
 
     start [label="for each root,\nin priority order", shape=ellipse];
     nextver [label="take the next-newest\ncandidate version of root"];
-    trial [label="pin root == that version\n(plus every already-fixed\nhigher-priority root)\nsolve_feasibility()", fillcolor="#FF655D", fontcolor="white"];
+    trial [label="pin root == that version\n(plus every already-fixed\nhigher-priority root)\nsolve_feasibility()", fillcolor="#FF655D", fontcolor="#111113"];
     feasible [label="feasible?", shape=diamond, fillcolor="#F1DB4B"];
     keep [label="fix this version\nfor root"];
     nextroot [label="advance to\nthe next root", shape=ellipse];
-    fail [label="unsatisfiable stack:\nno version of root works\nwith higher-priority pins", fillcolor="#FF655D", fontcolor="white"];
+    fail [label="unsatisfiable stack:\nno version of root works\nwith higher-priority pins", fillcolor="#FF655D", fontcolor="#111113"];
 
     start -> nextver;
     nextver -> trial;
@@ -7288,6 +7296,8 @@ digraph G {
     nextver -> fail [label="no versions left", style=dashed];
 }
 ```
+
+[[file:../images/optimization-loop.svg]]
 
 Each trial re-solves feasibility (a fresh resolvo SAT call) with the
 candidate version pinned as an exact requirement alongside every
@@ -9733,7 +9743,9 @@ GCC-family rule.
 `recipe lint` prints JSON with `clean`, `style` (each finding carries
 `path`, `line`, `column`, `code`, `severity`, `message`, and, when set,
 `info` and `in_review`), `check_contrib`,
-and `maintainer_acceptability`. It does not rely on `eb --check-contrib`.
+and `maintainer_acceptability`. The local rules cover the check-contrib
+pycodestyle codes themselves, and the command also runs `eb --check-contrib`
+when `eb` is available (below).
 Style codes: E999 (not valid Python; the syntax-tree rules are skipped); the
 easyconfigs CI lint F541 (f-string with no placeholder), W605 (invalid escape
 sequence), and W291 (trailing whitespace, including inside `description`);
@@ -9762,8 +9774,9 @@ and not flagged. When `eb` is on `PATH`, the command also runs
 `eb --check-contrib` and merges those findings (`origin` is
 `eb --check-contrib`). `EB_STACK_EB` names the `eb` to run instead, and
 `EB_STACK_EB=none` skips the check, which keeps a lint deterministic on a
-host whose `eb` would judge a recipe the local checks accept; the report
-says the check was skipped and why. A missing `eb` is reported in
+host whose `eb` would judge a recipe the local checks accept. An empty
+`EB_STACK_EB` counts as unset, here and wherever else eb-stack runs `eb`.
+The report says the check was skipped and why. A missing `eb` is reported in
 `check_contrib` and does not by itself fail the command. Error-severity findings do; warnings do not. `recipe format` only wraps mechanical E501 lines; the other codes stay in
 `remaining`.
 
@@ -10187,6 +10200,7 @@ VASP, MATLAB, ANSYS, ORCA, and Gurobi. With neither flag there is no
 warning. `--strict` makes a remaining warning exit 1. Stdout lists each
 hit as `provided <file> name=<Name> list=<path> line=<N>` and ends with
 `hits= unparsed= allowed= provided= toolchain= hooks= family= licensed=`.
+`--ledger` names a ledger log: a commented-out line carrying `# moved: <ledger-record-id>` is reported as moved only when that id is in the log, and otherwise as an annotation finding. `--require-route` makes an active line that is not licensed, noarch, or `# keep:` an annotation finding unless it carries `# blocker: <ticket> <reason>`. `--generation` names the target toolchain generation (default `foss-2026.1`; `2026.1` and `foss-2025b` are accepted) whose toolchains the site layer may use; an unknown generation is status 2.
 `--format` is `text` by default, `github` for workflow commands, or
 `json`. `--json` is the same as `--format json`. See [fail a build list that names software the baseline provides](https://eb-stack.rgoswami.me/../howto/build-list-provided.html.md)
 and [route the modules a stack does not have](https://eb-stack.rgoswami.me/../howto/module-gap.html.md).
@@ -10450,7 +10464,7 @@ admitting it. A `--live-jobs` list the shell expanded before the lock
 can miss a job that reserved in between, so it belongs to a controller
 that holds the lock itself. On admit the reservation `<job>.json` (`job`,
 `footprint`, `margin`, `ts`) is written; `--ts` fixes its time. `--job`
-is a file name: letters, digits, `.`, `_`, and `-`. The command prints
+is a file name: letters, digits, `.`, `_`, and `-`, with no leading `.`. The command prints
 one JSON line (`job`, `admitted`, `available`, `used`, `soft`, `hard`,
 `reserved`, `footprint`, `margin`, `headroom`, `live_jobs`, `counted`,
 `stale`, `stale_dropped`, `unknown`, `unknown_reserved`, `refusal`,
@@ -10868,6 +10882,12 @@ build had packaged its software, and 1732 and 1733 failed on an empty
 tarball. The class says which rows need a person.
 
 ```bash
+eb-stack stack bot-classify FILE... [--json]
+```
+
+For example:
+
+```bash
 eb-stack stack bot-classify \
   tests/bot_classify_fixtures/pr1818-riscv64-329698.md \
   tests/bot_classify_fixtures/slurm-329698.out
@@ -11236,7 +11256,7 @@ Another type exits 2: the error says that purl type has no carrier model.
 When the Common Vulnerabilities and Exposures (CVE) record has only a git range, it follows GitHub Security Advisory (GHSA), `RUSTSEC`, `PYSEC`, and `GO` aliases.
 It keeps named version tags such as `libXpm-3.5.17`.
 A `GIT` range is mapped onto release versions: the affected entry's `versions` list when it has one, and otherwise tags from the upstream repository (`git ls-remote --tags`, then `git merge-base --is-ancestor` on a blobless fetch).
-That lookup is cached and is skipped when it cannot reach the network, and the range then stays under Unresolved ranges.
+That lookup is cached under `EB_STACK_GIT_RANGE_CACHE` (default `$XDG_CACHE_HOME/eb-stack/git-ranges`, else `$HOME/.cache/eb-stack/git-ranges`). `EB_STACK_GIT_RANGES=0` (or `false` or `off`) turns it off. It is skipped when it cannot reach the network, and the range then stays under Unresolved ranges.
 An event that does not parse is reported there too.
 A package whose ranges were all unparsed counts as review.
 An advisory that affects more than one package is written as one document with `kind` `cve`.
@@ -11414,6 +11434,8 @@ eb-stack ledger move \
   [--expect-head HEAD.json] [--key KEY.pem --head-out HEAD.json [--origin ORIGIN]] \
   [--tiles DIR] [--json]
 ```
+
+`ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` need a Unix system; on any other they exit with an error.
 
 A ledger is one append-only JSON Lines file per stack. Each line is one
 event on one installation, and every line of a file has the same `stack`.
@@ -11683,6 +11705,7 @@ and prints the scoreboard table:
 | Case | PR | Score | Allowance | Residual |
 |---+---+---+---+---|
 | reproduces_gromacs | - | EXACT | 1 | 0 |
+| reproduces_scafacos | - | SEMANTIC | 0 | 0 |
 
 2 cases: 1 EXACT, 1 SEMANTIC, 0 MATERIAL; allowance total 1
 ```
@@ -11762,6 +11785,8 @@ plus sandboxed recipe and easyblock tools:
   `eb_ledger_prove`, `eb_ledger_backfill`, `eb_ledger_anchor`,
   `eb_ledger_verify_anchors`, `eb_ledger_project`, `eb_ledger_ingest_bot`,
   `eb_ledger_move`.
+
+`eb_module_lint` merges `flake8` findings unless its `flake8` argument is false, when a `flake8` is found: `EB_STACK_FLAKE8` names the program to run, and otherwise `flake8` on `PATH` is used. With neither, the report says `flake8` did not run and the native checks still apply.
 
 `eb_recipe_read`, `eb_recipe_list`, `eb_recipe_edit`, `eb_recipe_write`, and
 `eb_recipe_grep` resolve every path inside that root. A `..` component, an

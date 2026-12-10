@@ -1,0 +1,1 @@
+Help text and the CLI reference now match what `stack admit`, `component-reach`, `ledger` routes, `stack bot-classify`, `stack provided` and `recipe lint` do, and document `EB_STACK_FLAKE8`, `EB_STACK_GIT_RANGES`, `EB_STACK_GIT_RANGE_CACHE` and the Unix-only ledger commands.

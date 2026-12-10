@@ -7,7 +7,7 @@ incorrect status reports. The campaign JSON field for the third claim is
 closure, generation, baseline, and reachability, are in
 [[file:../reference/glossary.org][the glossary]].
 
-#+begin_src dot :file ../images/claim-ladder.svg :exports results
+#+begin_src dot :file ../images/claim-ladder.svg :exports results :results silent
 digraph C {
   graph [fontname="Jost", fontsize=12, rankdir=TB, splines=true, bgcolor="transparent"];
   node  [fontname="Jost", fontsize=12, shape=box, style="rounded,filled",
@@ -17,13 +17,16 @@ digraph C {
   inspect [label="package inspect\n(no claim)"];
   plan    [label="package plan / package bump\n→ resolves", fillcolor="#F1DB4B", fontcolor="#004D40"];
   build   [label="campaign run\n→ builds", fillcolor="#004D40", fontcolor="white"];
-  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="white"];
+  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="#111113"];
 
   inspect -> plan [style=dashed, label="no rung"];
   plan -> build [label="target + EasyBuild"];
   build -> verify [label="declared checks"];
 }
 #+end_src
+
+#+ATTR_RST: :alt Claim ladder: package inspect makes no claim; package plan or package bump establishes resolves; campaign run establishes builds; profile verification commands establish binary-verified
+[[file:../images/claim-ladder.svg]]
 
 * Claim 1: resolves
 
