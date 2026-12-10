@@ -18,12 +18,12 @@
       "forwarder": null,
       "consumers": [
         {
-          "module": "basepath/1.0",
-          "root": "/opt/user/software/basepath/1.0",
+          "module": "basepath/1.0-GCCcore-15.2.0",
+          "root": "/opt/user/software/basepath/1.0-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "path",
-          "label": "basepath/1.0 [user]",
+          "label": "basepath/1.0-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",
@@ -50,12 +50,12 @@
       "forwarder": null,
       "consumers": [
         {
-          "module": "localpath/1.0",
-          "root": "/opt/user/software/localpath/1.0",
+          "module": "localpath/1.0-GCCcore-15.2.0",
+          "root": "/opt/user/software/localpath/1.0-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "path",
-          "label": "localpath/1.0 [user]",
+          "label": "localpath/1.0-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",

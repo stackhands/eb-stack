@@ -762,49 +762,59 @@ mod tests {
 
     #[test]
     fn a_bypass_is_bound_to_base_and_rebuilt_even_when_a_forwarder_also_lists_it() {
-        let mut rows = vec![row("basefirst/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("basefirst/1.0-GCCcore-15.2.0", "runtime", "no-rebuild")];
         joined(FORWARDER, &mut rows);
         assert_eq!(
-            observed(&rows, "basefirst/1.0"),
+            observed(&rows, "basefirst/1.0-GCCcore-15.2.0"),
             ("bound-to-base".into(), "rebuild".into())
         );
-        assert_eq!(get(&rows, "basefirst/1.0").class, "no-rebuild");
-        assert_eq!(get(&rows, "basefirst/1.0").reason, "declared reason");
+        assert_eq!(
+            get(&rows, "basefirst/1.0-GCCcore-15.2.0").class,
+            "no-rebuild"
+        );
+        assert_eq!(
+            get(&rows, "basefirst/1.0-GCCcore-15.2.0").reason,
+            "declared reason"
+        );
     }
 
     #[test]
     fn a_path_into_a_forwarder_is_a_switch_and_beats_the_base_path_listing() {
         let mut rows = vec![
-            row("viaforwarder/1.0", "runtime", "no-rebuild"),
-            row("localfirst/1.0", "runtime", "no-rebuild"),
+            row("demo/1.0-GCCcore-15.2.0", "runtime", "no-rebuild"),
+            row("localfirst/1.0-GCCcore-15.2.0", "runtime", "no-rebuild"),
         ];
         joined(FORWARDER, &mut rows);
         assert_eq!(
-            observed(&rows, "viaforwarder/1.0"),
+            observed(&rows, "demo/1.0-GCCcore-15.2.0"),
             ("through-forwarder".into(), "switch".into())
         );
         assert_eq!(
-            observed(&rows, "localfirst/1.0"),
+            observed(&rows, "localfirst/1.0-GCCcore-15.2.0"),
             ("through-forwarder".into(), "switch".into())
         );
     }
 
     #[test]
     fn a_review_row_through_a_forwarder_is_still_a_switch() {
-        let mut rows = vec![row("viaforwarder/1.0", "builddependency", "review")];
+        let mut rows = vec![row("demo/1.0-GCCcore-15.2.0", "builddependency", "review")];
         joined(FORWARDER, &mut rows);
         assert_eq!(
-            get(&rows, "viaforwarder/1.0").action.as_deref(),
+            get(&rows, "demo/1.0-GCCcore-15.2.0").action.as_deref(),
             Some("switch")
         );
     }
 
     #[test]
     fn a_must_rebuild_that_is_not_a_runtime_edge_is_review_with_its_reason() {
-        let mut rows = vec![row("viaforwarder/1.0", "builddependency", "must-rebuild")];
+        let mut rows = vec![row(
+            "demo/1.0-GCCcore-15.2.0",
+            "builddependency",
+            "must-rebuild",
+        )];
         rows[0].reason = "defines an export of the patched library".into();
         joined(FORWARDER, &mut rows);
-        let found = get(&rows, "viaforwarder/1.0");
+        let found = get(&rows, "demo/1.0-GCCcore-15.2.0");
         assert_eq!(found.observed.as_deref(), Some("through-forwarder"));
         assert_eq!(found.action.as_deref(), Some("review"));
         assert!(found
@@ -817,30 +827,30 @@ mod tests {
 
     #[test]
     fn a_must_rebuild_extension_through_a_forwarder_is_review() {
-        let mut rows = vec![row("viaforwarder/1.0", "extension", "must-rebuild")];
+        let mut rows = vec![row("demo/1.0-GCCcore-15.2.0", "extension", "must-rebuild")];
         joined(FORWARDER, &mut rows);
         assert_eq!(
-            get(&rows, "viaforwarder/1.0").action.as_deref(),
+            get(&rows, "demo/1.0-GCCcore-15.2.0").action.as_deref(),
             Some("review")
         );
     }
 
     #[test]
     fn a_path_into_the_base_copy_without_a_forwarder_is_bound_to_base() {
-        let mut rows = vec![row("basepath/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("basepath/1.0-GCCcore-15.2.0", "runtime", "no-rebuild")];
         joined(LOCAL, &mut rows);
         assert_eq!(
-            observed(&rows, "basepath/1.0"),
+            observed(&rows, "basepath/1.0-GCCcore-15.2.0"),
             ("bound-to-base".into(), "rebuild".into())
         );
     }
 
     #[test]
     fn a_local_copy_that_is_not_the_changed_one_needs_nothing() {
-        let mut rows = vec![row("localpath/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("localpath/1.0-GCCcore-15.2.0", "runtime", "no-rebuild")];
         joined(LOCAL, &mut rows);
         assert_eq!(
-            observed(&rows, "localpath/1.0"),
+            observed(&rows, "localpath/1.0-GCCcore-15.2.0"),
             ("bound-to-local".into(), "none".into())
         );
     }
@@ -848,29 +858,33 @@ mod tests {
     #[test]
     fn a_local_copy_is_rebuilt_when_the_document_lists_no_base_provider() {
         let text = LOCAL.replace("\"layer\": \"base\"", "\"layer\": \"site\"");
-        let mut rows = vec![row("localpath/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("localpath/1.0-GCCcore-15.2.0", "runtime", "no-rebuild")];
         joined(&text, &mut rows);
         assert_eq!(
-            observed(&rows, "localpath/1.0"),
+            observed(&rows, "localpath/1.0-GCCcore-15.2.0"),
             ("bound-to-local".into(), "rebuild".into())
         );
     }
 
     #[test]
     fn a_consumer_that_follows_the_name_is_reloaded() {
-        let mut rows = vec![row("byname/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("viewer/1.3-GCCcore-15.2.0", "runtime", "no-rebuild")];
         joined(FORWARDER, &mut rows);
         assert_eq!(
-            observed(&rows, "byname/1.0"),
+            observed(&rows, "viewer/1.3-GCCcore-15.2.0"),
             ("follows-name".into(), "reload".into())
         );
     }
 
     #[test]
     fn a_declared_only_consumer_is_review() {
-        let mut rows = vec![row("compiledin/1.0", "builddependency", "review")];
+        let mut rows = vec![row(
+            "packer/0.9-GCCcore-15.2.0",
+            "builddependency",
+            "review",
+        )];
         joined(FORWARDER, &mut rows);
-        let found = get(&rows, "compiledin/1.0");
+        let found = get(&rows, "packer/0.9-GCCcore-15.2.0");
         assert_eq!(found.observed.as_deref(), Some("declared-only"));
         assert_eq!(found.action.as_deref(), Some("review"));
         assert!(found
@@ -882,13 +896,13 @@ mod tests {
 
     #[test]
     fn a_consumer_no_scan_found_keeps_its_class_and_gets_none() {
-        let mut rows = vec![row("ghost/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("ghost/1.0-GCCcore-15.2.0", "runtime", "no-rebuild")];
         joined(FORWARDER, &mut rows);
         assert_eq!(
-            observed(&rows, "ghost/1.0"),
+            observed(&rows, "ghost/1.0-GCCcore-15.2.0"),
             ("not-installed".into(), "none".into())
         );
-        assert_eq!(get(&rows, "ghost/1.0").class, "no-rebuild");
+        assert_eq!(get(&rows, "ghost/1.0-GCCcore-15.2.0").class, "no-rebuild");
     }
 
     #[test]
@@ -902,7 +916,7 @@ mod tests {
 
     #[test]
     fn consumers_the_closure_does_not_name_are_listed_with_their_provider() {
-        let mut rows = vec![row("viaforwarder/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("demo/1.0-GCCcore-15.2.0", "runtime", "no-rebuild")];
         let applied = joined(FORWARDER, &mut rows);
         let names: Vec<&str> = applied
             .observed_only
@@ -912,18 +926,18 @@ mod tests {
         assert_eq!(
             names,
             [
-                "basefirst/1.0",
-                "byname/1.0",
-                "compiledin/1.0",
-                "localfirst/1.0",
-                "undeclared/1.0",
-                "viabase/1.0"
+                "basefirst/1.0-GCCcore-15.2.0",
+                "localfirst/1.0-GCCcore-15.2.0",
+                "packer/0.9-GCCcore-15.2.0",
+                "plotter/2.0-GCCcore-15.2.0",
+                "scratch/0.1-GCCcore-15.2.0",
+                "viewer/1.3-GCCcore-15.2.0",
             ]
         );
         let undeclared = applied
             .observed_only
             .iter()
-            .find(|item| item.consumer == "undeclared/1.0")
+            .find(|item| item.consumer == "scratch/0.1-GCCcore-15.2.0")
             .unwrap();
         assert_eq!(undeclared.observed, "bound-to-base");
         assert_eq!(
@@ -936,11 +950,11 @@ mod tests {
     #[test]
     fn counts_follow_the_actions() {
         let mut rows = vec![
-            row("viaforwarder/1.0", "runtime", "no-rebuild"),
-            row("viabase/1.0", "runtime", "no-rebuild"),
-            row("byname/1.0", "runtime", "no-rebuild"),
-            row("compiledin/1.0", "builddependency", "review"),
-            row("ghost/1.0", "runtime", "no-rebuild"),
+            row("demo/1.0-GCCcore-15.2.0", "runtime", "no-rebuild"),
+            row("plotter/2.0-GCCcore-15.2.0", "runtime", "no-rebuild"),
+            row("viewer/1.3-GCCcore-15.2.0", "runtime", "no-rebuild"),
+            row("packer/0.9-GCCcore-15.2.0", "builddependency", "review"),
+            row("ghost/1.0-GCCcore-15.2.0", "runtime", "no-rebuild"),
         ];
         let applied = joined(FORWARDER, &mut rows);
         assert_eq!(
@@ -957,7 +971,7 @@ mod tests {
 
     #[test]
     fn the_scan_limit_is_a_note() {
-        let mut rows = vec![row("viaforwarder/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("demo/1.0-GCCcore-15.2.0", "runtime", "no-rebuild")];
         let applied = joined(FORWARDER, &mut rows);
         assert!(
             applied
@@ -971,7 +985,7 @@ mod tests {
 
     #[test]
     fn a_document_for_another_module_marks_nothing_and_says_so() {
-        let mut rows = vec![row("viaforwarder/1.0", "runtime", "no-rebuild")];
+        let mut rows = vec![row("demo/1.0-GCCcore-15.2.0", "runtime", "no-rebuild")];
         let text = FORWARDER.replace(LIB, "other/9.9");
         let applied = joined(&text, &mut rows);
         assert!(rows
@@ -990,15 +1004,19 @@ mod tests {
 
     #[test]
     fn a_collapsed_review_row_matches_through_any_of_its_changed_files() {
-        let mut rows = vec![row("compiledin/1.0", "builddependency", "review")];
+        let mut rows = vec![row(
+            "packer/0.9-GCCcore-15.2.0",
+            "builddependency",
+            "review",
+        )];
         rows[0].changed = "other-1.0.eb, libfoo-2.1-GCCcore-15.2.0.eb".into();
         joined(FORWARDER, &mut rows);
         assert_eq!(
-            get(&rows, "compiledin/1.0").action.as_deref(),
+            get(&rows, "packer/0.9-GCCcore-15.2.0").action.as_deref(),
             Some("review")
         );
         assert_eq!(
-            get(&rows, "compiledin/1.0").observed.as_deref(),
+            get(&rows, "packer/0.9-GCCcore-15.2.0").observed.as_deref(),
             Some("declared-only")
         );
     }
@@ -1007,11 +1025,13 @@ mod tests {
     fn markdown_lists_the_undeclared_consumers_under_the_named_heading() {
         let text = render_observed_only(&[ObservedOnly {
             module: LIB.into(),
-            consumer: "undeclared/1.0".into(),
+            consumer: "scratch/0.1-GCCcore-15.2.0".into(),
             observed: "bound-to-base".into(),
             provider: "/opt/base/software/libfoo/2.1-GCCcore-15.2.0".into(),
         }]);
         assert!(text.starts_with("## Bound in the installed files, not declared\n"));
-        assert!(text.contains("| `libfoo/2.1-GCCcore-15.2.0` | `undeclared/1.0` | bound-to-base |"));
+        assert!(text.contains(
+            "| `libfoo/2.1-GCCcore-15.2.0` | `scratch/0.1-GCCcore-15.2.0` | bound-to-base |"
+        ));
     }
 }

@@ -18,12 +18,12 @@
       "forwarder": null,
       "consumers": [
         {
-          "module": "basefirst/1.0",
-          "root": "/opt/user/software/basefirst/1.0",
+          "module": "basefirst/1.0-GCCcore-15.2.0",
+          "root": "/opt/user/software/basefirst/1.0-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "bypass",
-          "label": "basefirst/1.0 [user]",
+          "label": "basefirst/1.0-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",
@@ -38,12 +38,12 @@
           "record_stale": false
         },
         {
-          "module": "viabase/1.0",
-          "root": "/opt/user/software/viabase/1.0",
+          "module": "plotter/2.0-GCCcore-15.2.0",
+          "root": "/opt/user/software/plotter/2.0-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "bypass",
-          "label": "viabase/1.0 [user]",
+          "label": "plotter/2.0-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",
@@ -58,12 +58,12 @@
           "record_stale": false
         },
         {
-          "module": "localfirst/1.0",
-          "root": "/opt/user/software/localfirst/1.0",
+          "module": "localfirst/1.0-GCCcore-15.2.0",
+          "root": "/opt/user/software/localfirst/1.0-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "path",
-          "label": "localfirst/1.0 [user]",
+          "label": "localfirst/1.0-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",
@@ -74,12 +74,12 @@
           "record_stale": false
         },
         {
-          "module": "undeclared/1.0",
-          "root": "/opt/user/software/undeclared/1.0",
+          "module": "scratch/0.1-GCCcore-15.2.0",
+          "root": "/opt/user/software/scratch/0.1-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "bypass",
-          "label": "undeclared/1.0 [user]",
+          "label": "scratch/0.1-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",
@@ -110,12 +110,12 @@
       },
       "consumers": [
         {
-          "module": "viaforwarder/1.0",
-          "root": "/opt/user/software/viaforwarder/1.0",
+          "module": "demo/1.0-GCCcore-15.2.0",
+          "root": "/opt/user/software/demo/1.0-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "path",
-          "label": "viaforwarder/1.0 [user]",
+          "label": "demo/1.0-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",
@@ -130,12 +130,12 @@
           "record_stale": false
         },
         {
-          "module": "localfirst/1.0",
-          "root": "/opt/user/software/localfirst/1.0",
+          "module": "localfirst/1.0-GCCcore-15.2.0",
+          "root": "/opt/user/software/localfirst/1.0-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "path",
-          "label": "localfirst/1.0 [user]",
+          "label": "localfirst/1.0-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",
@@ -150,12 +150,12 @@
           "record_stale": false
         },
         {
-          "module": "basefirst/1.0",
-          "root": "/opt/user/software/basefirst/1.0",
+          "module": "basefirst/1.0-GCCcore-15.2.0",
+          "root": "/opt/user/software/basefirst/1.0-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "path",
-          "label": "basefirst/1.0 [user]",
+          "label": "basefirst/1.0-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "rpath",
@@ -166,12 +166,12 @@
           "record_stale": false
         },
         {
-          "module": "byname/1.0",
-          "root": "/opt/user/software/byname/1.0",
+          "module": "viewer/1.3-GCCcore-15.2.0",
+          "root": "/opt/user/software/viewer/1.3-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "name",
-          "label": "byname/1.0 [user]",
+          "label": "viewer/1.3-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "module",
@@ -182,12 +182,12 @@
           "record_stale": false
         },
         {
-          "module": "compiledin/1.0",
-          "root": "/opt/user/software/compiledin/1.0",
+          "module": "packer/0.9-GCCcore-15.2.0",
+          "root": "/opt/user/software/packer/0.9-GCCcore-15.2.0",
           "layer": "user",
           "target": "x86_64/amd/zen4",
           "group": "built_in",
-          "label": "compiledin/1.0 [user]",
+          "label": "packer/0.9-GCCcore-15.2.0 [user]",
           "kinds": [
             {
               "kind": "declared",

@@ -1,0 +1,4 @@
+name = 'localfirst'
+version = '1.0'
+toolchain = {'name': 'GCCcore', 'version': '15.2.0'}
+dependencies = [('libfoo', '2.1')]
