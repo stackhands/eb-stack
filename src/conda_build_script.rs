@@ -329,7 +329,7 @@ fn names_platform(condition: &str) -> bool {
     static CELL: OnceLock<Regex> = OnceLock::new();
     regex(
         &CELL,
-        r"(?i)darwin|osx|macos|\bwin(32|64|dows)?\b|linux|uname|OSTYPE|target_platform",
+        r"(?i)darwin|osx|macos|\bwin(32|64)?\b|\bwindows\b|linux|uname|OSTYPE|target_platform",
     )
     .is_match(condition)
 }

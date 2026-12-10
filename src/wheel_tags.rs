@@ -1,14 +1,14 @@
 //! CPython wheel tags in filename-keyed checksums across a Python retarget.
 //!
 //! A recipe that installs a binary wheel names it with a CPython tag
-//! (`torch-2.9.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl`). When the
-//! source is built from `cp%(pymajver)s%(pyminver)s`, a bump that moves
-//! Python from 3.13 to 3.14 makes EasyBuild download the `cp314` wheel, while
-//! a checksum dict keyed by file name still names the `cp313` file and its
+//! (``torch-2.9.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl``). When the
+//! source is built from ``cp%(pymajver)s%(pyminver)s``, a bump that moves
+//! Python from 3.13 to 3.14 makes EasyBuild download the ``cp314`` wheel, while
+//! a checksum dict keyed by file name still names the ``cp313`` file and its
 //! digest. EasyBuild then finds no checksum for the file it fetched, or the
-//! wrong one. [`retag_wheel_checksums`] renames those keys to the new tag and
+//! wrong one. ``retag_wheel_checksums`` renames those keys to the new tag and
 //! empties their digests, so the stale digest cannot pass for the new file;
-//! [`fill_wheel_checksums`] writes the new digests from the package index or
+//! ``fill_wheel_checksums`` writes the new digests from the package index or
 //! the downloaded wheel.
 
 use crate::package::{Residual, ResidualSeverity, ResidualStage};
@@ -27,7 +27,7 @@ const PYTHON_TEMPLATES: [&str; 4] = [
     "%(pyver)s",
 ];
 
-/// `cp313` for Python `3.13.1`. `None` when the version has no minor part.
+/// ``cp313`` for Python ``3.13.1``. ``None`` when the version has no minor part.
 pub fn cpython_tag(version: &str) -> Option<String> {
     let mut parts = version.trim().split('.');
     let major = parts.next()?.trim();
@@ -47,7 +47,7 @@ pub struct WheelChecksum {
     pub old_digest: String,
 }
 
-/// What [`retag_wheel_checksums`] did to a recipe.
+/// What ``retag_wheel_checksums`` did to a recipe.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WheelRetag {
     /// The recipe text after the rename.
@@ -74,7 +74,7 @@ fn tag_pattern(tag: &str) -> Regex {
     .expect("valid tag pattern")
 }
 
-/// Rename filename-keyed checksums from `old_tag` to `new_tag`.
+/// Rename filename-keyed checksums from ``old_tag`` to ``new_tag``.
 ///
 /// Only a recipe that builds a file name from a Python template is touched:
 /// a key that names the old tag then names a file EasyBuild no longer
@@ -207,13 +207,13 @@ pub struct WheelDigest {
     pub url: String,
 }
 
-/// Find the SHA-256 of `filename` under one of `bases`.
+/// Find the SHA-256 of ``filename`` under one of ``bases``.
 ///
 /// Each base is tried as a PEP 503 index first: the project page
-/// `<base>/<project>/` links each file with a `#sha256=` fragment, as
+/// ``<base>/<project>/`` links each file with a ``#sha256=`` fragment, as
 /// binary wheel indexes and PyPI's simple index do, which saves downloading a
 /// wheel of hundreds of megabytes. Failing that, the wheel is downloaded from
-/// `<base>/<filename>` and hashed. Errors are returned in the order met.
+/// ``<base>/<filename>`` and hashed. Errors are returned in the order met.
 pub fn wheel_digest(
     filename: &str,
     bases: &[String],
@@ -269,7 +269,7 @@ fn filename_spellings(filename: &str) -> Vec<String> {
 }
 
 /// PEP 503 project name: the distribution part of a wheel file name,
-/// lower-cased with runs of `-`, `_` and `.` folded to one `-`.
+/// lower-cased with runs of ``-``, ``_`` and ``.`` folded to one ``-``.
 fn project_name(filename: &str) -> Option<String> {
     let distribution = filename.split('-').next()?.trim();
     if distribution.is_empty() {
@@ -316,10 +316,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// `source_urls` entries in `text`, the list nearest before `position` first.
+/// ``source_urls`` entries in ``text``, the list nearest before ``position`` first.
 ///
-/// An extension's own `source_urls` sits in its options dict, ahead of its
-/// `checksums`, so the closest preceding list is the one EasyBuild uses for
+/// An extension's own ``source_urls`` sits in its options dict, ahead of its
+/// ``checksums``, so the closest preceding list is the one EasyBuild uses for
 /// that file. The recipe-level list and any others follow as fallbacks.
 pub fn source_url_bases(text: &str, position: usize) -> Vec<String> {
     let lists = Regex::new(r#"['"]?source_urls['"]?\s*[:=]\s*\[(?P<body>[^\]]*)\]"#)
@@ -356,7 +356,7 @@ pub fn source_url_bases(text: &str, position: usize) -> Vec<String> {
     bases
 }
 
-/// One renamed key [`fill_wheel_checksums`] looked up.
+/// One renamed key ``fill_wheel_checksums`` looked up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WheelFill {
     /// The renamed key.
@@ -365,10 +365,10 @@ pub struct WheelFill {
     pub result: Result<WheelDigest, Vec<String>>,
 }
 
-/// Write the digest of every renamed key in `keys` into `text`.
+/// Write the digest of every renamed key in ``keys`` into ``text``.
 ///
 /// A key whose entry is no longer empty is skipped. Returns the new text and
-/// one [`WheelFill`] per key looked up.
+/// one ``WheelFill`` per key looked up.
 pub fn fill_wheel_checksums(
     text: &str,
     keys: &[String],
@@ -401,7 +401,7 @@ fn empty_entry_pattern(key: &str) -> Regex {
     .expect("valid empty-entry pattern")
 }
 
-/// Whether `text` still keys an empty checksum by `key`.
+/// Whether ``text`` still keys an empty checksum by ``key``.
 pub fn has_empty_entry(text: &str, key: &str) -> bool {
     empty_entry_position(text, key).is_some()
 }
