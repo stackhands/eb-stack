@@ -47,6 +47,10 @@ conda-forge compiler macros for C, C++ and Fortran (~{{ compiler('c') }}~,
 those compilers. ~{{ compiler('rust') }}~ is kept as a build dependency on
 ~Rust~: a Rust core behind CMake, as in metatensor, needs it, and the
 toolchain does not provide it.
+When the easyblock is not a Cargo one, the plan also sets
+~prebuildopts = "RUSTFLAGS='-C linker=gcc' "~ (~preinstallopts~ for
+~PythonPackage~), because Cargo otherwise links with ~cc~, which EasyBuild's
+RPATH wrappers do not cover, and the RPATH sanity check rejects the libraries.
 
 A conda-forge recipe's own install tests become ~sanity_check_paths~. Classic
 ~test: commands:~ and rattler-build ~tests: - script:~ lines of the form

@@ -745,6 +745,10 @@ conda-forge compiler macros for C, C++ and Fortran (`{{ compiler('c') }}`,
 those compilers. `{{ compiler('rust') }}` is kept as a build dependency on
 `Rust`: a Rust core behind CMake, as in metatensor, needs it, and the
 toolchain does not provide it.
+When the easyblock is not a Cargo one, the plan also sets
+`prebuildopts = "RUSTFLAGS='-C linker=gcc' "` (`preinstallopts` for
+`PythonPackage`), because Cargo otherwise links with `cc`, which EasyBuild's
+RPATH wrappers do not cover, and the RPATH sanity check rejects the libraries.
 
 A conda-forge recipe's own install tests become `sanity_check_paths`. Classic
 `test: commands:` and rattler-build `tests: - script:` lines of the form
@@ -9740,8 +9744,10 @@ E225/E226/E227/E228/E231; the easyconfigs test-suite checks
 `EB_FMT_MISSING_F`, `EB_FSTRING_QUOTE_REUSE`, `EB_TEMPLATE_UNKNOWN`, and
 `EB_PARAM_TUPLE_COMMA` (errors)
 and `EB_FMT_PERCENT`, `EB_FMT_CONCAT`, `EB_FMT_TEMPLATE_VAR`,
-`EB_SHLIB_HARDCODED`, `EB_DEP_DUPLICATE`, `EB_SANITY_CMD_BUILDDIR`, and
-`EB_SANITY_CMD_CD_INSTALLDIR` (warnings).
+`EB_SHLIB_HARDCODED`, `EB_DEP_DUPLICATE`, `EB_SANITY_CMD_BUILDDIR`,
+`EB_SANITY_CMD_CD_INSTALLDIR`, and `EB_RUST_LINKER_RPATH` (Rust built under a
+non-Cargo easyblock with no `-C linker`, so Cargo links with `cc` instead of
+the RPATH wrapper and the RPATH sanity check fails) (warnings).
 `clean` is false while any error or any in-scope `EB_FMT_*` finding
 remains; `error_free` counts errors only. An `EB_FMT_*` finding with
 `info` true is outside the review scope (an untouched `%%(...)s`-escaped

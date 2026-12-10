@@ -1503,7 +1503,62 @@ fn ast_rules(text: &str, suite: &[ast::Stmt], file_name: &str, sink: &mut Sink<'
     duplicate_dependencies(&assigns, sink);
     empty_dependency_versions(&assigns, sink);
     checksum_count(&assigns, suite, file_name, sink);
+    rust_linker_rpath(text, &assigns, sink);
     trailing_comma_tuples(text, suite, sink);
+}
+
+static RUST_LINKER_SET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"-C\s*linker\s*=|CARGO_TARGET_[A-Z0-9_]+_LINKER").expect("rust linker regex")
+});
+
+/// EB_RUST_LINKER_RPATH: Rust built under an easyblock that does not set the
+/// linker. Cargo links with rustc's default `cc`, which EasyBuild does not
+/// wrap, so the libraries it installs carry no RPATH and the `--rpath`
+/// sanity check (`readelf -d` without `(RPATH)`) fails. The Cargo easyblocks
+/// pass `-C linker=<gcc>` themselves; any other easyblock needs it spelled
+/// out. A `-C linker` or `CARGO_TARGET_*_LINKER` anywhere in the file counts,
+/// since the options are often built from `local_` variables. A file with no
+/// `easyblock` line uses a software-specific easyblock and is left alone.
+fn rust_linker_rpath(
+    text: &str,
+    assigns: &HashMap<&str, Vec<&ast::StmtAssign>>,
+    sink: &mut Sink<'_>,
+) {
+    let Some(easyblock) = easyblock_name(text) else {
+        return;
+    };
+    let Some(options) = super::rust_linker_option(&easyblock) else {
+        return;
+    };
+    if RUST_LINKER_SET.is_match(text) {
+        return;
+    }
+    let rust = ["builddependencies", "dependencies"]
+        .iter()
+        .flat_map(|key| assigns.get(key).into_iter().flatten())
+        .filter_map(|statement| match statement.value.as_ref() {
+            ast::Expr::List(list) => Some(list.elts.iter()),
+            _ => None,
+        })
+        .flatten()
+        .find(|element| match element {
+            ast::Expr::Tuple(tuple) => tuple.elts.first().and_then(str_value) == Some("Rust"),
+            _ => false,
+        });
+    let Some(rust) = rust else {
+        return;
+    };
+    sink.push(
+        u32::from(rust.range().start()) as usize,
+        "EB_RUST_LINKER_RPATH",
+        format!(
+            "Rust code is built under easyblock {easyblock} with no -C linker; Cargo links with cc, \
+             not EasyBuild's RPATH wrapper, and the RPATH sanity check fails. Add \
+             {linker:?} to {options} (and preconfigopts if Cargo runs during configure), \
+             as the Cargo easyblocks do.",
+            linker = super::RUST_RPATH_LINKER_OPTS,
+        ),
+    );
 }
 
 /// EB_PARAM_TUPLE_COMMA: `name = [...],` or `name = {...},` at top level. The
@@ -2773,6 +2828,71 @@ mod tests {
             "{:?}",
             lint(unrelated)
         );
+    }
+
+    #[test]
+    fn rust_linker_rpath_flags_rust_under_a_non_cargo_easyblock() {
+        // eOn 3.7.1: MesonNinja builds readcon-core with Cargo, which links
+        // with cc, and the RPATH sanity check rejects libreadcon_db.so.
+        let meson = "easyblock = 'MesonNinja'\n\
+                     builddependencies = [\n    ('Meson', '1.9.1'),\n    ('Rust', '1.91.1', '', SYSTEM),\n]\n";
+        let findings = lint(meson);
+        let finding = findings
+            .iter()
+            .find(|finding| finding.code == "EB_RUST_LINKER_RPATH")
+            .unwrap_or_else(|| panic!("{findings:?}"));
+        assert_eq!(finding.line, 4);
+        assert_eq!(finding.severity, crate::eb_style::Severity::Warning);
+        assert!(
+            finding.message.contains("MesonNinja"),
+            "{}",
+            finding.message
+        );
+        assert!(
+            finding.message.contains("RUSTFLAGS='-C linker=gcc'")
+                && finding.message.contains("prebuildopts"),
+            "{}",
+            finding.message
+        );
+
+        // A runtime dependency on Rust is the same problem; PythonPackage
+        // (maturin) builds during the install step.
+        let python = "easyblock = 'PythonPackage'\ndependencies = [('Rust', '1.91.1')]\n";
+        let findings = lint(python);
+        let finding = findings
+            .iter()
+            .find(|finding| finding.code == "EB_RUST_LINKER_RPATH")
+            .unwrap_or_else(|| panic!("{findings:?}"));
+        assert!(
+            finding.message.contains("preinstallopts"),
+            "{}",
+            finding.message
+        );
+    }
+
+    #[test]
+    fn rust_linker_rpath_is_quiet_when_the_linker_is_set() {
+        for clean in [
+            // The Cargo easyblocks set -C linker themselves.
+            "easyblock = 'Cargo'\nbuilddependencies = [('Rust', '1.91.1')]\n",
+            "easyblock = 'CargoPythonPackage'\nbuilddependencies = [('Rust', '1.91.1')]\n",
+            // The eOn fix.
+            "easyblock = 'MesonNinja'\nbuilddependencies = [('Rust', '1.91.1')]\n\
+             prebuildopts = \"RUSTFLAGS='-C linker=gcc' \"\n",
+            "easyblock = 'CMakeMake'\nbuilddependencies = [('Rust', '1.91.1')]\n\
+             local_linker = 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc '\n\
+             prebuildopts = local_linker\n",
+            // No Rust.
+            "easyblock = 'MesonNinja'\nbuilddependencies = [('Meson', '1.9.1')]\n",
+            // A software-specific easyblock is unknown territory.
+            "builddependencies = [('Rust', '1.91.1')]\n",
+        ] {
+            let findings = lint(clean);
+            assert!(
+                !has(&findings, "EB_RUST_LINKER_RPATH"),
+                "{clean}\n{findings:?}"
+            );
+        }
     }
 
     #[test]

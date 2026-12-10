@@ -68,6 +68,7 @@ pub fn package_plan_from_foreign(recipe: &ForeignRecipe, toolchain: &Toolchain) 
 
     let mut easyblock_notes = Vec::new();
     let easyblock = guess_easyblock(recipe, &mut easyblock_notes);
+    let easyconfig_parameters = foreign_easyconfig_parameters(recipe, &easyblock);
     let mut features = BTreeMap::new();
     let mut parameters = BTreeMap::new();
     for variant in &recipe.variants {
@@ -219,7 +220,7 @@ pub fn package_plan_from_foreign(recipe: &ForeignRecipe, toolchain: &Toolchain) 
                 })
                 .collect(),
             easyblocks: Vec::new(),
-            easyconfig_parameters: foreign_easyconfig_parameters(recipe),
+            easyconfig_parameters,
         },
         profiles: vec![profile],
         outputs: vec![OutputRequest {
@@ -232,7 +233,10 @@ pub fn package_plan_from_foreign(recipe: &ForeignRecipe, toolchain: &Toolchain) 
     }
 }
 
-fn foreign_easyconfig_parameters(recipe: &ForeignRecipe) -> BTreeMap<String, EasyconfigValue> {
+fn foreign_easyconfig_parameters(
+    recipe: &ForeignRecipe,
+    easyblock: &str,
+) -> BTreeMap<String, EasyconfigValue> {
     let mut parameters = BTreeMap::new();
     if recipe.format == ForeignFormat::Cran {
         let mut paths = BTreeMap::new();
@@ -264,6 +268,22 @@ fn foreign_easyconfig_parameters(recipe: &ForeignRecipe) -> BTreeMap<String, Eas
             "preinstallopts".into(),
             EasyconfigValue::String(crate::cargo::eessi_cargo_host_isolation().into()),
         );
+    }
+    // conda `compiler('rust')` becomes a `Rust` build dependency. Outside the
+    // Cargo easyblocks nothing points Cargo at EasyBuild's RPATH-wrapped gcc,
+    // so it links with cc and the RPATH sanity check rejects the libraries.
+    // A recipe that already sets the step's options keeps them, and
+    // EB_RUST_LINKER_RPATH reports the gap instead.
+    if recipe
+        .dependencies
+        .iter()
+        .any(|dependency| dependency.name == "Rust")
+    {
+        if let Some(option) = crate::eb_style::rust_linker_option(easyblock) {
+            parameters.entry(option.to_string()).or_insert_with(|| {
+                EasyconfigValue::String(crate::eb_style::RUST_RPATH_LINKER_OPTS.into())
+            });
+        }
     }
     parameters
 }
