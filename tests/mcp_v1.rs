@@ -216,6 +216,7 @@ fn mcp_catalog_matches_the_version_one_workflows() {
         "eb_dep_versions",
         "eb_recipe_check",
         "eb_recipe_lint",
+        "eb_recipe_review",
         "eb_recipe_format",
         "eb_module_lint",
         "eb_easyblock_dry_run",
@@ -760,6 +761,32 @@ fn call(id: u64, name: &str, arguments: serde_json::Value) -> serde_json::Value 
         "params": {"name": name, "arguments": arguments}
     }))
     .expect("tool response")
+}
+
+#[test]
+fn mcp_recipe_review_diffs_against_the_closest_sibling() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/recipe_review_fixtures");
+    let response = call(
+        60,
+        "eb_recipe_review",
+        json!({
+            "recipes": [root.join("recipes/mylib-1.1-GCCcore-14.2.0.eb")],
+            "easyconfigs_repo": root.join("easyconfigs"),
+        }),
+    );
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let body = &response["result"]["structuredContent"];
+    let review = &body["recipes"][0];
+    assert_eq!(review["sibling"]["criterion"], "i", "{body}");
+    assert_eq!(review["minimal"], false, "{body}");
+    assert!(body["gratuitous_total"].as_u64().unwrap_or(0) > 0, "{body}");
+
+    let response = call(
+        61,
+        "eb_recipe_review",
+        json!({"recipes": [root.join("recipes/mylib-1.1-GCCcore-14.2.0.eb")]}),
+    );
+    assert_eq!(response["result"]["isError"], true, "{response}");
 }
 
 #[test]
