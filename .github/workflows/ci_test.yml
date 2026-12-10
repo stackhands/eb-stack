@@ -245,6 +245,7 @@ jobs:
             --test dep_matching_and_append \
             --test rebuild_set \
             --test recipe_commands \
+            --test recipe_review \
             --test repro_scoring \
             --test ring0_ingest_repro \
             --test sbom_from_lock \
