@@ -198,6 +198,7 @@ jobs:
             --test eb_robot_paths \
             --test easyblock_layers \
             --test easyblock_owed \
+            --test bump_wheel_tags \
             --test extension_provides \
             --test family_site_layer \
             --test fetch_prs_script \

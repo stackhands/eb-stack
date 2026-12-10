@@ -106,6 +106,7 @@ pub mod test_selector;
 mod test_support;
 pub mod upstream;
 pub mod version;
+pub mod wheel_tags;
 pub mod workflows;
 pub mod workspace_fs;
 

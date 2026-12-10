@@ -913,6 +913,22 @@ fn require_source_checksums(plan: &PackagePlan) -> Result<(), PackageWorkflowErr
     Ok(())
 }
 
+/// The Python a recipe depends on before and after a bump, when it moved.
+/// Runtime dependencies are read first, then build dependencies.
+fn python_versions_moved(source: &ResolvedEasyconfig, emitted: &str) -> Option<(String, String)> {
+    fn python(recipe: &ResolvedEasyconfig) -> Option<String> {
+        recipe
+            .dependencies
+            .iter()
+            .chain(recipe.builddependencies.iter())
+            .find(|dependency| dependency.name == "Python")
+            .map(|dependency| dependency.version.clone())
+    }
+    let old = python(source)?;
+    let new = python(&crate::eb_parse::resolve_easyconfig_str(emitted).ok()?)?;
+    (old != new).then_some((old, new))
+}
+
 fn refresh_checksum_residuals(plan: &mut PackagePlan) {
     plan.residuals.retain(|residual| {
         !matches!(
@@ -1761,6 +1777,25 @@ pub fn complete_package_bump_with_options(
                     .retain(|w| !w.contains("patches were not modified"));
             }
             patch_calls = patch_plan.calls;
+        }
+    }
+
+    // A wheel named from `cp%(pymajver)s%(pyminver)s` follows the Python the
+    // bump selected, while a checksum dict keyed by file name still names the
+    // old wheel and its digest. Rename those keys and empty the digests so the
+    // stale value cannot pass for the new file.
+    if let Some((old_python, new_python)) = python_versions_moved(&source_recipe, &result.text) {
+        if let (Some(old_tag), Some(new_tag)) = (
+            crate::wheel_tags::cpython_tag(&old_python),
+            crate::wheel_tags::cpython_tag(&new_python),
+        ) {
+            let retag = crate::wheel_tags::retag_wheel_checksums(&result.text, &old_tag, &new_tag);
+            plan.residuals.extend(crate::wheel_tags::retag_residuals(
+                &retag,
+                &old_python,
+                &new_python,
+            ));
+            result.text = retag.text;
         }
     }
 

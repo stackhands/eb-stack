@@ -411,6 +411,7 @@ pub fn plan_package_bump_fetching_with(
     if request.version.is_none() || request.source_checksum.is_some() {
         let mut bundle = plan_package_bump_with(request, options)?;
         let mut fetched = Vec::new();
+        fill_retagged_wheel_checksums(&mut bundle, client, &mut fetched);
         if decisions.latest_secondary {
             bump_secondary_sources(&mut bundle, client, &decisions.overrides, &mut fetched);
             crate::package_workflow::refresh_bump_sbom(&mut bundle)?;
@@ -472,6 +473,7 @@ pub fn plan_package_bump_fetching_with(
     };
     bundle.plan.residuals.extend(build_residuals);
     fill_empty_named_checksums(&mut bundle, client, &mut fetched);
+    fill_retagged_wheel_checksums(&mut bundle, client, &mut fetched);
     if decisions.latest_secondary {
         bump_secondary_sources(&mut bundle, client, &decisions.overrides, &mut fetched);
     }
@@ -949,6 +951,74 @@ fn apply_index_rewrites(
         easyconfig.text = text;
     }
     bundle.plan.residuals.extend(residuals);
+}
+
+/// Write the digest of every wheel the Python retarget renamed.
+///
+/// The bump renames a checksum key such as `...-cp313-cp313-...whl` to the
+/// new tag and empties it, with a blocking `python-wheel-checksum:` residual.
+/// Here each one is looked up in the package index under the extension's
+/// `source_urls` (the `#sha256=` fragment of its link), or downloaded and
+/// hashed. A digest written settles its residual; a lookup that fails keeps
+/// the residual and records why.
+fn fill_retagged_wheel_checksums(
+    bundle: &mut PackageBundle,
+    client: &dyn RegistryClient,
+    fetched: &mut Vec<SourceFetch>,
+) {
+    let prefix = crate::wheel_tags::RETAGGED_RESIDUAL_PREFIX;
+    let keys: Vec<String> = bundle
+        .plan
+        .residuals
+        .iter()
+        .filter_map(|residual| residual.id.strip_prefix(prefix).map(str::to_string))
+        .collect();
+    if keys.is_empty() {
+        return;
+    }
+    let Some(easyconfig) = bundle.easyconfigs.first_mut() else {
+        return;
+    };
+    let (text, fills) = crate::wheel_tags::fill_wheel_checksums(&easyconfig.text, &keys, client);
+    // A key another step already filled (a top-level dict entry is
+    // downloaded by the empty-named pass) is settled as well.
+    bundle.plan.residuals.retain(|residual| {
+        residual
+            .id
+            .strip_prefix(prefix)
+            .is_none_or(|key| crate::wheel_tags::has_empty_entry(&text, key))
+    });
+    easyconfig.text = text;
+    for fill in fills {
+        let id = format!("{prefix}{}", fill.key);
+        match fill.result {
+            Ok(digest) => {
+                fetched.push(SourceFetch {
+                    filename: fill.key,
+                    url: Some(digest.url),
+                    sha256: Some(digest.sha256),
+                    errors: Vec::new(),
+                    bytes: None,
+                    respelled: None,
+                });
+            }
+            Err(errors) => {
+                if let Some(residual) = bundle
+                    .plan
+                    .residuals
+                    .iter_mut()
+                    .find(|residual| residual.id == id)
+                {
+                    let mut evidence = residual.evidence.take().unwrap_or_default();
+                    if !evidence.is_empty() {
+                        evidence.push_str("; ");
+                    }
+                    evidence.push_str(&errors.join("; "));
+                    residual.evidence = Some(evidence);
+                }
+            }
+        }
+    }
 }
 
 /// Download every concrete checksum-dict filename whose digest is empty.
