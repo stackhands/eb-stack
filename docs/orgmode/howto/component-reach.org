@@ -211,14 +211,29 @@ eb-stack component-reach \
 The command prints:
 
 #+begin_example
-@@SUMMARY@@
+component=libfoo version=2.1 generation=2026.1 reach=unclassified carriers=8 changed=1 must-rebuild=1 review=1 no-rebuild=6 out=/tmp/component-reach-bindings action-switch=2 action-rebuild=3 action-reload=1 action-review=1 action-none=1 observed-only=1
 #+end_example
 
-The declared closure has one must-rebuild row and six no-rebuild rows, and
-one review row. With the files joined in, the rows split by what the trees
-do:
+The declared closure has one must-rebuild row, six no-rebuild rows, and one
+review row. With the files joined in, the rows split by what the trees do:
 
-@@TABLE@@
+| Dependent | Class | Observed | Action |
+|---|---|---|---|
+| ~libfoo/2.1-GCCcore-15.2.0~ | must-rebuild | none | rebuild |
+| ~demo/1.0-GCCcore-15.2.0~ | no-rebuild | through-forwarder | switch |
+| ~localfirst/1.0-GCCcore-15.2.0~ | no-rebuild | through-forwarder | switch |
+| ~plotter/2.0-GCCcore-15.2.0~ | no-rebuild | bound-to-base | rebuild |
+| ~basefirst/1.0-GCCcore-15.2.0~ | no-rebuild | bound-to-base | rebuild |
+| ~viewer/1.3-GCCcore-15.2.0~ | no-rebuild | follows-name | reload |
+| ~packer/0.9-GCCcore-15.2.0~ | review | declared-only | review |
+| ~ghost/1.0-GCCcore-15.2.0~ | no-rebuild | not-installed | none |
+
+~component-reach.json~ and ~component-reach.md~ carry the ~action_reason~ of each row too, and ~observed_only~:
+
+#+begin_example
+{"module": "libfoo/2.1-GCCcore-15.2.0", "consumer": "scratch/0.1-GCCcore-15.2.0",
+ "observed": "bound-to-base", "provider": "/opt/base/software/libfoo/2.1-GCCcore-15.2.0"}
+#+end_example
 
 ~class~ and ~reason~ are the declared values and do not change. The new
 columns add to them.
