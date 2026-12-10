@@ -1759,6 +1759,7 @@ eb-stack rebuild-set \
   [--generated-at RFC3339] \
   [--prefix "$EESSI_SOFTWARE_PATH"] \
   [--check-static] \
+  [--bindings consumers.json]... \
   [--reachability reach.txt] \
   [--out-dir /tmp/rebuild-set]
 #+end_src
@@ -1864,6 +1865,24 @@ review. The scan sees dynamic symbols only, so a hidden or inlined static
 link is a false no-rebuild, and a short name shared with another library
 is a false must-rebuild.
 
+~--bindings~ is the JSON of ~eb-local consumers NAME/VERSION --json~, repeated
+for each module.
+It joins the declared closure with what the installed files bind to.
+A row whose changed module a file describes gains ~observed~, ~action~, and
+~action_reason~, and the document gains ~action_counts~ and ~observed_only~, the
+consumers the files show and the closure does not declare.
+~class~ and ~reason~ do not change, and the ~rebuilds/~ easystacks still list
+the declared ~must-rebuild~ rows.
+The module name is compared exactly with the ~module~ column, toolchain
+suffix included.
+A file that is not that document, or whose ~schema_version~ is not ~1~, exits 2
+with the file name.
+The summary line then ends with ~action-switch=N action-rebuild=N
+action-reload=N action-review=N action-none=N observed-only=N~.
+See [[file:../howto/component-reach.org][From a closure to an action list]] and
+[[file:formats.org][output formats]].
+Without the flag the output is the same as before.
+
 The output directory contains ~rebuild-set.json~, ~rebuild-set.md~, and ~rebuilds/<YYYYMMDD>-eb-<version>-cve-patches.yml~.
 The easystack contains class ~must-rebuild~ only, including a dependent that ~--check-static~ promoted.
 A second run replaces the ~rebuilds/*.yml~ files.
@@ -1883,6 +1902,7 @@ eb-stack component-reach \
   [--easystack-url https://.../STACK.yml]... \
   [--compat-layer FILE] \
   [--filter-deps SPEC,SPEC...] \
+  [--bindings consumers.json]... \
   [--generated-at RFC3339] \
   [--out-dir /tmp/component-reach]
 #+end_src
@@ -1945,6 +1965,12 @@ Dependencies resolve over every recipe in the trees, so the SYSTEM
 definitions a ~gfbf~ or ~gompi~ hierarchy is read from count. A dependency
 that no recipe resolves is listed in ~closure_unresolved~, and the closure
 has no edge for it.
+
+~--bindings~ means the same as for ~rebuild-set~. Each closure row whose
+changed module a file describes gains ~observed~, ~action~, and
+~action_reason~, and the document gains ~action_counts~ and ~observed_only~.
+With ~--cve~, each package document carries them. The summary line ends with
+the action counts and ~observed-only=N~.
 
 The output directory contains ~component-reach.toml~, ~component-reach.json~,
 and ~component-reach.md~. The TOML file starts with

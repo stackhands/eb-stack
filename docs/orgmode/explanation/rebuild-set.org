@@ -169,3 +169,34 @@ zlib provides a static archive, and the reason names that archive. With
 ~--check-static~, CMake is must-rebuild when one of its installed Executable and Linkable Format (ELF)
 files defines an export of that archive, and no-rebuild when none of
 them does.
+
+* Declared and observed
+
+The classes above come from what easyconfigs declare. A declared runtime
+dependency says the dependent links the library as a shared object, and a
+shared object can be replaced without a rebuild. It does not say which copy
+the dependent loads. EasyBuild's RPATH wrappers write the install directory of
+each dependency into the binary, and the loader reads that run path before the
+module environment. A consumer built against the base copy keeps loading the
+base copy after a locally fixed build is put ahead of it on ~MODULEPATH~.
+
+~--bindings~ adds the observed side: for each installed tree, whether its
+files name the provider's directory (a run path, a needed entry, a shebang, a
+text reference), whether only its module file names the module, whether only
+its recipe does, and, for a provider that is a symbolic link the site can
+retarget, whether the consumer went through the link or recorded the base
+path. The join keeps the declared ~class~ and adds ~observed~ and ~action~. A
+declared no-rebuild row can become a rebuild: the dependent links the library
+as a shared object, and it links the base copy. A declared review row can
+become a switch: the builddependency was also linked at run time through the
+forwarder.
+
+Neither source sees everything. A library loaded as a plugin of another
+program, such as a Python extension or an MPI component, is the copy that its
+host process loaded first, and the files of the plugin do not show that. A
+static link or a header-only use leaves no path, which is why ~declared-only~
+stays in review. Run-time logs, what a process opened, are a third source and
+this command does not read them. Paths in binaries that a program builds at
+run time are invisible to the scan too. An action of ~switch~ or ~reload~
+therefore means the files give no reason to rebuild, not that a process was
+seen loading the fixed copy.

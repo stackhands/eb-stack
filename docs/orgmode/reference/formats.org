@@ -583,6 +583,11 @@ the filenames whose exports were defined.
 ~rebuild-set.md~ is the same rows as a table, the counts line, the missing filenames, and each note as ~- note:~.
 It ends with the reach class of each patched easyconfig.
 
+A run with ~--bindings~ writes ~schema_version~ ~6~ and adds three row
+fields, ~observed~, ~action~, and ~action_reason~, and two document fields.
+A run without the flag writes ~5~ and none of them. See
+[[*Observed bindings][Observed bindings]].
+
 ** ~findings.json~, ~findings.md~, ~findings.csv~
 
 Written when ~--findings~ is passed.
@@ -727,6 +732,10 @@ Each carrier has ~role~ (~module~, ~dependency~, ~builddependency~,
 compat-layer and installed-only rows), ~module~, and ~installed~ when a
 list was passed.
 
+A run with ~--bindings~ writes ~schema_version~ ~3~ and adds the fields
+described under [[*Observed bindings][Observed bindings]]. A run without the
+flag writes ~2~ and none of them.
+
 A ~--cve~ run writes the same three filenames with a different document.
 ~kind~ is ~cve~.
 ~cve~ is the id.
@@ -743,6 +752,40 @@ stack is ~generation-<generation>.yml~ and ~eb_version~ is absent.
 
 ~component-reach.md~ is the carrier table, then the closure table, the counts line, and each note as ~- note:~.
 The carriers line names the reach class.
+
+* Observed bindings
+
+~--bindings FILE~ on ~rebuild-set~ and ~component-reach~ joins the closure
+with the JSON of ~eb-local consumers NAME/VERSION --json~. The fields exist
+only when the flag was given. The row fields appear on every row whose
+changed module has a bindings file.
+
+| Field | Meaning |
+|-
+| ~observed~ (row) | ~through-forwarder~, ~bound-to-base~, ~bound-to-local~, ~follows-name~, ~declared-only~, or ~not-installed~. The row of the patched easyconfig itself has none |
+| ~action~ (row) | ~switch~, ~rebuild~, ~reload~, ~review~, or ~none~ |
+| ~action_reason~ (row) | Why that action |
+| ~action_counts~ | Rows per action, keys ~switch~, ~rebuild~, ~reload~, ~review~, ~none~ |
+| ~observed_only~ | Installed trees that bind to a changed module and no closure row declares. Each has ~module~, ~consumer~, ~observed~, and ~provider~, the root of the provider the evidence names |
+
+~class~ and ~reason~ keep the declared values. ~notes~ gains the limit the
+scan states for each forwarder, and a line for each bindings file whose module
+no closure row names. In a ~--cve~ document the fields are on each package
+document and ~schema_version~ is ~3~.
+
+| ~observed~ | ~action~ | Rule |
+|-
+| ~bound-to-base~ | ~rebuild~ | The consumer is in the bypass group of a forwarder, or bound by path to a base provider and not to a forwarder. A link switch does not reach it |
+| ~through-forwarder~ | ~switch~ | Bound by path to a forwarder. Retargeting the link reaches it. A row of class ~must-rebuild~ whose edge is not ~runtime~ gets ~review~ and its declared reason |
+| ~bound-to-local~ | ~rebuild~ or ~none~ | Bound by path to a local provider that is not a forwarder. ~rebuild~ when the document lists no base provider, so the local copy is the one that changed; otherwise ~none~ |
+| ~follows-name~ | ~reload~ | Only the module file names the provider |
+| ~declared-only~ | ~review~ | Only the recipe names it: static link, header use, or build-time only |
+| ~not-installed~ | ~none~ | No scanned tree of the consumer binds to the library. The declared class stands |
+
+A consumer listed under several providers takes the strongest evidence, in the
+order of this table, except that a path into a forwarder outranks a path into
+the base copy: a tree that lists both loads through the forwarder.
+
 
 * Backport list (~eb-stack stack sbom --backport-list~)
 

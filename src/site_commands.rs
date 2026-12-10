@@ -7,6 +7,7 @@ use crate::component_reach::parse_compat_layer;
 use crate::dep_filter::{self, FilterDeps};
 use crate::easyblock_reach::{self, diff_sources, reach, read_sources, write_report, DiffRequest};
 use crate::merge_order;
+use crate::observed_bindings::{ActionCounts, Bindings};
 use crate::pr_overlap::{self, easyconfig_record_seeing, overlap_index, pr_record, OverlapConfig};
 use crate::rebuild_set::{self, StackEasystack};
 use crate::{parse_easyconfig_tree, parse_easyconfig_trees, write_json_pretty};
@@ -206,6 +207,9 @@ pub struct RebuildSetRequest {
     pub prefix: Option<PathBuf>,
     /// Compare defined dynamic symbols when `--prefix` is set.
     pub check_static: bool,
+    /// `eb-local consumers NAME/VERSION --json` documents. Each adds
+    /// `observed` and `action` to the rows of its module.
+    pub bindings: Vec<PathBuf>,
     /// Directory for `rebuild-set.json`, `.md`, and `rebuilds/`.
     pub out_dir: PathBuf,
 }
@@ -236,6 +240,11 @@ pub struct RebuildSetRun {
     pub fix_routes: Option<usize>,
     /// Bump, in-place, and recommended module counts, then the stack size.
     pub fix_cost: Option<(usize, usize, usize, usize)>,
+    /// Rows per action, when `--bindings` was given.
+    pub action_counts: Option<ActionCounts>,
+    /// Consumers bound in the installed files and not declared, when
+    /// `--bindings` was given.
+    pub observed_only: usize,
     /// Directory the report was written to.
     pub out_dir: PathBuf,
 }
@@ -259,8 +268,13 @@ impl RebuildSetRun {
                 format!(" findings_modules={count} backport={backport}{routes}")
             })
             .unwrap_or_default();
+        let actions = self
+            .action_counts
+            .as_ref()
+            .map(|counts| format!(" {} observed-only={}", counts.summary(), self.observed_only))
+            .unwrap_or_default();
         format!(
-            "changed={} rows={} must-rebuild={} review={} no-rebuild={} missing={} easystacks={} skipped_easyconfigs={}{findings} out={}",
+            "changed={} rows={} must-rebuild={} review={} no-rebuild={} missing={} easystacks={} skipped_easyconfigs={}{findings} out={}{actions}",
             self.changed,
             self.rows,
             self.must_rebuild,
@@ -298,6 +312,9 @@ pub struct ComponentReachRequest {
     pub compat_layer: Option<PathBuf>,
     /// Dependency specs to drop before the closure.
     pub filter_deps: Vec<String>,
+    /// `eb-local consumers NAME/VERSION --json` documents. Each adds
+    /// `observed` and `action` to the closure rows of its module.
+    pub bindings: Vec<PathBuf>,
     /// RFC 3339 timestamp. `None` means now, in UTC.
     pub generated_at: Option<String>,
     /// Directory for `component-reach.toml`, `.json`, and `.md`.
@@ -324,6 +341,11 @@ pub struct ComponentReachRun {
     pub review: usize,
     /// Dependents that do not need a rebuild.
     pub no_rebuild: usize,
+    /// Closure rows per action, when `--bindings` was given.
+    pub action_counts: Option<ActionCounts>,
+    /// Consumers bound in the installed files and not declared, when
+    /// `--bindings` was given.
+    pub observed_only: usize,
     /// Directory the report was written to.
     pub out_dir: PathBuf,
     /// The document written under `out_dir`. A CVE run is the CVE document.
@@ -333,6 +355,11 @@ pub struct ComponentReachRun {
 impl ComponentReachRun {
     /// The line `eb-stack component-reach` prints.
     pub fn summary(&self) -> String {
+        let actions = self
+            .action_counts
+            .as_ref()
+            .map(|counts| format!(" {} observed-only={}", counts.summary(), self.observed_only))
+            .unwrap_or_default();
         if let Some(cve) = self.document.get("cve").and_then(|value| value.as_str()) {
             let packages = self
                 .document
@@ -341,7 +368,7 @@ impl ComponentReachRun {
                 .map(Vec::len)
                 .unwrap_or(0);
             return format!(
-                "cve={} packages={} generation={} carriers={} changed={} must-rebuild={} review={} no-rebuild={} out={}",
+                "cve={} packages={} generation={} carriers={} changed={} must-rebuild={} review={} no-rebuild={} out={}{actions}",
                 cve,
                 packages,
                 self.generation,
@@ -354,7 +381,7 @@ impl ComponentReachRun {
             );
         }
         format!(
-            "component={} version={} generation={} reach={} carriers={} changed={} must-rebuild={} review={} no-rebuild={} out={}",
+            "component={} version={} generation={} reach={} carriers={} changed={} must-rebuild={} review={} no-rebuild={} out={}{actions}",
             self.component,
             self.version,
             self.generation,
@@ -711,6 +738,7 @@ fn run_pr_overlap_inner(
 
 /// Write the rebuild-set report.
 pub fn run_rebuild_set(args: &RebuildSetRequest) -> Result<RebuildSetRun> {
+    let bindings = load_bindings(&args.bindings)?;
     let installed = load_installed_modules(&args.installed, &args.installed_modulerc)?;
     if args.reachability.is_some() && args.findings.is_none() {
         return Err(usage("--reachability requires --findings"));
@@ -796,6 +824,9 @@ pub fn run_rebuild_set(args: &RebuildSetRequest) -> Result<RebuildSetRun> {
         other => anyhow!(other),
     })?;
     document.reach = crate::findings::reach_for_easyconfigs(&reach, &document.changed);
+    if let Some(bindings) = &bindings {
+        document.apply_bindings(bindings);
+    }
 
     std::fs::create_dir_all(&args.out_dir)?;
     write_json_pretty(&args.out_dir.join("rebuild-set.json"), &document)?;
@@ -870,8 +901,21 @@ pub fn run_rebuild_set(args: &RebuildSetRequest) -> Result<RebuildSetRun> {
             .map(|(_, backport, _, _)| *backport),
         fix_routes: findings_modules.as_ref().map(|(_, _, routes, _)| *routes),
         fix_cost: findings_modules.map(|(_, _, _, cost)| cost),
+        action_counts: document.action_counts.clone(),
+        observed_only: document.observed_only.as_ref().map_or(0, Vec::len),
         out_dir: args.out_dir.clone(),
     })
+}
+
+/// Read every `--bindings` file. `None` when none was given, so a run
+/// without the flag takes no new path.
+fn load_bindings(paths: &[PathBuf]) -> Result<Option<Bindings>> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    Bindings::load(paths)
+        .map(Some)
+        .map_err(|error| usage(format!("--bindings {error}")))
 }
 
 /// Closure totals of one CVE reach document.
@@ -936,6 +980,7 @@ fn run_component_reach_with(
     if let Some(version) = &args.version {
         require_version_req(version)?;
     }
+    let bindings = load_bindings(&args.bindings)?;
     let generated_at = generated_at(args.generated_at.clone(), true)?;
     let trees: Vec<&Path> = args.easyconfigs.iter().map(PathBuf::as_path).collect();
     let parsed = parse_easyconfig_trees(&trees).map_err(|error| {
@@ -989,7 +1034,7 @@ fn run_component_reach_with(
         if let Some(skipped) = skipped {
             notes.push(skipped);
         }
-        let document = cve_reach(
+        let mut document = cve_reach(
             &resolution.id,
             &resolution.components,
             &notes,
@@ -1004,6 +1049,9 @@ fn run_component_reach_with(
                 generated_at: &generated_at,
             },
         );
+        if let Some(bindings) = &bindings {
+            document.apply_bindings(bindings);
+        }
         std::fs::write(
             args.out_dir.join("component-reach.toml"),
             cve_to_toml(&document)?,
@@ -1027,6 +1075,20 @@ fn run_component_reach_with(
             must_rebuild: cve_closure_totals(&document).1,
             review: cve_closure_totals(&document).2,
             no_rebuild: cve_closure_totals(&document).3,
+            action_counts: bindings.as_ref().map(|_| {
+                let mut total = ActionCounts::default();
+                for item in &document.results {
+                    if let Some(counts) = &item.action_counts {
+                        total.merge(counts);
+                    }
+                }
+                total
+            }),
+            observed_only: document
+                .results
+                .iter()
+                .map(|item| item.observed_only.as_ref().map_or(0, Vec::len))
+                .sum(),
             out_dir: args.out_dir.clone(),
             document: serde_json::to_value(&document)?,
         });
@@ -1075,6 +1137,9 @@ fn run_component_reach_with(
     if let Some(skipped) = skipped {
         document.notes.push(skipped);
     }
+    if let Some(bindings) = &bindings {
+        document.apply_bindings(bindings);
+    }
     std::fs::write(
         args.out_dir.join("component-reach.toml"),
         to_toml(&document)?,
@@ -1093,6 +1158,8 @@ fn run_component_reach_with(
         must_rebuild: document.closure_counts.must_rebuild,
         review: document.closure_counts.review,
         no_rebuild: document.closure_counts.no_rebuild,
+        action_counts: document.action_counts.clone(),
+        observed_only: document.observed_only.as_ref().map_or(0, Vec::len),
         out_dir: args.out_dir.clone(),
         document: serde_json::to_value(&document)?,
     })
@@ -4338,6 +4405,7 @@ mod tests {
                 easystack_urls: Vec::new(),
                 compat_layer: None,
                 filter_deps: Vec::new(),
+                bindings: Vec::new(),
                 generated_at: Some("2026-10-24T00:00:00Z".into()),
                 out_dir: out,
                 osv_cache: None,
@@ -4443,6 +4511,7 @@ mod tests {
                 easystack_urls: Vec::new(),
                 compat_layer: None,
                 filter_deps: Vec::new(),
+                bindings: Vec::new(),
                 generated_at: Some("2026-11-01T00:00:00Z".into()),
                 out_dir: out.path().join("out"),
                 osv_cache: None,
