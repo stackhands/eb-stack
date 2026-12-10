@@ -27,7 +27,7 @@ use crate::eb_style::{
 use crate::foreign::ForeignFormat;
 use crate::package::{StackPolicy, STACK_POLICY_SCHEMA_VERSION};
 use crate::package_catalog::{resolve_package_catalog_layers, PackageCatalogLayer};
-use crate::package_closure::{plan_package_closure_with_sources, write_package_closure};
+use crate::package_closure::{plan_package_closure_with_options, write_package_closure};
 use crate::package_config::PackageConfigLayer;
 use crate::package_sources::{PackageSourceRoots, SourceRootKind};
 use crate::package_workflow::{
@@ -1163,14 +1163,11 @@ fn package_plan_run(arguments: &Value) -> Result<Value, String> {
     let source_roots = load_package_source_roots(arguments)?;
     let use_closure = !catalog_paths.is_empty() || !source_roots.source_roots.is_empty();
     let emit_easyblock = optional_bool(arguments, "emit_easyblock");
-    if use_closure && emit_easyblock {
-        return Err("emit_easyblock does not combine with package-closure planning".into());
-    }
+    let options = PackageEmitOptions {
+        easyblock_skeleton_root: emit_easyblock.then(|| output.clone()),
+        ..Default::default()
+    };
     if !use_closure {
-        let options = PackageEmitOptions {
-            easyblock_skeleton_root: emit_easyblock.then(|| output.clone()),
-            ..Default::default()
-        };
         let bundle =
             plan_new_package_with(&request, &options).map_err(|error| error.to_string())?;
         let written = write_package_bundle(&bundle, &output).map_err(|error| error.to_string())?;
@@ -1192,7 +1189,7 @@ fn package_plan_run(arguments: &Value) -> Result<Value, String> {
         layers.push(PackageCatalogLayer::from_path(&path).map_err(|error| error.to_string())?);
     }
     let catalog = resolve_package_catalog_layers(&layers).map_err(|error| error.to_string())?;
-    let closure = plan_package_closure_with_sources(&request, &catalog, &source_roots)
+    let closure = plan_package_closure_with_options(&request, &catalog, &source_roots, &options)
         .map_err(|error| error.to_string())?;
     let package = closure.root.plan.package.name.clone();
     let version = closure.root.plan.package.version.clone();

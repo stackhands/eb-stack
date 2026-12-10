@@ -156,7 +156,10 @@ per line. A range is not a version and supplies nothing.
 Passing ~--easyconfigs~ always uses the closure writer, because that tree is
 also a discovery root. The bundle then contains ~closure.plan.json~,
 ~closure.sbom.cdx.json~, and ~build-order.json~ even when no companion was
-needed. ~--emit-easyblock~ does not combine with that writer.
+needed. ~--emit-easyblock~ applies to the root package in that writer:
+the skeleton lands in the bundle's ~easyblocks/~ directory and the root
+recipes lean on it, while companions keep the ~missing-easyblock~ residual
+when they owe one.
 
 When a direct dependency has no compatible robot candidate, further closure
 inputs close the hole without inventing versions:
@@ -170,8 +173,8 @@ inputs close the hole without inventing versions:
   ~easyblocks/<letter>/<module>.py~, writes it next to the recipes, names the
   derived class as the easyblock and moves the variant options out of the
   emitted recipes. Without it a package that owes an easyblock gets a
-  ~missing-easyblock~ residual. It does not combine with closure planning.
-  ~package bump~ takes the same flag.
+  ~missing-easyblock~ residual. Under closure planning the flag covers the
+  root package only. ~package bump~ takes the same flag.
 
 Robot candidates win over catalog entries. A closed plan writes companion
 packages under ~packages/~, a shared ~easyconfigs/~ overlay, topological
@@ -2534,8 +2537,8 @@ compatibility command surface.
 ~source_checksums~ string array, and the catalog / source-root inputs as
 ~package_catalogs~, ~package_sources~, ~easybuild_sources~, ~conda_sources~,
 ~spack_sources~, and ~cargo_sources~ arrays. ~emit_easyblock~ asks for an
-easyblock skeleton in the bundle and does not combine with package-closure
-planning. ~eb_package_plan~ also takes ~package_index~, a CRAN
+easyblock skeleton for the root package in the bundle, with or without
+package-closure planning. ~eb_package_plan~ also takes ~package_index~, a CRAN
 ~PACKAGES~ file or a ~name==version~ list, the same input as
 ~--package-index~. ~eb_package_bump~ optionals include ~version~,
 ~source_checksum~, ~dependencies~ (object map), ~hierarchy_fixture~,

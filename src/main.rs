@@ -15,7 +15,7 @@ use eb_stack::{
     check_recipe_deps, format_style, format_style_file, inspect_new_package, is_registry_name,
     lint_recipe_files, lint_recipe_files_against, load_json_file, materialize_registry_name,
     packaging_gate, parse_easyconfig_trees, plan_new_package_with, plan_package_bump_with,
-    plan_package_closure_with_sources, resolve_easyconfig_file, resolve_package_catalog_layers,
+    plan_package_closure_with_options, resolve_easyconfig_file, resolve_package_catalog_layers,
     write_json_pretty, write_package_bundle, write_package_closure, BumpPackageRequest,
     ForeignFormat, NewPackageRequest, PackageBundle, PackageCatalogLayer, PackageEmitOptions,
     SolveExtraOut, StackLock, Toolchain, UreqClient,
@@ -3137,11 +3137,6 @@ fn run_package(command: PackageCommand) -> Result<()> {
                 easyconfig_roots: args.easyconfigs,
                 stack_policy,
             };
-            if use_closure && args.emit_easyblock {
-                return Err(usage(
-                    "--emit-easyblock does not combine with package-closure planning",
-                ));
-            }
             let options = PackageEmitOptions {
                 easyblock_skeleton_root: args.emit_easyblock.then(|| args.inspect.out_dir.clone()),
                 ..Default::default()
@@ -3175,7 +3170,8 @@ fn run_package(command: PackageCommand) -> Result<()> {
             }
             let catalog = resolve_package_catalog_layers(&layers)
                 .context("resolve package-source catalog layers")?;
-            let closure = plan_package_closure_with_sources(&request, &catalog, &source_roots)?;
+            let closure =
+                plan_package_closure_with_options(&request, &catalog, &source_roots, &options)?;
             let written = write_package_closure(&closure, &args.inspect.out_dir)?;
             println!("closure_plan={}", written.closure_plan.display());
             println!("closure_sbom={}", written.closure_sbom.display());

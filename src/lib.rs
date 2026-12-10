@@ -170,9 +170,9 @@ pub use package_catalog::{
 };
 pub use package_closure::{
     merge_closure_sboms, package_layout_segment, plan_package_closure,
-    plan_package_closure_with_sources, write_package_closure, ClosureBuildOrder, ClosurePackageRef,
-    ClosurePlanDocument, PackageClosure, PackageClosureError, WrittenPackageClosure,
-    CLOSURE_BUNDLE_SCHEMA_VERSION,
+    plan_package_closure_with_options, plan_package_closure_with_sources, write_package_closure,
+    ClosureBuildOrder, ClosurePackageRef, ClosurePlanDocument, PackageClosure, PackageClosureError,
+    WrittenPackageClosure, CLOSURE_BUNDLE_SCHEMA_VERSION,
 };
 pub use package_emit::{emit_profile_easyconfigs, EmittedEasyconfig, PackageEmitError};
 pub use package_solve::{
