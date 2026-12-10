@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.12.0 - 2026-12-10
+
+### Added
+
+- `component-reach` and `rebuild-set` take `--bindings FILE`, repeatable: the JSON of `eb-local consumers NAME/VERSION --json`. The declared rebuild closure is joined with what the installed files bind to. Each row of the module the file describes gains `observed` and `action` (`switch`, `rebuild`, `reload`, `review`, `none`) with `action_reason`, the document gains `action_counts` and `observed_only` (trees bound in the installed files and not declared), and the summary line ends with the action counts. `class` and `reason` do not change. With the flag, `schema_version` is 6 for `rebuild-set` and 3 for `component-reach`; without it the output is as before. The MCP tools `eb_component_reach` and `eb_rebuild_set` take `bindings`.
+
+### Fixed
+
+- The ledger accepts `cpuid` and `tcg` as a `route`, the names `eb-local --cpu-target` writes into `eb-local-build-mode.json`. A record of a CPUID-masked build was refused before, because the list held only `native`, `kvm` and `qemu`.
+- `recipe lint` treats an empty `EB_STACK_EB` as unset and runs the `eb` on `PATH`, as the other commands that run `eb` do. It skipped `eb --check-contrib` for an empty value, as for `none`.
+
+### Documentation
+
+- Every page carries a meta description, the explanation figures have alt text and a dark rendering that the dark theme shows, the coral nodes have readable text, and keyboard focus rings show on links and the search fields.
+- Help text and the CLI reference now match what `stack admit`, `component-reach`, `ledger` routes, `stack bot-classify`, `stack provided` and `recipe lint` do, and document `EB_STACK_FLAKE8`, `EB_STACK_GIT_RANGES`, `EB_STACK_GIT_RANGE_CACHE` and the Unix-only ledger commands.
+
+
 ## 0.11.1 - 2026-12-10
 
 ### Fixed
