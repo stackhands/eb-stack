@@ -270,4 +270,3 @@ column, toolchain suffix included: ~libfoo/2.1-GCCcore-15.2.0~. A file
 whose module no closure row has adds a note saying so, and no row changes.
 A file that is not that document, or whose ~schema_version~ is not ~1~, is
 refused with its name and exit status 2.
-

@@ -200,4 +200,3 @@ this command does not read them. Paths in binaries that a program builds at
 run time are invisible to the scan too. An action of ~switch~ or ~reload~
 therefore means the files give no reason to rebuild, not that a process was
 seen loading the fixed copy.
-
