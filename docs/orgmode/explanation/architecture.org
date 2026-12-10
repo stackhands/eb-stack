@@ -7,7 +7,7 @@ same canonical package model.
 
 * Data flow
 
-#+begin_src dot :file ../images/pipeline.svg :exports results
+#+begin_src dot :file ../images/pipeline.svg :exports results :results silent
 digraph P {
   graph [fontname="Jost", fontsize=12, rankdir=LR, splines=true, bgcolor="transparent"];
   node  [fontname="Jost", fontsize=12, shape=box, style="rounded,filled",
@@ -32,11 +32,14 @@ digraph P {
 }
 #+end_src
 
+#+ATTR_RST: :alt Data flow: conda-forge and Spack syntax adapters and the EasyBuild recipe adapter feed PackagePlan; the plan gives a planned CycloneDX SBOM and passes through profile materialization, stack policy with Resolvo, a profile lock and one easyconfig per profile to the target, which feeds campaign state with typed findings
+[[file:../images/pipeline.svg]]
+
 * Command surface
 
 CLI namespaces and matching Model Context Protocol (MCP) tools share one workflow graph:
 
-#+begin_src dot :file ../images/command-surface.svg :exports results
+#+begin_src dot :file ../images/command-surface.svg :exports results :results silent
 digraph S {
   graph [fontname="Jost", fontsize=12, rankdir=LR, splines=true, bgcolor="transparent"];
   node  [fontname="Jost", fontsize=11, shape=box, style="rounded,filled",
@@ -62,6 +65,9 @@ digraph S {
   repro -> mcp [style=dashed];
 }
 #+end_src
+
+#+ATTR_RST: :alt Command surface: package, recipe, stack, target, campaign and repro namespaces in sequence, each also reachable as MCP stdio eb_ tools through dashed links
+[[file:../images/command-surface.svg]]
 
 The stack node draws the original five subcommands. ~stack~ also has
 ~from-commit~, ~arch~, ~files~, ~generation~, ~cuda-cc~, ~known-failures~,

@@ -11,7 +11,7 @@ reservation when the scratch inode quota can hold the lane, and exits
 and the [[file:../reference/cli.org][command-line reference]]. A short
 run on the bundled fixture is [[file:../get-started.org][Get started]].
 
-#+begin_src dot :file ../images/sharding-admission.svg :exports results
+#+begin_src dot :file ../images/sharding-admission.svg :exports results :results silent
 digraph A {
   graph [fontname="Jost", fontsize=12, rankdir=TB, splines=true, bgcolor="transparent"];
   node  [fontname="Jost", fontsize=11, shape=box, style="rounded,filled",
@@ -36,6 +36,9 @@ digraph A {
   admit -> refuse;
 }
 #+end_src
+
+#+ATTR_RST: :alt Sharding and admission: a build list becomes closures and groups, giving a prelude list and shard lists with inode footprints; the shard cap feeds stack admit, which exits 0 with a reservation or exits 78 with none
+[[file:../images/sharding-admission.svg]]
 
 * What shares a shard
 

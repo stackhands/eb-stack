@@ -47,7 +47,7 @@ sequential lexicographic maximization over
 ~Policy::effective_root_priority~: fix the highest-priority root's version
 first, keep it fixed, move to the next root.
 
-#+begin_src dot :file ../images/optimization-loop.svg :exports results
+#+begin_src dot :file ../images/optimization-loop.svg :exports results :results silent
 digraph G {
     rankdir=TB;
     node [shape=box, style=filled, fillcolor="white", fontname="Jost", fontsize=12];
@@ -71,6 +71,9 @@ digraph G {
     nextver -> fail [label="no versions left", style=dashed];
 }
 #+end_src
+
+#+ATTR_RST: :alt Loop over roots in priority order: take the next-newest candidate version, pin it with the already-fixed roots and solve feasibility; if feasible fix the version and advance to the next root, otherwise try the next-oldest version, and with no versions left the stack is unsatisfiable
+[[file:../images/optimization-loop.svg]]
 
 Each trial re-solves feasibility (a fresh resolvo SAT call) with the
 candidate version pinned as an exact requirement alongside every
