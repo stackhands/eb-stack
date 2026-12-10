@@ -1,0 +1,1 @@
+Every page carries a meta description, the explanation figures have alt text and a dark rendering that the dark theme shows, the coral nodes have readable text, and keyboard focus rings show on links and the search fields.
