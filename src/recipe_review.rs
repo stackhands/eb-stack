@@ -65,6 +65,10 @@ impl Candidate {
                 .collect::<Vec<_>>()
                 .join("/")
         );
+        // A root written `.` leaves a leading `./` that only adds noise.
+        let path = path
+            .strip_prefix(".")
+            .map_or_else(|_| path.clone(), Path::to_path_buf);
         Self { path, rel }
     }
 
@@ -279,13 +283,11 @@ pub fn easyconfig_roots(repo: Option<&Path>, robot: &[PathBuf]) -> Result<Vec<Pa
             bail!("easyconfigs path {} is not a directory", path.display());
         }
         let nested = dir.join("easybuild").join("easyconfigs");
-        let root: PathBuf = if nested.is_dir() {
+        let root = if nested.is_dir() {
             nested
         } else {
             dir.to_path_buf()
-        }
-        .components()
-        .collect();
+        };
         if !roots.contains(&root) {
             roots.push(root);
         }
