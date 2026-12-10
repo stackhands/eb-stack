@@ -746,6 +746,20 @@ those compilers. `{{ compiler('rust') }}` is kept as a build dependency on
 `Rust`: a Rust core behind CMake, as in metatensor, needs it, and the
 toolchain does not provide it.
 
+A conda-forge recipe's own install tests become `sanity_check_paths`. Classic
+`test: commands:` and rattler-build `tests: - script:` lines of the form
+`test -f ${PREFIX}/P` or `test -d $PREFIX/P` give files and directories, and
+rattler-build `package_contents` gives its `files`, `include` (under
+`include/`), `lib` (`lib/lib<name>.so`) and `bin` entries. Lines selected for
+Windows or macOS only (`# [win]`, `if: win`) are skipped, as are globs and
+paths that still hold a shell variable. For quill, ~test -d
+${PREFIX}/include/quill` and `test -f ${PREFIX}/include/quill/Frontend.h~
+become `dirs: ['include/quill']` and `files: ['include/quill/Frontend.h']`. A
+package config that sets `sanity_check_paths` replaces them. When neither
+gives paths, a conda-forge or Spack plan on a generic easyblock carries a
+`sanity:default-bin-lib` residual: EasyBuild's default check wants a
+non-empty `bin/` and `lib/`, which a library or header-only package fails.
+
 Spack input is parsed as Python syntax but never imported or executed. Literal
 collections and bounded loops are evaluated statically, so data-driven
 `variant()` and `depends_on()` declarations behave like direct calls. A call

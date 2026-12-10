@@ -278,6 +278,7 @@ fn recipe_from_warehouse(value: &Value) -> Result<ForeignRecipe, ForeignError> {
         sources,
         summary: doc.info.summary,
         classifiers: doc.info.classifiers,
+        sanity_paths: None,
         description: None,
         license: doc.info.license,
         dependencies,
@@ -450,6 +451,7 @@ fn parse_requirements_txt(text: &str) -> Result<ForeignRecipe, ForeignError> {
         notes: vec!["parsed from requirements.txt".into()],
         residuals,
         classifiers: Vec::new(),
+        sanity_paths: None,
     })
 }
 

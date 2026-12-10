@@ -346,6 +346,7 @@ fn recipe(fields: CrateFields<'_>) -> Result<ForeignRecipe, ForeignError> {
         notes: vec![note.into()],
         residuals,
         classifiers: Vec::new(),
+        sanity_paths: None,
     })
 }
 

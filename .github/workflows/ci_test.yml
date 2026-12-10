@@ -199,6 +199,7 @@ jobs:
             --test easyblock_layers \
             --test easyblock_owed \
             --test bump_wheel_tags \
+            --test conda_sanity_paths \
             --test extension_provides \
             --test family_site_layer \
             --test fetch_prs_script \

@@ -6,6 +6,7 @@ Inputs for `eb-stack package inspect` and `eb-stack package plan`
 | Path | Format | Notes |
 |------|--------|--------|
 | `conda_zlib/meta.yaml` | classic conda-build `meta.yaml` | plain YAML, single source |
+| `conda_quill/meta.yaml` | classic conda-build `meta.yaml` | frozen from conda-forge quill-feedstock @878fb28; header-only, `test -d`/`test -f ${PREFIX}` checks with `[unix]`/`[win]` selectors |
 | `conda_eon/recipe.yaml` | rattler-build v1 (`context` + multi-source) | frozen from conda-forge eon-feedstock |
 | `spack_zlib/package.py` | minimal Spack DSL | single base class |
 | `spack_eon/package.py` | real Spack `Eon(MesonPackage)` | frozen from spack-packages |

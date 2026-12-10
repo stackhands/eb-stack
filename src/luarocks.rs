@@ -115,6 +115,7 @@ pub fn parse_luarocks_str(text: &str) -> Result<ForeignRecipe, ForeignError> {
             residuals
         },
         classifiers: Vec::new(),
+        sanity_paths: None,
     })
 }
 

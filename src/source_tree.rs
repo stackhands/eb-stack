@@ -501,6 +501,7 @@ mod tests {
             notes: Vec::new(),
             residuals: Vec::new(),
             classifiers: Vec::new(),
+            sanity_paths: None,
         }
     }
 
@@ -688,6 +689,7 @@ mod sdist_overlay_tests {
             notes: Vec::new(),
             residuals: Vec::new(),
             classifiers: Vec::new(),
+            sanity_paths: None,
         };
         let text = std::fs::read_to_string(&path).expect("read back");
         let parsed = toml::from_str::<toml::Value>(&text);
@@ -743,6 +745,7 @@ mod sdist_overlay_tests {
             notes: Vec::new(),
             residuals: Vec::new(),
             classifiers: Vec::new(),
+            sanity_paths: None,
         };
         let found = find_source_tree(&dump, &ingest, "archspec", "0.2.5");
         assert!(

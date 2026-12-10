@@ -246,6 +246,18 @@ fn foreign_easyconfig_parameters(recipe: &ForeignRecipe) -> BTreeMap<String, Eas
         );
         parameters.insert("sanity_check_paths".into(), EasyconfigValue::Table(paths));
     }
+    if let Some(sanity) = &recipe.sanity_paths {
+        // What the recipe's own tests check for under the prefix. Without
+        // it EasyBuild falls back to a non-empty bin/ and lib/, which a
+        // header-only or library package does not have.
+        let list = |paths: &[String]| {
+            EasyconfigValue::List(paths.iter().cloned().map(EasyconfigValue::String).collect())
+        };
+        let mut paths = BTreeMap::new();
+        paths.insert("files".into(), list(&sanity.files));
+        paths.insert("dirs".into(), list(&sanity.dirs));
+        parameters.insert("sanity_check_paths".into(), EasyconfigValue::Table(paths));
+    }
     if recipe.format == ForeignFormat::Cargo {
         // Host Cargo wrapper env (sccache) is not in the EESSI module graph.
         parameters.insert(
