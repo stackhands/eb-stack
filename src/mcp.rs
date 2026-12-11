@@ -920,6 +920,28 @@ fn tool_catalog() -> Vec<Value> {
             ],
         ),
         tool_with_optional(
+            "eb_ledger_ingest_closure",
+            "Record a closure archive in the software ledger from the receipt `eb-local closure export --json` printed, sign the new head, and write the record's inclusion proof beside the archive. Same as `ledger ingest-closure`.",
+            &[
+                ("log", "string"),
+                ("export", "string"),
+                ("module", "string"),
+                ("stack", "string"),
+                ("target", "string"),
+                ("actor", "string"),
+                ("location", "string"),
+                ("key", "string"),
+                ("head_out", "string"),
+            ],
+            &[
+                ("expect_head", "string"),
+                ("public_key", "string"),
+                ("proof_out", "string"),
+                ("tiles", "string"),
+                ("origin", "string"),
+            ],
+        ),
+        tool_with_optional(
             "eb_ledger_move",
             "Record a module migration from a site GPFS tree to a CVMFS repository, verifying referenced record ids and optionally appending the source `retire` record first. Same as `ledger move`.",
             &[
@@ -1110,6 +1132,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_ledger_verify_anchors" => ledger_maintenance_tool(name, arguments),
         "eb_ledger_project" => ledger_maintenance_tool(name, arguments),
         "eb_ledger_ingest_bot" => ledger_ingest_bot_tool(arguments),
+        "eb_ledger_ingest_closure" => ledger_ingest_closure_tool(arguments),
         "eb_ledger_move" => ledger_move_tool(arguments),
         _ => Err(format!("unknown tool: {name}")),
     }
@@ -4241,6 +4264,33 @@ fn ledger_ingest_bot_tool(arguments: &Value) -> Result<Value, String> {
         "text": report.stdout,
         "count": report.appended.len(),
         "ids": ids,
+    }))
+}
+
+fn ledger_ingest_closure_tool(arguments: &Value) -> Result<Value, String> {
+    let report = crate::ledger::ingest_closure(&crate::ledger::IngestClosureRequest {
+        log: required_path(arguments, "log")?,
+        export: required_path(arguments, "export")?,
+        module: required_string(arguments, "module")?,
+        stack: required_string(arguments, "stack")?,
+        target: required_string(arguments, "target")?,
+        actor: required_string(arguments, "actor")?,
+        location: required_string(arguments, "location")?,
+        expect_head: optional_path(arguments, "expect_head"),
+        key: required_path(arguments, "key")?,
+        head_out: required_path(arguments, "head_out")?,
+        public_key: optional_path(arguments, "public_key"),
+        proof_out: optional_path(arguments, "proof_out"),
+        tiles: optional_path(arguments, "tiles"),
+        origin: optional_string(arguments, "origin"),
+    })
+    .map_err(workflow_error)?;
+    Ok(json!({
+        "text": format!("{}\n{}", report.append.summary(), report.proof.stdout.trim_end()),
+        "index": report.append.index,
+        "id": report.append.id,
+        "replayed": report.append.replayed,
+        "proof": report.proof_out.display().to_string(),
     }))
 }
 

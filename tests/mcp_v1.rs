@@ -268,11 +268,12 @@ fn mcp_catalog_matches_the_version_one_workflows() {
         "eb_ledger_verify_anchors",
         "eb_ledger_project",
         "eb_ledger_ingest_bot",
+        "eb_ledger_ingest_closure",
         "eb_ledger_move",
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 68, "unexpected MCP tools: {names:?}");
+    assert_eq!(names.len(), 69, "unexpected MCP tools: {names:?}");
 
     let inspect = response["result"]["tools"]
         .as_array()
@@ -2704,6 +2705,7 @@ fn mcp_schemas_cover_cli_flags() {
         ("eb_ledger_verify_anchors", "ledger verify-anchors"),
         ("eb_ledger_project", "ledger project"),
         ("eb_ledger_ingest_bot", "ledger ingest-bot"),
+        ("eb_ledger_ingest_closure", "ledger ingest-closure"),
         ("eb_ledger_move", "ledger move"),
         ("eb_component_reach", "component-reach"),
         ("eb_target_list", "target list"),
@@ -4129,6 +4131,7 @@ fn every_cli_subcommand_has_an_mcp_tool() {
         ("eb_ledger_verify_anchors", &["ledger", "verify-anchors"]),
         ("eb_ledger_project", &["ledger", "project"]),
         ("eb_ledger_ingest_bot", &["ledger", "ingest-bot"]),
+        ("eb_ledger_ingest_closure", &["ledger", "ingest-closure"]),
         ("eb_ledger_move", &["ledger", "move"]),
         ("eb_pr_overlap", &["pr-overlap"]),
         ("eb_rebuild_set", &["rebuild-set"]),

@@ -781,3 +781,91 @@ fn closure_action_and_ledger_prove_export_verified_proof_packet() {
     );
     assert_ne!(mcp_out["isError"], true, "{mcp_out}");
 }
+
+#[test]
+fn ingest_closure_records_an_export_receipt_and_writes_its_proof() {
+    let fixture = fixture();
+    let archive = fixture.work.join("eon.tar.zst");
+    let receipt = fixture.work.join("eon.tar.zst.json");
+    let closure_id = "ebc89bfb8dee3a84".repeat(4);
+    let digest = "ab".repeat(32);
+    std::fs::write(
+        &receipt,
+        json!({
+            "schema_version": 1,
+            "kind": "closure-export",
+            "closure_id": closure_id,
+            "archive_sha256": digest,
+            "output": s(&archive),
+            "sig": null,
+            "format": "tar.zst",
+            "module_count": 5,
+            "entry_count": 843,
+            "archive_bytes": 1,
+            "delta_skipped": 0
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let head = fixture.work.join("head.json");
+    let args = [
+        "ledger",
+        "ingest-closure",
+        "--log",
+        s(&fixture.log),
+        "--export",
+        s(&receipt),
+        "--module",
+        "eOn/3.7.1-foss-2026.1",
+        "--stack",
+        "2026.06",
+        "--target",
+        "x86_64/amd/zen2",
+        "--actor",
+        "eon-lesson",
+        "--location",
+        "/home/alice/eessi-workflow-installs/0123",
+        "--key",
+        s(&fixture.key),
+        "--head-out",
+        s(&head),
+        "--public-key",
+        s(&fixture.public),
+    ];
+    let out = ok(&eb(&args));
+    assert!(out.contains("appended record 0"), "{out}");
+    assert!(out.contains("wrote inclusion proof for record 0"), "{out}");
+
+    let proof = fixture.work.join("eon.tar.zst.ledger-proof.json");
+    let packet: Value = serde_json::from_str(&std::fs::read_to_string(&proof).unwrap()).unwrap();
+    assert_eq!(packet["index"], 0);
+    let line: Value = serde_json::from_str(packet["record_line"].as_str().unwrap()).unwrap();
+    assert_eq!(line["action"], "closure");
+    assert_eq!(line["module"], "eOn/3.7.1-foss-2026.1");
+    assert_eq!(line["closure"]["closure_id"], closure_id);
+    assert_eq!(line["closure"]["archive_sha256"], digest);
+    assert_eq!(line["closure"]["archive"], "eon.tar.zst");
+    assert_eq!(
+        line["build"]["event_id"],
+        format!("closure:{closure_id}:{digest}")
+    );
+
+    // The same archive again acknowledges the record instead of adding one.
+    let again = ok(&eb(&args));
+    assert!(again.contains("record 0"), "{again}");
+    let lines = std::fs::read_to_string(&fixture.log).unwrap();
+    assert_eq!(lines.lines().count(), 1);
+
+    // A file that is not an export receipt is refused by name.
+    let wrong = fixture.work.join("not-a-receipt.json");
+    std::fs::write(&wrong, "{\"kind\":\"closure-verify\"}").unwrap();
+    let mut bad = args.to_vec();
+    bad[5] = s(&wrong);
+    let refused = eb(&bad);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("is not a closure-export receipt"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+}
