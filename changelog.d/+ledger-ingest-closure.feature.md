@@ -1,1 +1,0 @@
-`eb-stack ledger ingest-closure` records a closure archive from the receipt `eb-local closure export --json` printed: it appends the `closure` record, signs the new head, and writes the record's inclusion proof beside the archive. Recording the same archive again acknowledges the existing record.
