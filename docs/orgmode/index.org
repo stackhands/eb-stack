@@ -10,7 +10,7 @@
        <img class="eb-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
        <div>
          <p class="eb-hero-name">eb-stack</p>
-         <p class="eb-hero-sub">v0.12.0 · Foreign recipes, Resolvo locks, and sharded EasyBuild campaigns</p>
+         <p class="eb-hero-sub">v0.14.0 · Foreign recipes, Resolvo locks, and sharded EasyBuild campaigns</p>
        </div>
      </div>
      <p class="eb-hero-tagline">Turn conda-forge, Spack, PyPI, CRAN, Cargo, LuaRocks, Raku, and EasyBuild recipes into one canonical package plan, a planned CycloneDX SBOM, Resolvo-locked easyconfigs, and verified remote build campaigns.</p>
@@ -32,12 +32,12 @@
 ``eb-stack``
 ============
 
-Version 0.12.0 is the crates.io package and the GitHub release. ``package plan`` and ``package bump`` establish *resolves*. ``campaign run`` establishes *builds* and *binary-verified*. EasyBuild still runs every build; ``eb-stack`` handles planning, locking, sharding, blast-radius analysis, and claim verification around it.
+Version 0.14.0 is the crates.io package and the GitHub release. ``package plan`` and ``package bump`` establish *resolves*. ``campaign run`` establishes *builds* and *binary-verified*. EasyBuild still runs every build; ``eb-stack`` handles planning, locking, sharding, blast-radius analysis, and claim verification around it.
 #+end_export
 
 #+begin_src bash
 cargo install eb_stack --locked        # or fetch a release archive (Linux, macOS, Windows)
-eb-stack --version                     # eb-stack 0.12.0
+eb-stack --version                     # eb-stack 0.14.0
 #+end_src
 
 * Why eb-stack over stock EasyBuild and EESSI-bot

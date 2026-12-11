@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.14.0 - 2026-12-10
+
+### Added
+
+- `eb-stack ledger ingest-closure` records a closure archive from the receipt `eb-local closure export --json` printed: it appends the `closure` record, signs the new head, and writes the record's inclusion proof beside the archive. Recording the same archive again acknowledges the existing record.
+
+
+## 0.13.0 - 2026-12-11
+
+### Added
+
+- The ledger accepts `forward` and `unforward` records, the events [eb-staged-rebuild](https://github.com/stackhands/eb-staged-rebuild) publishes when a stable path `software/NAME/VERSION` is pointed at another tree and when that is rolled back. Such a record needs `build.new_target` and `build.old_target` (`null` only when `build.old_kind` is `missing` or `directory`), an `unforward` needs `corrects`, and `build.old_tree_sha256`, `build.new_tree_sha256`, `build.abi` and `build.consumers` are checked when present. `ledger show --provider MODULE [--target T] [--at RFC3339] [--json]` prints the chain of install, rebuild, retire, move, forward and correction records of a module up to a time and the provider it ends in; a `started` record nothing finished is reported as open and is not the provider. `ledger append` refuses a new record whose `supersedes`, `superseded_by`, `moved_from`, `moved_to` or `corrects` does not name an earlier record of the same module and target. A log that already holds such a link still reads, and `ledger verify --links` reports each one and exits with status 1. The MCP tools `eb_ledger_show` and `eb_ledger_verify` take `provider`, `target`, `at` and `links`.
+
+
 ## 0.12.0 - 2026-12-10
 
 ### Added
