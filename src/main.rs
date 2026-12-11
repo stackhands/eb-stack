@@ -839,7 +839,7 @@ enum LedgerCommand {
     /// record's RFC 9162 inclusion proof packet beside the archive. Recording the
     /// same archive again acknowledges the existing record.
     #[command(
-        after_long_help = "Examples:\n  eb-local closure export eOn/3.7.1-foss-2026.1 -o eon.tar.zst --json > eon.tar.zst.json\n  eb-stack ledger ingest-closure --log ledger/2026.06.jsonl --export eon.tar.zst.json --module eOn/3.7.1-foss-2026.1 --stack 2026.06 --target x86_64/amd/zen2 --actor your-team --location ~/eessi-workflow-installs/0123 --key keys/ledger.pem --head-out ledger/2026.06.head.json --public-key keys/ledger.pub"
+        after_long_help = "Examples:\n  eb-local closure export MyApp/2.0-foss-2026.1 -o myapp.tar.zst --json > myapp.tar.zst.json\n  eb-stack ledger ingest-closure --log ledger/2026.06.jsonl --export myapp.tar.zst.json --module MyApp/2.0-foss-2026.1 --stack 2026.06 --target x86_64/amd/zen2 --actor your-team --location ~/eessi-workflow-installs/0123 --key keys/ledger.pem --head-out ledger/2026.06.head.json --public-key keys/ledger.pub"
     )]
     IngestClosure {
         /// The JSON Lines log. Created when absent.

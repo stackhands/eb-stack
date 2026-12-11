@@ -1438,7 +1438,7 @@ pub struct IngestClosureRequest {
     pub log: PathBuf,
     /// The receipt `eb-local closure export --json` printed for the archive.
     pub export: PathBuf,
-    /// The root module the closure was exported for (`eOn/3.7.1-foss-2026.1`).
+    /// The root module the closure was exported for (`MyApp/2.0-foss-2026.1`).
     pub module: String,
     /// Stack identifier (`2026.06`).
     pub stack: String,
