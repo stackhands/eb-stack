@@ -1,6 +1,6 @@
 //! Per-stack software ledger: one append-only JSON Lines file of install,
-//! rebuild, retire, move, access, removal, finding, correction and closure
-//! events, hashed as an RFC 9162 Merkle log.
+//! rebuild, retire, move, forward, access, removal, finding, correction and
+//! closure events, hashed as an RFC 9162 Merkle log.
 //!
 //! Each line is the canonical JSON of one record: keys sorted by their UTF-8
 //! bytes, no whitespace outside strings, integers only. The leaf of record
@@ -45,12 +45,18 @@ pub const ACTIONS: &[&str] = &[
     "retire",
     "unretire",
     "move",
+    "forward",
+    "unforward",
     "access",
     "remove",
     "finding",
     "correction",
     "closure",
 ];
+
+/// What a `forward` found at the stable path, in `build.old_kind`: nothing,
+/// a real directory, or a link.
+pub const FORWARD_OLD_KINDS: &[&str] = &["missing", "directory", "link"];
 
 /// Stages of an operation that runs in steps.
 pub const STAGES: &[&str] = &["started", "finished", "aborted"];
@@ -251,7 +257,222 @@ pub fn check_fields(record: &Map<String, Value>) -> Result<()> {
             bail!("ledger field build.inodes_peak must be a whole number of inodes, not {peak}");
         }
     }
+    if action == "forward" || action == "unforward" {
+        check_forward(action, record)?;
+    }
     event_id(record)?;
+    Ok(())
+}
+
+fn is_hex64(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Check the `build` object of a `forward` or `unforward` record.
+///
+/// A forward changes what a stable path `software/NAME/VERSION` leads to.
+/// `build.new_target` is the tree the path leads to after a `forward`, and
+/// `build.old_target` the text of the link it replaced. `build.old_target`
+/// is `null` only when `build.old_kind` says the path was `missing` or a
+/// `directory`. An `unforward` carries the `build` of the `forward` it
+/// undoes and names that record in `corrects`.
+///
+/// Optional members are checked when present: `old_kind` is one of
+/// [`FORWARD_OLD_KINDS`]; `end_condition` is a string or `null`;
+/// `old_tree_sha256` and `new_tree_sha256` are 64 lower-case hex characters
+/// or `null`; `abi` is an object whose members are integers, booleans or
+/// strings; `consumers` is an object of non-negative integer counts, with an
+/// optional `bindings_sha256` of 64 lower-case hex characters.
+fn check_forward(action: &str, record: &Map<String, Value>) -> Result<()> {
+    let Some(build) = record.get("build").and_then(Value::as_object) else {
+        bail!("a {action} record requires a build object");
+    };
+    match build.get("new_target") {
+        Some(Value::String(text)) if !text.is_empty() => {}
+        _ => bail!("{action} record field build.new_target must be a non-empty string"),
+    }
+    let old_kind = match build.get("old_kind") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(kind)) if FORWARD_OLD_KINDS.contains(&kind.as_str()) => {
+            Some(kind.as_str())
+        }
+        Some(other) => bail!(
+            "{action} record field build.old_kind is {other}, not one of {}",
+            FORWARD_OLD_KINDS.join(", ")
+        ),
+    };
+    match build.get("old_target") {
+        Some(Value::String(text)) if !text.is_empty() => {}
+        Some(Value::Null) if matches!(old_kind, Some("missing" | "directory")) => {}
+        _ => bail!(
+            "{action} record field build.old_target must be a non-empty string, or null \
+             when build.old_kind is missing or directory"
+        ),
+    }
+    match build.get("end_condition") {
+        None | Some(Value::Null | Value::String(_)) => {}
+        Some(other) => {
+            bail!("{action} record field build.end_condition must be a string, not {other}")
+        }
+    }
+    for field in ["old_tree_sha256", "new_tree_sha256"] {
+        match build.get(field) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(text)) if is_hex64(text) => {}
+            Some(other) => bail!(
+                "{action} record field build.{field} must be 64 lower-case hex characters, \
+                 not {other}"
+            ),
+        }
+    }
+    if let Some(abi) = build.get("abi") {
+        let Some(abi) = abi.as_object() else {
+            bail!("{action} record field build.abi must be an object, not {abi}");
+        };
+        for (name, value) in abi {
+            let plain = match value {
+                Value::Bool(_) | Value::String(_) => true,
+                Value::Number(number) => !number.is_f64(),
+                _ => false,
+            };
+            if !plain {
+                bail!(
+                    "{action} record field build.abi.{name} must be an integer, a boolean \
+                     or a string, not {value}"
+                );
+            }
+        }
+    }
+    if let Some(consumers) = build.get("consumers") {
+        let Some(consumers) = consumers.as_object() else {
+            bail!("{action} record field build.consumers must be an object, not {consumers}");
+        };
+        for (name, value) in consumers {
+            if name == "bindings_sha256" {
+                if !value.as_str().is_some_and(is_hex64) {
+                    bail!(
+                        "{action} record field build.consumers.bindings_sha256 must be 64 \
+                         lower-case hex characters, not {value}"
+                    );
+                }
+            } else if value.as_u64().is_none() {
+                bail!(
+                    "{action} record field build.consumers.{name} must be a non-negative integer, \
+                     not {value}"
+                );
+            }
+        }
+    }
+    if action == "unforward" && !record.contains_key("corrects") {
+        bail!("an unforward record names the forward it undoes in corrects");
+    }
+    Ok(())
+}
+
+/// A link field that does not name an earlier record of the same module and
+/// target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkProblem {
+    /// Leaf number of the record that carries the link.
+    pub index: usize,
+    /// The link field, one of `supersedes`, `superseded_by`, `moved_from`,
+    /// `moved_to` and `corrects`.
+    pub field: String,
+    /// The record id the field holds.
+    pub names: String,
+    /// What is wrong with it.
+    pub problem: String,
+}
+
+impl LinkProblem {
+    /// One line for a report.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        format!(
+            "record {} {} {} {}",
+            self.index, self.field, self.names, self.problem
+        )
+    }
+}
+
+/// The links of `record`, which is or would be line `index`, that do not
+/// name a record of `by_id` that is earlier and of the same module and
+/// target.
+fn record_link_problems(
+    record: &Map<String, Value>,
+    index: usize,
+    by_id: &std::collections::HashMap<&str, &Entry>,
+) -> Vec<LinkProblem> {
+    let mut problems = Vec::new();
+    for field in LINKS {
+        let Some(names) = record.get(*field).and_then(Value::as_str) else {
+            continue;
+        };
+        let problem = match by_id.get(names) {
+            None => Some("names no record in this log".to_string()),
+            Some(named) if named.index >= index => Some(format!(
+                "names record {}, which is not earlier",
+                named.index
+            )),
+            Some(named) => ["module", "target"].iter().find_map(|key| {
+                (named.record.get(*key) != record.get(*key)).then(|| {
+                    format!(
+                        "names record {} of {key} {}, not {}",
+                        named.index,
+                        named.record.get(*key).unwrap_or(&Value::Null),
+                        record.get(*key).unwrap_or(&Value::Null)
+                    )
+                })
+            }),
+        };
+        if let Some(problem) = problem {
+            problems.push(LinkProblem {
+                index,
+                field: (*field).to_string(),
+                names: names.to_string(),
+                problem,
+            });
+        }
+    }
+    problems
+}
+
+/// Every link in `entries` that does not name an earlier record of the same
+/// module and target, in log order.
+///
+/// A link is one of `supersedes`, `superseded_by`, `moved_from`, `moved_to`
+/// and `corrects`. `append` refuses a new record with such a link; a log
+/// that already holds one still reads, and `verify --links` reports it.
+#[must_use]
+pub fn link_problems(entries: &[Entry]) -> Vec<LinkProblem> {
+    let by_id = entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry))
+        .collect::<std::collections::HashMap<_, _>>();
+    entries
+        .iter()
+        .flat_map(|entry| record_link_problems(&entry.record, entry.index, &by_id))
+        .collect()
+}
+
+/// Refuse `entry`, a record about to follow `earlier`, when one of its links
+/// does not name a record of `earlier` with the same module and target.
+fn check_new_links(earlier: &[Entry], entry: &Entry) -> Result<()> {
+    let by_id = earlier
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry))
+        .collect::<std::collections::HashMap<_, _>>();
+    if let Some(problem) = record_link_problems(&entry.record, entry.index, &by_id).first() {
+        bail!(
+            "ledger field {} {} {}; a link names an earlier record of the same module and target",
+            problem.field,
+            problem.names,
+            problem.problem
+        );
+    }
     Ok(())
 }
 
@@ -1320,7 +1541,9 @@ pub fn append_value(request: &AppendValueRequest) -> Result<AppendReport> {
         }
         previous
     } else {
-        seal_record(record, entries.len(), &now).with_context(|| request.label.clone())?
+        let sealed = seal_record(record, entries.len(), &now)
+            .and_then(|sealed| check_new_links(&entries, &sealed).map(|()| sealed));
+        sealed.with_context(|| request.label.clone())?
     };
     if let Some(expected) = &expected {
         let current_leaves = leaves(&entries);
@@ -1637,18 +1860,23 @@ pub struct VerifyReport {
     pub tiles_size: u64,
     /// The tile log's root, lower-case hex.
     pub tiles_root: String,
+    /// Links that do not name an earlier record of the same module and
+    /// target, from [`link_problems`]. They do not fail the proof.
+    pub links: Vec<LinkProblem>,
     /// What the command prints.
     pub stdout: String,
 }
 
 /// Check an inclusion or consistency proof computed from the log against
 /// signed heads, then that the tile log extends the head and holds the
-/// same lines. Any failure is an error.
+/// same lines. Any failure is an error. The report also lists the links
+/// that [`link_problems`] finds, which is not an error here.
 pub fn verify(request: &VerifyRequest) -> Result<VerifyReport> {
     let trusted = read_public_key(&request.public_key)?;
     let entries = read_log(&request.log)?;
     let all = leaves(&entries);
     let mut report = verify_proof(request, &trusted, &entries, &all)?;
+    report.links = link_problems(&entries);
     let (size, root) = match &request.mode {
         VerifyMode::Inclusion { head, .. } => {
             let head = SignedHead::read(head)?;
@@ -1718,6 +1946,7 @@ fn verify_proof(
                 proof: proof.iter().map(|node| rfc9162::hex(node)).collect(),
                 tiles_size: 0,
                 tiles_root: String::new(),
+                links: Vec::new(),
                 stdout: format!(
                     "record {record} id {} is in the head of size {} root {}\n",
                     entries[*record].id, head.size, head.root
@@ -1773,6 +2002,7 @@ fn verify_proof(
                 proof: proof.iter().map(|node| rfc9162::hex(node)).collect(),
                 tiles_size: 0,
                 tiles_root: String::new(),
+                links: Vec::new(),
                 stdout: format!(
                     "the head of size {} root {} extends the head of size {} root {}\n",
                     to.size, to.root, from.size, from.root

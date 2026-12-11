@@ -824,13 +824,19 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_ledger_show",
-            "List ledger records newest first, optionally for one module or software name. Same table as `ledger show`.",
+            "List ledger records newest first, optionally for one module or software name. With provider (a full module name), return instead the chain of records that decide where that module is up to the time at, on target, and the provider the chain ends in. Same output as `ledger show`.",
             &[("log", "string")],
-            &[("package", "string"), ("json", "boolean")],
+            &[
+                ("package", "string"),
+                ("provider", "string"),
+                ("target", "string"),
+                ("at", "string"),
+                ("json", "boolean"),
+            ],
         ),
         tool_with_optional(
             "eb_ledger_verify",
-            "Check that a ledger record is in a signed head (record and head), or that one signed head extends another (from and to), and that the tile log extends the head with the same lines. Same checks as `ledger verify`.",
+            "Check that a ledger record is in a signed head (record and head), or that one signed head extends another (from and to), and that the tile log extends the head with the same lines. With links, fail when a link does not name an earlier record of the same module and target. Same checks as `ledger verify`.",
             &[("log", "string"), ("public_key", "string")],
             &[
                 ("record", "integer"),
@@ -839,6 +845,7 @@ fn tool_catalog() -> Vec<Value> {
                 ("to", "string"),
                 ("tiles", "string"),
                 ("origin", "string"),
+                ("links", "boolean"),
             ],
         ),
         tool_with_optional(
@@ -4063,6 +4070,33 @@ fn ledger_find_tool(arguments: &Value) -> Result<Value, String> {
 }
 
 fn ledger_show_tool(arguments: &Value) -> Result<Value, String> {
+    if let Some(module) = optional_string(arguments, "provider") {
+        if optional_string(arguments, "package").is_some() {
+            return Err("pass package or provider, not both".to_string());
+        }
+        let report = crate::ledger_provider::provider(&crate::ledger_provider::ProviderRequest {
+            log: required_path(arguments, "log")?,
+            module,
+            target: optional_string(arguments, "target"),
+            at: optional_string(arguments, "at"),
+            json: optional_bool(arguments, "json"),
+        })
+        .map_err(workflow_error)?;
+        return Ok(json!({
+            "text": report.stdout,
+            "module": report.module,
+            "target": report.target,
+            "at": report.at,
+            "chain": report.chain,
+            "open": report.open,
+            "provider": report.provider,
+        }));
+    }
+    for name in ["target", "at"] {
+        if optional_string(arguments, name).is_some() {
+            return Err(format!("{name} needs provider"));
+        }
+    }
     let report = crate::ledger::show(&crate::ledger::ShowRequest {
         log: required_path(arguments, "log")?,
         package: optional_string(arguments, "package"),
@@ -4099,12 +4133,25 @@ fn ledger_verify_tool(arguments: &Value) -> Result<Value, String> {
         origin: optional_string(arguments, "origin"),
     })
     .map_err(workflow_error)?;
+    if optional_bool(arguments, "links") && !report.links.is_empty() {
+        return Err(format!(
+            "{} ledger links do not name an earlier record of the same module and target: {}",
+            report.links.len(),
+            report
+                .links
+                .iter()
+                .map(crate::ledger::LinkProblem::summary)
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
     Ok(json!({
         "text": report.stdout,
         "kind": report.kind,
         "proof": report.proof,
         "tiles_size": report.tiles_size,
         "tiles_root": report.tiles_root,
+        "links": report.links,
     }))
 }
 

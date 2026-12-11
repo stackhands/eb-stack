@@ -9545,8 +9545,8 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `ledger head` | Sign a ledger's current head and the tile log's checkpoint, for a published anchor |
 | `ledger tiles` | Write the tile log beside a ledger, or bring it up to date |
 | `ledger find` | Find records by `field=value` keys through the tile log's sidecars, each proven in the checkpoint |
-| `ledger show` | List ledger records newest first, for one module or software name |
-| `ledger verify` | Check that a record is in a signed head, or that one signed head extends another, and that the tile log agrees |
+| `ledger show` | List ledger records newest first, for one module or software name, or say what provided a module at a time |
+| `ledger verify` | Check that a record is in a signed head, or that one signed head extends another, and that the tile log agrees; with `--links`, that every link names an earlier record of the same module and target |
 | `ledger prove` | Export a standalone RFC 9162 inclusion proof packet for one record against a signed head (consumed by `eb-local closure verify --ledger-proof`) |
 | `ledger backfill` | Append `finding` records for software observed at a stated time, from a manifest pinned by its SHA-256 |
 | `ledger anchor` | Sign today's head and add it to a directory of immutable daily anchors |
@@ -11536,13 +11536,17 @@ eb-stack ledger find \
 
 eb-stack ledger show --log ledger/2026.06.jsonl [--package NAME] [--json]
 
-eb-stack ledger verify \
-  --log ledger/2026.06.jsonl --public-key KEY.pub \
-  --record N --head HEAD.json [--tiles DIR] [--origin ORIGIN]
+eb-stack ledger show \
+  --log ledger/2026.06.jsonl --provider MODULE \
+  [--target x86_64/amd/zen4] [--at RFC3339] [--json]
 
 eb-stack ledger verify \
   --log ledger/2026.06.jsonl --public-key KEY.pub \
-  --from HEAD1.json --to HEAD2.json [--tiles DIR] [--origin ORIGIN]
+  --record N --head HEAD.json [--tiles DIR] [--origin ORIGIN] [--links]
+
+eb-stack ledger verify \
+  --log ledger/2026.06.jsonl --public-key KEY.pub \
+  --from HEAD1.json --to HEAD2.json [--tiles DIR] [--origin ORIGIN] [--links]
 
 eb-stack ledger prove \
   --log ledger/2026.06.jsonl --record N --head HEAD.json \
@@ -11607,11 +11611,11 @@ order and spacing append the same line.
 | `target` | CPU target and accelerator, e.g. `x86_64/amd/zen4` |
 | `module` | Module name, e.g. `PETSc/3.25.0-foss-2026.1` |
 | `location` | The installation path that RPATHs use |
-| `action` | `install`, `rebuild-inplace`, `rebuild-bump`, `retire`, `unretire`, `move`, `access`, `remove`, `finding`, `correction`, or `closure` |
+| `action` | `install`, `rebuild-inplace`, `rebuild-bump`, `retire`, `unretire`, `move`, `forward`, `unforward`, `access`, `remove`, `finding`, `correction`, or `closure` |
 | `stage` | Optional: `started`, `finished`, or `aborted`, for an operation that runs in steps |
 | `route` | Optional: `native`, `cpuid`, `kvm`, `tcg` or `qemu`, where the build ran; the first four are the routes `eb-local --cpu-target` records |
-| `reason`, `easyconfig`, `sources`, `sbom`, `modulefile`, `build`, `closure` | Optional JSON: free text or an object of references and SHA-256 sums. `build` as an object may carry `job` (a `ledger find` key) and `inodes_peak`, the most inodes the build tree held on scratch, a whole number, which `stack footprints` reads. `closure` carries closure metadata (such as `closure_id`, `manifest_sha256`, `archive_sha256`, `format`, and `modules`) for `action = "closure"` records |
-| `supersedes`, `superseded_by`, `moved_from`, `moved_to`, `corrects` | Optional `id` of a related record. A `correction` needs `corrects` |
+| `reason`, `easyconfig`, `sources`, `sbom`, `modulefile`, `build`, `closure` | Optional JSON: free text or an object of references and SHA-256 sums. `build` as an object may carry `job` (a `ledger find` key) and `inodes_peak`, the most inodes the build tree held on scratch, a whole number, which `stack footprints` reads. `closure` carries closure metadata (such as `closure_id`, `manifest_sha256`, `archive_sha256`, `format`, and `modules`) for `action = "closure"` records. A `forward` or `unforward` needs a `build` object; its members are under /Forwards/ |
+| `supersedes`, `superseded_by`, `moved_from`, `moved_to`, `corrects` | Optional `id` of a related record: an earlier record of the same `module` and `target`. A `correction` and an `unforward` need `corrects` |
 | `index` | Leaf number. Written by `append`; a record that carries another value is refused |
 | `id` | SHA-256 of the canonical record without `id` and `sig`. Written by `append`; a record that carries another value is refused |
 | `sig` | Optional per-record signature, kept in the line and left out of `id` |
@@ -11620,6 +11624,56 @@ The first fields are required non-empty strings: `ts`, `actor`, `stack`,
 `target`, `module`, `location`, and `action`. A wrong record is never edited:
 a `correction` record follows it. Licence numbers, keys and tokens do not
 belong in a record.
+
+**Actions.** What each action records:
+
+| Action | Event |
+| --- | --- |
+| `install` | A module is installed at `location` |
+| `rebuild-inplace`, `rebuild-bump` | A module is rebuilt at its `location`, or as a new version |
+| `retire`, `unretire` | A module file is taken out of the module tree, or put back |
+| `move` | A module now lives at another `location`; `moved_from` and `moved_to` name the records of both ends |
+| `forward` | The stable path `location` (`software/NAME/VERSION` in a site layer) now leads to the tree `build.new_target` |
+| `unforward` | The `forward` named in `corrects` is rolled back: `location` is what it was before |
+| `access` | Who may use a module changed |
+| `remove` | An installation is deleted |
+| `finding` | Something observed about a module, such as an advisory or a backfilled observation |
+| `correction` | The record named in `corrects` is wrong or was undone |
+| `closure` | A closure archive of the module was written |
+
+**Forwards.** A forwarder is a link `software/NAME/VERSION` in a site layer
+that leads to the tree of the base stack or to a tree the site built. A
+take over points it at a site tree; a give back points it at the base
+tree again. Both are `forward` records, written by
+[eb-staged-rebuild](https://stackhands.github.io/eb-staged-rebuild/)
+with `stage` `started` and then `finished`. A rollback of a finished
+forward is two `unforward` records, `started` and `finished`, that carry
+the `build` of the forward and name its `finished` record in `corrects`.
+A forward that never finished is closed by a `forward` record with stage
+`aborted`. `append` checks these members of `build`:
+
+| Member of `build` | Content |
+| --- | --- |
+| `new_target` | Required. The tree `location` leads to after the forward |
+| `old_target` | Required. The text of the link the forward replaced; `null` only when `old_kind` is `missing` or `directory` |
+| `old_kind` | Optional: `missing`, `directory` or `link`, what the forward found at `location` |
+| `end_condition` | Optional text: when the forward is expected to be given back |
+| `old_tree_sha256`, `new_tree_sha256` | Optional: 64 lower-case hex characters, or `null` |
+| `abi` | Optional object whose members are integers, booleans or strings |
+| `consumers` | Optional object of non-negative integer counts, with an optional `bindings_sha256` of 64 lower-case hex characters |
+
+Other members, such as `event_id`, `run_id`, `module_file`, `tool`,
+`old_libs`, `new_libs`, `base_module_sha256` and `abi_override`, are kept
+as written. A record that lacks `new_target` or `old_target`, or whose
+optional member has another shape, is refused.
+
+**Links.** `append` refuses a new record whose `supersedes`,
+`superseded_by`, `moved_from`, `moved_to` or `corrects` names no record in
+the log, or a record of another `module` or another `target`. Every
+record in the log is earlier than the new one, so a link never names a
+later record. A retry that is acknowledged as already recorded is not
+checked again. A log that already holds a link outside the rule still
+reads; `verify --links` reports it.
 
 **Reading a log.** `show`, `verify`, `head` and `append` read every line and
 refuse the log when a line is not canonical, its `index` is not its line
@@ -11669,6 +11723,58 @@ first, then `K of N records`; `stage` is empty for a record without one.
 `--package` matches a whole module name, or the software
 name before its `/`. `--json` prints the records as a JSON array.
 
+**Provider.** `show --provider MODULE` answers what provided a module at a
+time. `MODULE` is the full module name. `--at` is an RFC 3339 time;
+records with a later `ts` are left out, and without `--at` every record
+counts. `--target` picks the CPU target and is needed only when the
+module has records on several; without it that case is status 2 and the
+message lists the targets. The command reads the log as `show` does and
+prints, oldest first, the `install`, `rebuild-inplace`, `rebuild-bump`,
+`retire`, `unretire`, `move`, `remove`, `forward`, `unforward` and
+`correction` records of the module: `index`, `ts`, `action`, `stage`,
+`status`, `location` and, for a forward, what the location leads to.
+The `status` of a record is one of:
+
+| Status | Meaning |
+| --- | --- |
+| `effective` | Stageless or `finished`, and not voided |
+| `corrected` | Voided by a later `correction` or `unforward` that is stageless or `finished` and names it in `corrects` |
+| `started` | Stage `started`, and a later record of the same `action`, `corrects` and `build.run_id` finished or aborted it |
+| `open` | Stage `started`, and nothing finished or aborted it up to `--at` |
+| `aborted` | Stage `aborted` |
+
+The provider is read from the newest `effective` record. An open record
+is never the provider. After the table comes the line ~provider of
+MODULE on TARGET at TIME: STATE LOCATION -> TREE; end condition: TEXT;
+record N id ID (ACTION at TS)`, or `provider of MODULE: no record~ when
+no record decides it, which is status 0. Each open record follows on a
+line `open: record N ACTION started at TS and has not finished`. `STATE` is
+`installed` (`install`, a rebuild or `unretire`), `moved`, `retired`,
+`removed`, `forwarded` or `absent`. For a `forward`, `TREE` is
+`build.new_target` and the end condition is `build.end_condition`. A
+finished `unforward` puts the location back: `forwarded` to
+`build.old_target` when the forward replaced a link, `installed` when it
+replaced a directory, and `absent` when there was nothing; the end
+condition is the one of the earlier forward that led to the same tree,
+when the log has it. `--json` prints one object with `module`, `target`,
+`at`, `chain` (per record: `index`, `id`, `ts`, `action`, `stage`,
+`status`, `location`, `old_target`, `new_target`, `corrects`,
+`corrected_by`), `open` (the indices of open records) and `provider`
+(`state`, `location`, `leads_to`, `end_condition`, `index`, `id`,
+`action`, `ts`), or `null` for `provider`.
+
+```bash
+eb-stack ledger show --log ledger/2026.06.jsonl \
+  --provider PETSc/3.25.0-foss-2026.1 --at 2026-11-05T00:00:00Z
+```
+
+```
+index	ts	action	stage	status	location	leads to
+0	2026-11-03T10:00:00Z	forward	started	started	/project/mygroup/eb-overlay/software/PETSc/3.25.0-foss-2026.1	/project/mygroup/eb-overlay/state/generations/r1/software/PETSc/3.25.0-foss-2026.1
+1	2026-11-03T10:00:05Z	forward	finished	effective	/project/mygroup/eb-overlay/software/PETSc/3.25.0-foss-2026.1	/project/mygroup/eb-overlay/state/generations/r1/software/PETSc/3.25.0-foss-2026.1
+provider of PETSc/3.25.0-foss-2026.1 on x86_64/amd/zen4 at 2026-11-05T00:00:00Z: forwarded /project/mygroup/eb-overlay/software/PETSc/3.25.0-foss-2026.1 -> /project/mygroup/eb-overlay/state/generations/r1/software/PETSc/3.25.0-foss-2026.1; end condition: the base stack carries PETSc 3.25.1; record 1 id 9f2c... (forward at 2026-11-03T10:00:05Z)
+```
+
 `verify --record N --head HEAD` checks HEAD's signature against
 `--public-key`, computes the inclusion proof of record N from the first
 `size` lines, and checks it against HEAD's root. A record removed from the
@@ -11678,7 +11784,13 @@ size to HEAD2's size, and checks that it yields both roots. A log rewritten
 under HEAD1 and signed again fails, because no proof yields the old root
 and the new one. After the proof, `verify` checks the tile log as
 described next, and prints ~tile log size S root ROOT extends the head
-and holds the same lines~.
+and holds the same lines`. With `--links~ it then checks every
+`supersedes`, `superseded_by`, `moved_from`, `moved_to` and `corrects` in
+the log against the rule under /Links/. It prints ~every link names an
+earlier record of the same module and target`, or one line `link
+problem: record N FIELD ID PROBLEM~ per link and exits with status 1.
+Without `--links` the links are not checked and a log with such a link
+verifies as before.
 
 **Tile log.** Beside the file, `append` keeps the same lines as a
 [C2SP tlog-tiles](https://c2sp.org/tlog-tiles) log through the
@@ -12034,11 +12146,15 @@ takes `tiles`. `eb_ledger_find` requires `log`, `public_key` and `keys`
 `origin` and `json`; it returns `found` (index and record per hit),
 `unsigned`, `checkpoint_size` and `checkpoint_root`.
 `eb_ledger_show` requires `log` and takes `package` and `json`, and returns
-the records. `eb_ledger_verify` requires `log` and `public_key`, and either
-`record` (an integer) with `head`, or `from` with `to`, and takes `tiles`
-and `origin`; it returns the proof nodes and the tile log's `tiles_size`
-and `tiles_root`, and a proof or a tile log that does not check is a
-tool error. `eb_ledger_prove` requires `log`, `record` (an integer) and
+the records; with `provider` (a full module name) it takes `target` and
+`at` and returns `module`, `target`, `at`, `chain`, `open` and `provider`
+as `show --provider --json` prints them. `eb_ledger_verify` requires
+`log` and `public_key`, and either `record` (an integer) with `head`, or
+`from` with `to`, and takes `tiles`, `origin` and `links`; it returns the
+proof nodes, the tile log's `tiles_size` and `tiles_root`, and `links`
+(the link problems, each with `index`, `field`, `names` and `problem`).
+A proof or a tile log that does not check is a tool error, and so is a
+link problem when `links` is true. `eb_ledger_prove` requires `log`, `record` (an integer) and
 `head`, and takes optional `public_key` and `out`; it returns a standalone
 `eb-stack-ledger-proof` JSON packet suitable for offline verification with
 `eb-local closure verify --ledger-proof`. Each of these tools

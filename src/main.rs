@@ -589,18 +589,36 @@ enum LedgerCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List records, newest first.
+    /// List records, newest first, or say what provided a module at a time.
+    ///
+    /// `--provider MODULE` prints, oldest first, the install, rebuild,
+    /// retire, unretire, move, remove, forward, unforward and correction
+    /// records of that module up to `--at`, and then the provider they end
+    /// in: its state, its location, what a forwarded location leads to, the
+    /// end condition of that forward, and the index and id of the deciding
+    /// record. A `started` record nothing has finished or aborted is
+    /// reported as open and is never the provider. A `finished` correction
+    /// or unforward voids the record it corrects.
     #[command(
-        after_long_help = "Examples:\n  eb-stack ledger show --log ledger/2026.06.jsonl\n  eb-stack ledger show --log ledger/2026.06.jsonl --package PETSc/3.25.0-foss-2026.1 --json"
+        after_long_help = "Examples:\n  eb-stack ledger show --log ledger/2026.06.jsonl\n  eb-stack ledger show --log ledger/2026.06.jsonl --package PETSc/3.25.0-foss-2026.1 --json\n  eb-stack ledger show --log ledger/2026.06.jsonl --provider PETSc/3.25.0-foss-2026.1 --at 2026-11-03T10:00:00Z"
     )]
     Show {
         /// The JSON Lines log.
         #[arg(long)]
         log: PathBuf,
         /// A module name (`PETSc/3.25.0-foss-2026.1`) or a software name (`PETSc`).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "provider")]
         package: Option<String>,
-        /// Print the records as a JSON array instead of a table.
+        /// A full module name: print the chain of records that decide where it is, and its provider.
+        #[arg(long, value_name = "MODULE")]
+        provider: Option<String>,
+        /// With `--provider`: the CPU target (`x86_64/amd/zen4`). Needed when the module has records on several.
+        #[arg(long, requires = "provider")]
+        target: Option<String>,
+        /// With `--provider`: answer for this time, RFC 3339. Defaults to every record.
+        #[arg(long, value_name = "RFC3339", requires = "provider")]
+        at: Option<String>,
+        /// Print JSON instead of a table: the records as an array, or the `--provider` report.
         #[arg(long)]
         json: bool,
     },
@@ -611,9 +629,12 @@ enum LedgerCommand {
     /// must be signed by `--public-key`. The tile log must extend the head
     /// and hold the same lines, and a checkpoint it holds must be signed by
     /// the same key. Exit status 1 when a proof, a signature or the tile
-    /// log does not check.
+    /// log does not check. `--links` also checks that every `supersedes`,
+    /// `superseded_by`, `moved_from`, `moved_to` and `corrects` names an
+    /// earlier record of the same module and target, prints each one that
+    /// does not, and exits with status 1 when there is one.
     #[command(
-        after_long_help = "Examples:\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --record 3 --head head.json\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --from anchor-1102.json --to anchor-1103.json",
+        after_long_help = "Examples:\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --record 3 --head head.json\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --from anchor-1102.json --to anchor-1103.json\n  eb-stack ledger verify --log ledger/2026.06.jsonl --public-key ledger.pub --from anchor-1102.json --to anchor-1103.json --links",
         group(clap::ArgGroup::new("proof").required(true).args(["record", "from"]))
     )]
     Verify {
@@ -641,6 +662,9 @@ enum LedgerCommand {
         /// Checkpoint origin. Defaults to `eb-stack-ledger/<stack>/<year>` from the first record.
         #[arg(long)]
         origin: Option<String>,
+        /// Also check that every link names an earlier record of the same module and target.
+        #[arg(long)]
+        links: bool,
     },
     /// Export a standalone RFC 9162 inclusion proof packet for one record.
     ///
@@ -2760,9 +2784,29 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
             })?;
             print!("{}", report.stdout);
         }
-        LedgerCommand::Show { log, package, json } => {
-            let report = ledger::show(&ledger::ShowRequest { log, package, json })?;
-            print!("{}", report.stdout);
+        LedgerCommand::Show {
+            log,
+            package,
+            provider,
+            target,
+            at,
+            json,
+        } => {
+            if let Some(module) = provider {
+                let report = eb_stack::ledger_provider::provider(
+                    &eb_stack::ledger_provider::ProviderRequest {
+                        log,
+                        module,
+                        target,
+                        at,
+                        json,
+                    },
+                )?;
+                print!("{}", report.stdout);
+            } else {
+                let report = ledger::show(&ledger::ShowRequest { log, package, json })?;
+                print!("{}", report.stdout);
+            }
         }
         LedgerCommand::Verify {
             log,
@@ -2773,6 +2817,7 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
             to,
             tiles,
             origin,
+            links,
         } => {
             let mode = match (record, head, from, to) {
                 (Some(record), Some(head), None, None) => {
@@ -2793,6 +2838,19 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
                 origin,
             })?;
             print!("{}", report.stdout);
+            if links {
+                for problem in &report.links {
+                    println!("link problem: {}", problem.summary());
+                }
+                if report.links.is_empty() {
+                    println!("every link names an earlier record of the same module and target");
+                } else {
+                    bail!(
+                        "{} ledger links do not name an earlier record of the same module and target",
+                        report.links.len()
+                    );
+                }
+            }
         }
         LedgerCommand::Prove {
             log,
