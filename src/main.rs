@@ -856,6 +856,59 @@ enum LedgerCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Record a closure archive from its export receipt and write its inclusion proof.
+    ///
+    /// Reads the JSON that `eb-local closure export --json` printed, appends one
+    /// `closure` record for the archive, signs the new head, and writes the
+    /// record's RFC 9162 inclusion proof packet beside the archive. Recording the
+    /// same archive again acknowledges the existing record.
+    #[command(
+        after_long_help = "Examples:\n  eb-local closure export MyApp/2.0-foss-2026.1 -o myapp.tar.zst --json > myapp.tar.zst.json\n  eb-stack ledger ingest-closure --log ledger/2026.06.jsonl --export myapp.tar.zst.json --module MyApp/2.0-foss-2026.1 --stack 2026.06 --target x86_64/amd/zen2 --actor your-team --location ~/eessi-workflow-installs/0123 --key keys/ledger.pem --head-out ledger/2026.06.head.json --public-key keys/ledger.pub"
+    )]
+    IngestClosure {
+        /// The JSON Lines log. Created when absent.
+        #[arg(long)]
+        log: PathBuf,
+        /// The receipt `eb-local closure export --json` printed.
+        #[arg(long)]
+        export: PathBuf,
+        /// The root module the closure was exported for.
+        #[arg(long)]
+        module: String,
+        /// Stack identifier, such as 2026.06.
+        #[arg(long)]
+        stack: String,
+        /// Microarchitecture target, such as x86_64/amd/zen2.
+        #[arg(long)]
+        target: String,
+        /// Actor writing the record.
+        #[arg(long)]
+        actor: String,
+        /// The prefix the closure was exported from.
+        #[arg(long)]
+        location: String,
+        /// Refuse the append unless the log is still at this head's size and root.
+        #[arg(long)]
+        expect_head: Option<PathBuf>,
+        /// Ed25519 PKCS#8 PEM key that signs the new head. Refused inside the log's directory.
+        #[arg(long)]
+        key: PathBuf,
+        /// File for the signed head after the append.
+        #[arg(long)]
+        head_out: PathBuf,
+        /// Check the signed head against this Ed25519 public key before writing the proof.
+        #[arg(long)]
+        public_key: Option<PathBuf>,
+        /// The proof packet. Defaults to the archive's path with `.ledger-proof.json`.
+        #[arg(long)]
+        proof_out: Option<PathBuf>,
+        /// The tile log directory. Defaults to the log's path with `.tiles`.
+        #[arg(long)]
+        tiles: Option<PathBuf>,
+        /// Checkpoint origin for the tile log. Defaults to `eb-stack-ledger/<stack>/<year>`.
+        #[arg(long)]
+        origin: Option<String>,
+    },
     /// Record a module migration from a site GPFS tree to a CVMFS repository.
     ///
     /// Verifies that any given `--moved-from` or `--moved-to` record id exists in `--log`.
@@ -2905,6 +2958,48 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
                 json,
             })?;
             print!("{}", report.stdout);
+        }
+        LedgerCommand::IngestClosure {
+            log,
+            export,
+            module,
+            stack,
+            target,
+            actor,
+            location,
+            expect_head,
+            key,
+            head_out,
+            public_key,
+            proof_out,
+            tiles,
+            origin,
+        } => {
+            let report = ledger::ingest_closure(&ledger::IngestClosureRequest {
+                log,
+                export,
+                module,
+                stack,
+                target,
+                actor,
+                location,
+                expect_head,
+                key,
+                head_out,
+                public_key,
+                proof_out,
+                tiles,
+                origin,
+            })?;
+            println!("{}", report.append.summary());
+            println!("{}", report.append.tiles.summary());
+            if let Some(checkpoint) = &report.append.checkpoint {
+                println!("{}", checkpoint.summary());
+            }
+            if let Some(warning) = report.append.tiles.warning() {
+                eprintln!("{warning}");
+            }
+            print!("{}", report.proof.stdout);
         }
         LedgerCommand::Move {
             log,

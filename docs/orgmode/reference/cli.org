@@ -79,6 +79,7 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~ledger verify-anchors~ | Prove the chain of daily anchors against the log |
 | ~ledger project~ | Write per-package JSON and Markdown history from a log whose signed head covers every record |
 | ~ledger ingest-bot~ | Ingest an EESSI bot build tarball or directory into canonical ~install~ records |
+| ~ledger ingest-closure~ | Record a closure archive from its ~eb-local closure export --json~ receipt and write its inclusion proof |
 | ~ledger move~ | Record a module migration to a CVMFS repository with verified ~moved_from~ / ~moved_to~ links |
 | ~mcp [--workspace]~ | Serve each CLI workflow over stdio, including ~pr-overlap~, ~rebuild-set~, ~component-reach~, and ~easyblock-reach~, with recipe file tools rooted at ~--workspace~ |
 | ~easyblock-reach~ | Report easyconfigs and installed modules reached by an easyblock or framework change |
@@ -2102,6 +2103,12 @@ eb-stack ledger ingest-bot \
   [--expect-head HEAD.json] [--key KEY.pem --head-out HEAD.json [--origin ORIGIN]] \
   [--tiles DIR] [--json]
 
+eb-stack ledger ingest-closure \
+  --log ledger/2026.06.jsonl --export ARCHIVE.json --module MyApp/2.0-foss-2026.1 \
+  --stack 2026.06 --target x86_64/amd/zen4 --actor ACTOR --location /ABS/prefix \
+  --key KEY.pem --head-out HEAD.json [--public-key KEY.pub] [--proof-out PROOF.json] \
+  [--expect-head HEAD.json] [--tiles DIR] [--origin ORIGIN]
+
 eb-stack ledger move \
   --log ledger/2026.06.jsonl --stack 2026.06 --target x86_64/amd/zen4 \
   --module QuantumESPRESSO/7.5-foss-2026.1 --actor site-maintainer \
@@ -2570,7 +2577,7 @@ plus sandboxed recipe and easyblock tools:
   ~eb_ledger_find~, ~eb_ledger_show~, ~eb_ledger_verify~,
   ~eb_ledger_prove~, ~eb_ledger_backfill~, ~eb_ledger_anchor~,
   ~eb_ledger_verify_anchors~, ~eb_ledger_project~, ~eb_ledger_ingest_bot~,
-  ~eb_ledger_move~.
+  ~eb_ledger_ingest_closure~, ~eb_ledger_move~.
 
 ~eb_module_lint~ merges ~flake8~ findings unless its ~flake8~ argument is false, when a ~flake8~ is found: ~EB_STACK_FLAKE8~ names the program to run, and otherwise ~flake8~ on ~PATH~ is used. With neither, the report says ~flake8~ did not run and the native checks still apply.
 
