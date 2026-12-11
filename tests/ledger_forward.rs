@@ -349,6 +349,126 @@ fn a_forward_and_its_unforward_verify_and_answer_the_provider_query() {
     );
 }
 
+/// A record of a rebuild run. With `takes_over` it is the record of a
+/// rebuild of a forwarded module: the link went from the base tree to the
+/// run's generation, and `build` says so.
+fn rebuild_record(run: &str, stage: &str, ts: &str, takes_over: bool) -> Value {
+    let mut record = forward_record(stage, ts, None);
+    record["action"] = json!("rebuild-inplace");
+    record["reason"] = json!("rebuild PETSc with the fix");
+    let build = record["build"].as_object_mut().expect("build object");
+    build.insert(
+        "event_id".to_string(),
+        json!(format!(
+            "eb-staged-rebuild/0123456789abcdef/{run}/{MODULE}/{stage}"
+        )),
+    );
+    build.insert("run_id".to_string(), json!(run));
+    build.remove("old_kind");
+    build.remove("base_module_sha256");
+    if !takes_over {
+        for member in [
+            "old_target",
+            "new_target",
+            "old_libs",
+            "new_libs",
+            "end_condition",
+        ] {
+            build.remove(member);
+        }
+    }
+    record
+}
+
+#[test]
+fn a_rebuild_that_takes_a_forwarder_over_is_the_provider() {
+    let fixture = fixture();
+    let mut adopt = forward_record("finished", "2026-11-03T10:00:05Z", None);
+    adopt["build"]["old_kind"] = json!("directory");
+    adopt["build"]["old_target"] = Value::Null;
+    adopt["build"]["new_target"] = json!(BASE);
+    adopt["build"]["end_condition"] = Value::Null;
+    append(&fixture, &adopt, &head(&fixture, 0));
+    append(
+        &fixture,
+        &rebuild_record("fix", "started", "2026-11-04T10:00:00Z", true),
+        &head(&fixture, 1),
+    );
+    let finished = append(
+        &fixture,
+        &rebuild_record("fix", "finished", "2026-11-04T10:00:09Z", true),
+        &head(&fixture, 2),
+    );
+
+    // After the adopt: the stable path leads to the base tree.
+    let adopted = provider(&fixture, Some("2026-11-03T12:00:00Z"));
+    assert_eq!(adopted["provider"]["state"], "forwarded");
+    assert_eq!(adopted["provider"]["leads_to"], BASE);
+
+    // While the rebuild runs: the adopt still holds.
+    let running = provider(&fixture, Some("2026-11-04T10:00:04Z"));
+    assert_eq!(running["open"], json!([1]));
+    assert_eq!(running["provider"]["index"], 0);
+    assert_eq!(running["provider"]["leads_to"], BASE);
+
+    // After it: the run's generation, with the end condition of the run.
+    let taken = provider(&fixture, None);
+    assert_eq!(taken["chain"][2]["new_target"], GENERATION);
+    assert_eq!(taken["chain"][2]["old_target"], BASE);
+    assert_eq!(
+        taken["provider"],
+        json!({
+            "state": "forwarded",
+            "location": LIVE,
+            "leads_to": GENERATION,
+            "end_condition": END,
+            "index": 2,
+            "id": finished,
+            "action": "rebuild-inplace",
+            "ts": "2026-11-04T10:00:09Z",
+        })
+    );
+    let table = ok(&eb(&[
+        "ledger",
+        "show",
+        "--log",
+        s(&fixture.log),
+        "--provider",
+        MODULE,
+    ]));
+    assert!(
+        table.contains(&format!(
+            "rebuild-inplace\tfinished\teffective\t{LIVE}\t{GENERATION}\n"
+        )),
+        "{table}"
+    );
+    assert!(
+        table.contains(&format!(
+            "forwarded {LIVE} -> {GENERATION}; end condition: {END}; record 2 id {finished}"
+        )),
+        "{table}"
+    );
+
+    // A rebuild record that names no tree is an install in place: the
+    // provider is the stable path itself and leads nowhere.
+    append(
+        &fixture,
+        &rebuild_record("plain", "started", "2026-11-06T10:00:00Z", false),
+        &head(&fixture, 3),
+    );
+    append(
+        &fixture,
+        &rebuild_record("plain", "finished", "2026-11-06T10:00:09Z", false),
+        &head(&fixture, 4),
+    );
+    let plain = provider(&fixture, None);
+    assert_eq!(plain["provider"]["state"], "installed");
+    assert_eq!(plain["provider"]["leads_to"], Value::Null);
+    assert_eq!(plain["provider"]["end_condition"], Value::Null);
+    assert_eq!(plain["provider"]["index"], 4);
+    assert_eq!(plain["chain"][4]["new_target"], Value::Null);
+}
+
 #[test]
 fn a_forward_needs_its_targets_and_checks_the_optional_members() {
     let sealed = |record: &Value| ledger::seal_record(record, 0, "unused");

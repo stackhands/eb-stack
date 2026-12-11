@@ -2266,7 +2266,8 @@ message lists the targets. The command reads the log as ~show~ does and
 prints, oldest first, the ~install~, ~rebuild-inplace~, ~rebuild-bump~,
 ~retire~, ~unretire~, ~move~, ~remove~, ~forward~, ~unforward~ and
 ~correction~ records of the module: ~index~, ~ts~, ~action~, ~stage~,
-~status~, ~location~ and, for a forward, what the location leads to.
+~status~, ~location~ and, for a forward or a rebuild that took a
+forwarder over, what the location leads to.
 The ~status~ of a record is one of:
 
 | Status | Meaning |
@@ -2286,6 +2287,9 @@ line ~open: record N ACTION started at TS and has not finished~. ~STATE~ is
 ~installed~ (~install~, a rebuild or ~unretire~), ~moved~, ~retired~,
 ~removed~, ~forwarded~ or ~absent~. For a ~forward~, ~TREE~ is
 ~build.new_target~ and the end condition is ~build.end_condition~. A
+rebuild record whose ~build~ has a ~new_target~ is the take over of a
+forwarder by a rebuild run: its state is ~forwarded~, with the same two
+members. A
 finished ~unforward~ puts the location back: ~forwarded~ to
 ~build.old_target~ when the forward replaced a link, ~installed~ when it
 replaced a directory, and ~absent~ when there was nothing; the end
