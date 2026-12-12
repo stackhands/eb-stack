@@ -4295,3 +4295,82 @@ fn mcp_stack_oom_takes_easybuild_parallel_and_max_parallel() {
         "{message}"
     );
 }
+
+#[test]
+fn mcp_stack_admit_refuses_the_command_arguments() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let reservations = temp.path().join("reservations");
+    std::fs::create_dir(&reservations).expect("reservations");
+    let quota = temp.path().join("quota.json");
+    std::fs::write(&quota, r#"{"inodes_available": 1000000}"#).expect("quota");
+    let marker = temp.path().join("ran");
+    let command = format!("touch '{}'", marker.display());
+    for (id, name, instead) in [
+        (9101, "quota_cmd", "quota_json"),
+        (9102, "live_jobs_cmd", "live_jobs"),
+    ] {
+        let mut arguments = json!({
+            "footprint": 1,
+            "job": "j1",
+            "reservations": reservations,
+            "quota_json": quota,
+        });
+        arguments[name] = json!(command);
+        let message = mcp_error_text(id, "eb_stack_admit", arguments);
+        assert_eq!(
+            message,
+            format!("{name} is not available over MCP; pass {instead}")
+        );
+        assert!(!marker.exists(), "{name} ran a command");
+        assert!(
+            !reservations.join("j1.json").exists(),
+            "{name} wrote a reservation"
+        );
+    }
+}
+
+#[test]
+fn mcp_eb_tools_refuse_a_try_amend_of_a_command_parameter() {
+    for (index, parameter) in [
+        "preconfigopts",
+        "configopts",
+        "prebuildopts",
+        "buildopts",
+        "preinstallopts",
+        "installopts",
+        "postinstallcmds",
+        "pretestopts",
+        "testopts",
+        "runtest",
+        "sanity_check_commands",
+        "modluafooter",
+        "modtclfooter",
+        "exts_list",
+        "components",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for tool in ["eb_easyblock_dry_run", "eb_build_test"] {
+            let message = mcp_error_text(
+                9200 + index as u64,
+                tool,
+                json!({
+                    "recipe": "x.eb",
+                    "easyblocks": ["x.py"],
+                    "try_amend": ["version=1.0", format!("{parameter}=touch /tmp/x")],
+                }),
+            );
+            if tool == "eb_build_test" && message.contains("EB_STACK_ALLOW_BUILD=1 is not set") {
+                continue;
+            }
+            assert_eq!(
+                message,
+                format!(
+                    "try_amend does not set {parameter} over MCP: EasyBuild runs that parameter as a command or writes it into the module file; change it in the recipe file instead"
+                ),
+                "{tool}"
+            );
+        }
+    }
+}

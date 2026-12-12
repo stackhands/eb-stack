@@ -174,3 +174,51 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 | ~eb_build_test~ | Run a build |
 
 ~eb_build_test~ runs only when ~EB_STACK_ALLOW_BUILD=1~.
+
+* What a tool call cannot do
+
+The client that drives the server is not the operator who started it, so
+some arguments of the CLI are closed to a tool call.
+
+~eb_stack_admit~ refuses ~quota_cmd~ and ~live_jobs_cmd~. Both are shell
+command lines on the CLI (~--quota-cmd~, ~--live-jobs-cmd~). A call that
+carries either one is a tool error that names the argument to pass
+instead, ~quota_json~ or ~live_jobs~, and it runs nothing and writes no
+reservation. The two names stay in the tool schema, which lists every
+flag of ~stack admit~.
+
+~eb_campaign_run~ resolves ~bundle~ and ~state~ inside the workspace
+root, the way the recipe file tools resolve a path: a ~..~ component, an
+absolute path outside the root and a symlink that leaves it are tool
+errors. ~package.plan.json~ in the bundle states each verification
+command as a program and its arguments, and a client can write that
+file. The tool therefore runs a verification program only when it is a
+bare name (letters, digits, ~.~, ~_~, ~+~ and ~-~; no path) that the
+operator listed when starting the server:
+
+#+begin_src bash
+EB_STACK_MCP_VERIFY_PROGRAMS=eb,module eb-stack mcp --workspace .
+#+end_src
+
+The list is comma-separated. With the variable unset or empty, a bundle
+that has any verification command is refused before the state file is
+written and before a recipe builds, and the error names the program, the
+profile and the variable. A listed program runs with the arguments the
+bundle gives it, so a shell or an interpreter on the list runs whatever
+the bundle says. ~campaign run~ on the command line reads no such list.
+
+~eb_easyblock_dry_run~ and ~eb_build_test~ pass each ~try_amend~ value
+to ~eb --try-amend~. A value that names a parameter EasyBuild runs as a
+command, splices into one, or writes into the module file is a tool
+error: ~preconfigopts~, ~configopts~, ~prebuildopts~, ~buildopts~,
+~preinstallopts~, ~installopts~, ~postinstallcmds~, ~pretestopts~,
+~testopts~, ~runtest~, ~sanity_check_commands~, ~modluafooter~,
+~modtclfooter~, ~exts_list~ and ~components~. Those are set in the
+recipe file, where ~eb_recipe_diff~ shows the change.
+
+~eb_easyblock_dry_run~ runs without ~EB_STACK_ALLOW_BUILD~. ~eb -x~
+compiles and installs nothing, but it imports the easyblock modules
+passed in ~easyblocks~, which are Python files in the workspace. A
+server whose client may not run code as the serving account sets
+~EB_STACK_EB=none~, with which no ~eb~ runs and the dry run reports an
+environment failure, or serves an ~eb~ that is confined by other means.

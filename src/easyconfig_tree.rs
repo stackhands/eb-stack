@@ -132,10 +132,13 @@ impl Tree {
         }
     }
 
-    /// Whether the file `rel` exists.
+    /// Whether the file `rel` exists. A directory tree has no file at a path
+    /// with a `..`, a root, or a prefix: such a path names a file outside it.
     pub(crate) fn has(&self, rel: &str) -> bool {
         match &self.kind {
-            TreeKind::Dir(root) => root.join(rel).is_file(),
+            TreeKind::Dir(root) => {
+                crate::shard_trees::safe_relative(rel).is_ok_and(|rel| root.join(rel).is_file())
+            }
             TreeKind::Git { files, .. } => files.contains_key(rel),
         }
     }
@@ -144,7 +147,7 @@ impl Tree {
     pub(crate) fn read(&self, rel: &str) -> Result<String> {
         match &self.kind {
             TreeKind::Dir(root) => {
-                let path = root.join(rel);
+                let path = root.join(inside(rel)?);
                 std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))
             }
             TreeKind::Git { repo, commit, .. } => {
@@ -162,7 +165,7 @@ impl Tree {
         match &self.kind {
             TreeKind::Dir(root) => {
                 for rel in rels {
-                    let path = root.join(rel);
+                    let path = root.join(inside(rel)?);
                     let bytes =
                         std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
                     out.insert(rel.clone(), bytes);
@@ -394,6 +397,14 @@ pub(crate) fn letter_dir(name: &str) -> String {
     }
 }
 
+/// `rel` as a path that stays inside a directory tree: every component a
+/// plain name. A recipe chooses the names of its patches and sources, so a
+/// `..` or an absolute path there would read a file outside the tree.
+fn inside(rel: &str) -> Result<PathBuf> {
+    crate::shard_trees::safe_relative(rel)
+        .map_err(|_| anyhow::anyhow!("{rel} is not a path inside the easyconfigs tree"))
+}
+
 /// One lookup EasyBuild makes for a file.
 pub(crate) struct Lookup<'a> {
     pub(crate) location: &'a str,
@@ -513,5 +524,43 @@ mod tests {
             b"x"
         );
         assert!(tree.commit().is_none());
+    }
+
+    #[test]
+    fn a_directory_tree_has_and_reads_nothing_outside_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("tree");
+        std::fs::create_dir_all(root.join("a/A/nested")).unwrap();
+        std::fs::write(root.join("a/A/nested/in.patch"), "in").unwrap();
+        std::fs::write(tmp.path().join("secret"), "out").unwrap();
+        let tree = Tree::at(&root);
+        let absolute = tmp.path().join("secret").display().to_string();
+        for rel in ["../secret", "a/A/../../../secret", absolute.as_str(), ""] {
+            assert!(!tree.has(rel), "{rel}");
+            assert!(tree.read(rel).is_err(), "{rel}");
+            let error = tree.read_all(&[rel.to_string()]).unwrap_err().to_string();
+            assert!(
+                error.contains("not a path inside the easyconfigs tree"),
+                "{error}"
+            );
+        }
+        assert!(tree.has("a/A/nested/in.patch"));
+        assert_eq!(tree.read("a/A/nested/in.patch").unwrap(), "in");
+        assert_eq!(
+            tree.read_all(&["a/A/nested/in.patch".into()]).unwrap()["a/A/nested/in.patch"],
+            b"in"
+        );
+        let found = locate_in(
+            "../../../secret",
+            &Lookup {
+                location: "A",
+                beside: true,
+                extension: false,
+            },
+            &tree,
+            "a/A",
+            &[&tree],
+        );
+        assert!(found.is_none());
     }
 }

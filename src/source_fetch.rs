@@ -34,7 +34,8 @@ pub struct SourceFetch {
     /// URL that served it, when one did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// SHA-256 of the downloaded bytes, when the download succeeded.
+    /// SHA-256 of the downloaded bytes, when the download succeeded: what
+    /// the URL served, not a digest checked against an independent source.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     /// Every URL tried and why it failed, or why none could be tried.
@@ -148,7 +149,29 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Download `url` when its scheme is https.
+///
+/// The digest of the body is written into a recipe as its checksum, and
+/// nothing else says what the bytes should be. Over http or ftp any host on
+/// the path chooses the bytes, so those URLs are recorded as not fetched and
+/// the entry stays for a person to fill.
+fn get_https(client: &dyn RegistryClient, url: &str) -> Result<Vec<u8>, String> {
+    let https = url
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
+    if !https {
+        return Err(format!(
+            "{url}: not fetched, a source is downloaded over https only"
+        ));
+    }
+    client.get(url).map_err(|error| error.to_string())
+}
+
 /// Download and hash every `sources` entry of `recipe`.
+///
+/// The `sha256` of a fetch is what the URL served at that moment. It is an
+/// observation that pins later builds to those bytes; it is not a check of
+/// the bytes against a digest the upstream project published.
 pub fn fetch_sources(recipe: &ResolvedEasyconfig, client: &dyn RegistryClient) -> Vec<SourceFetch> {
     recipe
         .source_files
@@ -181,7 +204,7 @@ pub fn fetch_sources(recipe: &ResolvedEasyconfig, client: &dyn RegistryClient) -
                     .push("no source_urls entry to download from".into());
             }
             for url in urls {
-                match client.get(&url) {
+                match get_https(client, &url) {
                     Ok(bytes) if !bytes.is_empty() => {
                         fetch.sha256 = Some(sha256_hex(&bytes));
                         fetch.url = Some(url);
@@ -189,7 +212,7 @@ pub fn fetch_sources(recipe: &ResolvedEasyconfig, client: &dyn RegistryClient) -
                         break;
                     }
                     Ok(_) => fetch.errors.push(format!("{url}: empty body")),
-                    Err(error) => fetch.errors.push(error.to_string()),
+                    Err(error) => fetch.errors.push(error),
                 }
             }
             if fetch.sha256.is_none() {
@@ -222,7 +245,7 @@ fn try_other_tag_spelling(
         ..file.clone()
     };
     for url in source_download_urls(recipe, &respelled_file) {
-        match client.get(&url) {
+        match get_https(client, &url) {
             Ok(bytes) if !bytes.is_empty() => {
                 fetch.sha256 = Some(sha256_hex(&bytes));
                 fetch.url = Some(url);
@@ -240,7 +263,7 @@ fn try_other_tag_spelling(
                 return;
             }
             Ok(_) => fetch.errors.push(format!("{url}: empty body")),
-            Err(error) => fetch.errors.push(error.to_string()),
+            Err(error) => fetch.errors.push(error),
         }
     }
 }
@@ -855,7 +878,7 @@ pub fn bump_secondary_sources(
             respelled: None,
         };
         for url in source_download_urls(&moved_recipe, new_file) {
-            match client.get(&url) {
+            match get_https(client, &url) {
                 Ok(bytes) if !bytes.is_empty() => {
                     fetch.sha256 = Some(sha256_hex(&bytes));
                     fetch.url = Some(url);
@@ -863,7 +886,7 @@ pub fn bump_secondary_sources(
                     break;
                 }
                 Ok(_) => fetch.errors.push(format!("{url}: empty body")),
-                Err(error) => fetch.errors.push(error.to_string()),
+                Err(error) => fetch.errors.push(error),
             }
         }
         let Some(digest) = fetch.sha256.clone() else {
@@ -1111,7 +1134,7 @@ fn fetch_empty_named_checksums(
                 .push("no source_urls entry to download from".into());
         }
         for url in urls {
-            match client.get(&url) {
+            match get_https(client, &url) {
                 Ok(bytes) if !bytes.is_empty() => {
                     let digest = sha256_hex(&bytes);
                     let updated = replace_empty_named_checksum(&text, &recipe, filename, &digest);
@@ -1127,7 +1150,7 @@ fn fetch_empty_named_checksums(
                     break;
                 }
                 Ok(_) => fetch.errors.push(format!("{url}: empty body")),
-                Err(error) => fetch.errors.push(error.to_string()),
+                Err(error) => fetch.errors.push(error),
             }
         }
         extras.push(fetch);
@@ -1359,6 +1382,43 @@ moduleclass = 'tools'
             source_download_urls(&recipe, &recipe.source_files[1]),
             vec!["https://github.com/org/extra/archive/v2.0.tar.gz".to_string()]
         );
+    }
+
+    #[test]
+    fn a_source_is_not_fetched_from_a_url_that_is_not_https() {
+        for scheme in ["http", "ftp", "file"] {
+            let text = RECIPE.replace("https://mirror-", &format!("{scheme}://mirror-"));
+            let recipe = resolve_easyconfig_str(&text).unwrap();
+            let mut client = MapClient::default();
+            for mirror in ["a", "b"] {
+                client.pages.insert(
+                    format!("{scheme}://mirror-{mirror}.example.org/src/example-2.0.tar.gz"),
+                    b"abc".to_vec(),
+                );
+            }
+            let fetched = fetch_sources(&recipe, &client);
+            assert!(fetched[0].sha256.is_none(), "{scheme}: {:?}", fetched[0]);
+            assert!(fetched[0].url.is_none(), "{scheme}");
+            assert_eq!(
+                fetched[0].errors.len(),
+                2,
+                "{scheme}: {:?}",
+                fetched[0].errors
+            );
+            for error in &fetched[0].errors {
+                assert!(
+                    error.starts_with(&format!("{scheme}://mirror-"))
+                        && error.ends_with("not fetched, a source is downloaded over https only"),
+                    "{error}"
+                );
+            }
+        }
+        assert!(get_https(&MapClient::default(), "HTTPS://example.org/x")
+            .expect_err("no such page")
+            .contains("registry missing"));
+        assert!(get_https(&MapClient::default(), "http")
+            .expect_err("not a URL")
+            .contains("https only"));
     }
 
     #[test]

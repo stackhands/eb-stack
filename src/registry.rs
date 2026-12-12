@@ -37,6 +37,11 @@ const HTTP_USER_AGENT: &str = "curl/8.5.0";
 const HTTP_REDIRECTS: u32 = 10;
 const HTTP_CONNECT_TIMEOUT_SECS: u64 = 15;
 const HTTP_READ_TIMEOUT_SECS: u64 = 60;
+/// Longest one `get` may take from name lookup to the last byte of the
+/// body, redirects included. The per-read limit restarts on every read, so
+/// without this a host that sends a few bytes a minute holds the caller
+/// for as long as it likes.
+const HTTP_TOTAL_TIMEOUT_SECS: u64 = 600;
 const HTTP_MAX_BODY_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Live HTTPS client. Not used by the default test gate.
@@ -51,6 +56,12 @@ impl RegistryClient for UreqClient {
                 HTTP_CONNECT_TIMEOUT_SECS,
             )))
             .timeout_per_read(Some(std::time::Duration::from_secs(HTTP_READ_TIMEOUT_SECS)))
+            .timeout_global(Some(std::time::Duration::from_secs(
+                HTTP_TOTAL_TIMEOUT_SECS,
+            )))
+            // A request that starts on https does not follow a redirect to
+            // http. A request for an http URL is the caller's choice.
+            .https_only(url.starts_with("https://"))
             .build()
             .into();
         let mut request = agent.get(url).header("User-Agent", HTTP_USER_AGENT);

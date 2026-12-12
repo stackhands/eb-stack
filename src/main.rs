@@ -1723,13 +1723,20 @@ struct AdmitArgs {
     #[arg(long)]
     quota_cmd: Option<String>,
     /// A lock file held from the quota observation to the reservation
-    /// write, shared by every controller of the same quota.
+    /// write, shared by every controller of the same quota. It is created
+    /// with mode 600, a symbolic link is not followed, and it must belong
+    /// to the account that runs the command unless `--shared-reservations`
+    /// is given.
     #[arg(long)]
     lock: Option<PathBuf>,
     /// The lock `--lock` takes: `flock`, or `posix` (an fcntl record lock,
     /// what Python's lockf takes). It must match the other holders.
     #[arg(long, default_value = "flock", value_parser = ["flock", "posix"])]
     lock_kind: String,
+    /// Seconds to wait for `--lock` before the job is refused with status
+    /// 78. 0 waits without limit.
+    #[arg(long, default_value_t = eb_stack::inode_budget::DEFAULT_LOCK_TIMEOUT_S)]
+    lock_timeout_s: u64,
     /// Inodes counted for each live job that has no reservation.
     #[arg(long, default_value_t = 0)]
     unknown_reserve: u64,
@@ -1743,9 +1750,17 @@ struct AdmitArgs {
     /// This job's id, the reservation's file name under `--reservations`.
     #[arg(long)]
     job: String,
-    /// Directory of reservations, one `<job>.json` per admitted job.
+    /// Directory of reservations, one `<job>.json` per admitted job. It
+    /// must belong to the account that runs the command and be writable by
+    /// no one else, unless `--shared-reservations` is given.
     #[arg(long)]
     reservations: PathBuf,
+    /// Accept a `--reservations` directory that belongs to another account
+    /// or is writable by its group or by others, for controllers that run
+    /// as several accounts. Every account that can write there decides
+    /// admission.
+    #[arg(long)]
+    shared_reservations: bool,
     /// Inodes kept free under the quota.
     #[arg(long, default_value_t = eb_stack::inode_budget::DEFAULT_MARGIN)]
     margin: u64,
@@ -4524,11 +4539,13 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 quota_cmd,
                 lock,
                 lock_kind,
+                lock_timeout_s,
                 unknown_reserve,
                 drop_stale,
                 footprint,
                 job,
                 reservations,
+                shared_reservations,
                 margin,
                 live_jobs,
                 live_jobs_cmd,
@@ -4541,11 +4558,13 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     quota_cmd,
                     lock,
                     lock_kind,
+                    lock_timeout_s,
                     unknown_reserve,
                     drop_stale,
                     footprint,
                     job,
                     reservations,
+                    shared_reservations,
                     margin,
                     live_jobs,
                     live_jobs_cmd,

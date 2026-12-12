@@ -2,8 +2,8 @@
 //! sandboxed recipe and easyblock tools.
 
 use crate::campaign::{
-    claim_finding, resolve_finding, run_campaign, CampaignRequest, CampaignStatus,
-    FindingResolution,
+    claim_finding, resolve_finding, run_campaign_with_verification_programs, CampaignError,
+    CampaignRequest, CampaignStatus, FindingResolution,
 };
 use crate::dep_versions::dep_versions;
 use crate::domain::Toolchain;
@@ -299,7 +299,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_easyblock_dry_run",
-            "Run eb -x (extended dry run: nothing is downloaded or compiled) on a recipe with your easyblock modules passed through --include-easyblocks, and return the commands the easyblock generates, grouped by step (configure, build, test, install, ...), with the error lines. Use it after every easyblock edit to see the configure options, make targets and test command your code produces for each recipe and toolchain you were asked about; a recipe with toolchainopts such as openmp is a separate call. environment lists the build environment the dry run reports (what the toolchain and dependencies define, in the form the easyblock reads it); env_filter keeps only names containing that text. toolchain_options is the recipe's toolchainopts as written, and threaded_pairs lists the variables that have a threaded variant (an MT part in the name) with a different value; notes says when the recipe turns a threaded option on, since the plain and threaded variables are both defined either way. recipe and easyblocks are workspace paths; robot adds easyconfig directories searched before the robot paths EasyBuild is configured with (EASYBUILD_ROBOT_PATHS, a configuration file, or its built-in default, as eb --show-config reports them); try_amend takes name=value easyconfig overrides. The full output is saved under .eb-stack/dry-run/ for eb_build_log. When the run fails, failure_kind is setup (EasyBuild never started because a module failed to load; errors has the module system's message), environment (the recipe's toolchain or dependencies cannot be set up here; no easyblock code ran) or easyblock (a Python error in a module), and warnings holds the WARNING lines EasyBuild printed about errors it ignored. next says what to do after a dry run on this server: build with eb_build_test when builds are on, since a dry run never links or runs the tests.",
+            "Run eb -x (extended dry run: nothing is downloaded or compiled) on a recipe with your easyblock modules passed through --include-easyblocks, and return the commands the easyblock generates, grouped by step (configure, build, test, install, ...), with the error lines. Use it after every easyblock edit to see the configure options, make targets and test command your code produces for each recipe and toolchain you were asked about; a recipe with toolchainopts such as openmp is a separate call. environment lists the build environment the dry run reports (what the toolchain and dependencies define, in the form the easyblock reads it); env_filter keeps only names containing that text. toolchain_options is the recipe's toolchainopts as written, and threaded_pairs lists the variables that have a threaded variant (an MT part in the name) with a different value; notes says when the recipe turns a threaded option on, since the plain and threaded variables are both defined either way. recipe and easyblocks are workspace paths; robot adds easyconfig directories searched before the robot paths EasyBuild is configured with (EASYBUILD_ROBOT_PATHS, a configuration file, or its built-in default, as eb --show-config reports them); try_amend takes name=value easyconfig overrides, except the parameters EasyBuild runs as commands or writes into the module file (preconfigopts, configopts, prebuildopts, buildopts, preinstallopts, installopts, postinstallcmds, pretestopts, testopts, runtest, sanity_check_commands, modluafooter, modtclfooter, exts_list, components), which are set in the recipe file. The full output is saved under .eb-stack/dry-run/ for eb_build_log. When the run fails, failure_kind is setup (EasyBuild never started because a module failed to load; errors has the module system's message), environment (the recipe's toolchain or dependencies cannot be set up here; no easyblock code ran) or easyblock (a Python error in a module), and warnings holds the WARNING lines EasyBuild printed about errors it ignored. next says what to do after a dry run on this server: build with eb_build_test when builds are on, since a dry run never links or runs the tests.",
             &[("recipe", "string"), ("easyblocks", "array_min1")],
             &[("robot", "array"), ("try_amend", "array"), ("timeout_s", "integer"), ("env_filter", "string")],
         ),
@@ -525,7 +525,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_admit",
-            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. A refusal is a result with admitted false, not a tool error.",
+            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error. quota_cmd and live_jobs_cmd are command lines of the CLI and a call that carries either is a tool error: pass quota_json and live_jobs.",
             &[
                 ("footprint", "integer"),
                 ("job", "string"),
@@ -536,8 +536,10 @@ fn tool_catalog() -> Vec<Value> {
                 ("quota_cmd", "string"),
                 ("lock", "string"),
                 ("lock_kind", "string"),
+                ("lock_timeout_s", "integer"),
                 ("unknown_reserve", "integer"),
                 ("drop_stale", "boolean"),
+                ("shared_reservations", "boolean"),
                 ("margin", "integer"),
                 ("live_jobs", "array"),
                 ("live_jobs_cmd", "string"),
@@ -683,7 +685,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool(
             "eb_campaign_run",
-            "Start or resume a persisted build campaign on a named target.",
+            "Start or resume a persisted build campaign on a named target. bundle and state are paths inside the workspace root. A bundle whose package.plan.json has a verification command is refused before anything builds unless the command's program is a bare name that the operator listed in EB_STACK_MCP_VERIFY_PROGRAMS (comma-separated) when starting the server; with that variable unset no verification program runs.",
             &[
                 ("bundle", "string"),
                 ("configs", "array"),
@@ -2169,7 +2171,47 @@ fn module_lint(arguments: &Value) -> Result<Value, String> {
 }
 
 /// The recipe, easyblocks, robot paths and overrides of an eb tool call.
+/// Easyconfig parameters that `try_amend` does not set over MCP.
+///
+/// EasyBuild runs the value of each as a shell command, splices it into
+/// one, or writes it into the module file as code; `exts_list` and
+/// `components` carry the same parameters for their entries. A recipe file
+/// states them where a reviewer reads them; a `try_amend` value exists only
+/// in the tool call.
+const COMMAND_PARAMETERS: &[&str] = &[
+    "preconfigopts",
+    "configopts",
+    "prebuildopts",
+    "buildopts",
+    "preinstallopts",
+    "installopts",
+    "postinstallcmds",
+    "pretestopts",
+    "testopts",
+    "runtest",
+    "sanity_check_commands",
+    "modluafooter",
+    "modtclfooter",
+    "exts_list",
+    "components",
+];
+
+/// Refuse a `try_amend` value that names one of `COMMAND_PARAMETERS`.
+fn refuse_command_amends(values: &[String]) -> Result<(), String> {
+    for value in values {
+        let name = value.split('=').next().unwrap_or("").trim();
+        if COMMAND_PARAMETERS.contains(&name) {
+            return Err(format!(
+                "try_amend does not set {name} over MCP: EasyBuild runs that parameter as a command or writes it into the module file; change it in the recipe file instead"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn eb_invocation(arguments: &Value) -> Result<EbInvocation, String> {
+    let try_amend = string_array(arguments, "try_amend")?;
+    refuse_command_amends(&try_amend)?;
     Ok(EbInvocation {
         recipe: required_path(arguments, "recipe")?,
         easyblocks: path_array(arguments, "easyblocks")?,
@@ -2177,7 +2219,7 @@ fn eb_invocation(arguments: &Value) -> Result<EbInvocation, String> {
             .into_iter()
             .map(PathBuf::from)
             .collect(),
-        try_amend: string_array(arguments, "try_amend")?,
+        try_amend,
     })
 }
 
@@ -3582,27 +3624,42 @@ fn stack_footprints_tool(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+/// `quota_cmd` and `live_jobs_cmd` are shell command lines. The CLI takes
+/// them from the operator who types them; a tool call is not that operator.
+fn refuse_admit_commands(arguments: &Value) -> Result<(), String> {
+    for (name, instead) in [("quota_cmd", "quota_json"), ("live_jobs_cmd", "live_jobs")] {
+        if arguments.get(name).is_some_and(|value| !value.is_null()) {
+            return Err(format!("{name} is not available over MCP; pass {instead}"));
+        }
+    }
+    Ok(())
+}
+
 fn stack_admit_tool(arguments: &Value) -> Result<Value, String> {
+    refuse_admit_commands(arguments)?;
     let live_jobs = match arguments.get("live_jobs") {
         None | Some(Value::Null) => None,
         Some(_) => Some(string_array(arguments, "live_jobs")?),
     };
     let request = crate::inode_budget::AdmitRequest {
         quota_json: optional_path(arguments, "quota_json"),
-        quota_cmd: optional_string(arguments, "quota_cmd"),
+        quota_cmd: None,
         lock: optional_path(arguments, "lock"),
         lock_kind: match optional_string(arguments, "lock_kind") {
             None => crate::inode_budget::LockKind::default(),
             Some(name) => crate::inode_budget::LockKind::parse(&name).map_err(|e| e.to_string())?,
         },
+        lock_timeout_s: optional_u64(arguments, "lock_timeout_s")?
+            .unwrap_or(crate::inode_budget::DEFAULT_LOCK_TIMEOUT_S),
         unknown_reserve: optional_u64(arguments, "unknown_reserve")?.unwrap_or(0),
         drop_stale: optional_bool(arguments, "drop_stale"),
         footprint: optional_u64(arguments, "footprint")?.ok_or("footprint is required")?,
         job: required_string(arguments, "job")?,
         reservations: required_path(arguments, "reservations")?,
+        shared_reservations: optional_bool(arguments, "shared_reservations"),
         margin: optional_u64(arguments, "margin")?.unwrap_or(crate::inode_budget::DEFAULT_MARGIN),
         live_jobs,
-        live_jobs_cmd: optional_string(arguments, "live_jobs_cmd"),
+        live_jobs_cmd: None,
         ts: optional_string(arguments, "ts"),
     };
     let report = crate::inode_budget::run_stack_admit(&request).map_err(workflow_error)?;
@@ -4508,18 +4565,51 @@ fn target_doctor(arguments: &Value) -> Result<Value, String> {
     Ok(json!({"target": report.target, "ok": report.ok(), "checks": report.checks}))
 }
 
+/// Environment variable that lists, comma-separated, the programs a bundle's
+/// verification commands may run when `eb_campaign_run` drives the campaign.
+/// The operator sets it when starting the server. Unset or empty, no
+/// verification program is accepted.
+pub const VERIFY_PROGRAMS_ENV: &str = "EB_STACK_MCP_VERIFY_PROGRAMS";
+
+fn verification_programs() -> Vec<String> {
+    std::env::var(VERIFY_PROGRAMS_ENV)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|program| !program.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A required path argument resolved inside the workspace root: `..`, an
+/// absolute path outside the root and a symlink that leaves it are errors.
+/// The last component may not exist yet; its directory must.
+fn workspace_path(arguments: &Value, name: &str) -> Result<PathBuf, String> {
+    let root = configured_workspace_root()?;
+    let requested = required_path(arguments, name)?;
+    resolve_inside(&root, &requested)
+        .map(|(_, path)| path)
+        .map_err(|error| format!("argument {name}: {error}"))
+}
+
 fn campaign_run(arguments: &Value) -> Result<Value, String> {
     let name = required_string(arguments, "target")?;
     let target = load_targets(arguments)?
         .into_iter()
         .find(|candidate| candidate.name == name)
         .ok_or_else(|| format!("target {name} is not configured"))?;
-    let state = run_campaign(&CampaignRequest {
-        bundle: required_path(arguments, "bundle")?,
+    let request = CampaignRequest {
+        bundle: workspace_path(arguments, "bundle")?,
         target,
-        state_path: required_path(arguments, "state")?,
-    })
-    .map_err(|error| error.to_string())?;
+        state_path: workspace_path(arguments, "state")?,
+    };
+    let state = run_campaign_with_verification_programs(&request, &verification_programs())
+        .map_err(|error| match error {
+            CampaignError::VerificationProgram { .. } => format!(
+                "{error}; over MCP a campaign runs only the verification programs that the operator names in {VERIFY_PROGRAMS_ENV} when starting the server"
+            ),
+            other => other.to_string(),
+        })?;
     if state.status == CampaignStatus::Failed {
         let body = serde_json::to_string_pretty(&state).unwrap_or_default();
         return Err(format!(

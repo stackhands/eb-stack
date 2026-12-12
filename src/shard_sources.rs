@@ -218,6 +218,23 @@ pub(crate) fn recipe_needs(
             ));
         }
         let location = file.alt_location.as_deref().unwrap_or(&recipe.name);
+        // The recipe chooses these names and they become paths that are read
+        // from a tree and written under the sources directory.
+        let component = match &file.owner {
+            LocalFileOwner::Component { name, .. } => Some(name.as_str()),
+            _ => None,
+        };
+        for name in [Some(file.filename.as_str()), Some(location), component]
+            .into_iter()
+            .flatten()
+        {
+            if crate::shard_trees::safe_relative(name).is_err() {
+                return Err(format!(
+                    "{name:?} is not a path inside an easyconfigs tree: \
+                     a patch, source, or location name may not be absolute or hold `..`"
+                ));
+            }
+        }
         let extension = matches!(file.owner, LocalFileOwner::Extension { .. });
         let mut lookups = vec![Lookup {
             location,
@@ -287,6 +304,18 @@ pub(crate) fn write_sources(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    // Both paths of a file come from names a recipe chose: neither may leave
+    // the commit it is read from or the directory it is written to.
+    for file in files {
+        for path in [&file.path, &file.from] {
+            if crate::shard_trees::safe_relative(path).is_err() {
+                anyhow::bail!(
+                    "refusing to write sources for {pin}: {path:?} is not a path inside \
+                     the commit and the sources directory"
+                );
+            }
+        }
+    }
     let bytes = commit.read_all(&wanted)?;
     let mut entries = Vec::new();
     let mut digest_input = String::new();
@@ -452,5 +481,69 @@ mod tests {
         let templated =
             "name = 'A'\nversion = '1.0'\ntoolchain = SYSTEM\npatches = ['%(nosuchtemplate)s-x.patch']\n";
         assert!(recipe_needs(templated, (&commit, "a/A"), &commit, &robot).is_err());
+    }
+
+    #[test]
+    fn a_patch_name_that_leaves_the_tree_is_refused_and_a_nested_one_is_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let commit = tmp.path().join("commit");
+        std::fs::create_dir_all(commit.join("a/A/fixes")).unwrap();
+        std::fs::write(commit.join("a/A/fixes/nested.patch"), "nested").unwrap();
+        std::fs::write(tmp.path().join("id_ed25519.patch"), "secret").unwrap();
+        let commit = Tree::at(&commit);
+        let absolute = tmp.path().join("id_ed25519.patch").display().to_string();
+        for name in ["../../../id_ed25519.patch", absolute.as_str()] {
+            let text =
+                format!("name = 'A'\nversion = '1.0'\ntoolchain = SYSTEM\npatches = ['{name}']\n");
+            let error = recipe_needs(&text, (&commit, "a/A"), &commit, &[]).unwrap_err();
+            assert!(
+                error.contains("is not a path inside an easyconfigs tree"),
+                "{error}"
+            );
+            assert!(error.contains("id_ed25519.patch"), "{error}");
+        }
+        let nested = "name = 'A'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                      patches = ['fixes/nested.patch']\n";
+        let needs = recipe_needs(nested, (&commit, "a/A"), &commit, &[]).unwrap();
+        assert_eq!(
+            needs,
+            BTreeSet::from(["a/A/fixes/nested.patch".to_string()])
+        );
+    }
+
+    #[test]
+    fn write_sources_refuses_a_path_outside_the_commit_or_the_sources_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let commit = tmp.path().join("commit");
+        std::fs::create_dir_all(commit.join("a/A/fixes")).unwrap();
+        std::fs::write(commit.join("a/A/fixes/nested.patch"), "nested").unwrap();
+        std::fs::write(tmp.path().join("secret"), "secret").unwrap();
+        let tree = Tree::at(&commit);
+        let out = tmp.path().join("out/sources");
+        let manifest = tmp.path().join("out/sources.json");
+        for (path, from) in [
+            ("a/A/x.patch", "../secret"),
+            ("../../escaped", "a/A/fixes/nested.patch"),
+        ] {
+            let files = [SourceFile {
+                path: path.into(),
+                from: from.into(),
+            }];
+            let error = write_sources(&tree, SHA, "dir", &out, &manifest, &files)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("is not a path inside"), "{error}");
+            assert!(!out.exists(), "nothing is written for {path}");
+            assert!(!tmp.path().join("escaped").exists());
+        }
+        let files = [SourceFile {
+            path: "a/A/fixes/nested.patch".into(),
+            from: "a/A/fixes/nested.patch".into(),
+        }];
+        write_sources(&tree, SHA, "dir", &out, &manifest, &files).unwrap();
+        assert_eq!(
+            std::fs::read(out.join("a/A/fixes/nested.patch")).unwrap(),
+            b"nested"
+        );
     }
 }

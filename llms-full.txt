@@ -6227,7 +6227,11 @@ without one) cover its footprint plus the margin; the command then
 writes `reservations/<job>.json` and exits 0. Otherwise it exits 78 and
 the controller waits; a failed quota command also exits 78. A
 reservation of a job no longer in the live list is stale: not counted,
-and kept unless `--drop-stale`. `eb_stack_footprints`
+and kept unless `--drop-stale`. Keep `reservations` owned by the account
+that runs the lanes and without group or other write permission
+(`chmod 755 reservations`); the command exits 1 on any other directory
+unless `--shared-reservations` says several accounts write there.
+`eb_stack_footprints`
 and `eb_stack_admit` are the same commands over MCP.
 # Plan a list that fetches PETSc
 
@@ -6925,6 +6929,13 @@ is the fcntl record lock a Python `lockf` takes on the same file;
 ids expanded by the shell before the lock can miss a job that reserved
 in between.
 
+Any process that can open the lock file can hold the lock, so the file
+is created with mode 600, must belong to the account that runs the
+command, and is never reached through a symbolic link. The wait for it
+is bounded: after `--lock-timeout-s` seconds (300) the command exits 78
+without observing or writing anything, and the controller asks again
+later, as it does after any refusal.
+
 The quota document is `inodes_available`, or `inodes_used` together with
 the limits. Which limit governs follows GPFS:
 
@@ -6939,14 +6950,27 @@ The job's own earlier reservation is left out of the sum, so a retry is
 judged on the other jobs. A live job with no reservation counts
 `--unknown-reserve` inodes (0 unless the controller sets it). A
 reservation whose job is absent from the live list is stale: ignored,
-and deleted only with `--drop-stale`.
+and deleted only with `--drop-stale`. A `--live-jobs-cmd` that prints no
+job id at all makes no reservation stale: a pipeline whose scheduler
+call failed looks the same, so that run counts every reservation and
+deletes none.
 
 Exit 0 writes `<job>.json` (`job`, `footprint`, `margin`, `ts`) under
 `--reservations`. Exit 78 writes nothing, and the JSON `refusal` field
-says why: the inodes the job is short, or the quota or scheduler command
-that failed.
+says why: the inodes the job is short, the quota or scheduler command
+that failed, or the lock that stayed held.
 A reservation file that is unreadable exits 1, because a reservation
-that cannot be parsed would hide inodes.
+that cannot be parsed would hide inodes. A symbolic link in the
+directory is unreadable in that sense: the command follows none, reading
+or writing.
+
+Whoever can write to `--reservations` can add, change, or remove a
+reservation, and so decides admission for every controller. The command
+therefore exits 1 unless the directory belongs to the account that runs
+it and has no group or other write permission. The jobs of one service
+account meet that with an ordinary directory. Controllers that run as
+several accounts pass `--shared-reservations`, which accepts a directory
+they can all write to and with it the trust in each of them.
 
 With 2900000 inodes used and a soft limit of 3000000, 100000 inodes are
 available. A footprint of 351000 and a margin of 100000 leave a
@@ -9491,7 +9515,7 @@ reachability, toolchain family, and the claim ladder are defined in
 | 0 | The command finished the work it was asked to do |
 | 1 | The work was attempted and failed: a missing or unreadable file, a document that does not parse, a check that found errors, a network fetch that failed, a doctor probe, or a campaign whose build failed |
 | 2 | The command line was rejected before that work: a missing or unknown flag (clap), or a flag value or combination the command does not accept |
-| 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, or the quota command or the scheduler command failed |
+| 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, the quota command or the scheduler command failed, or `--lock` stayed held for `--lock-timeout-s` seconds |
 | 75 | `ledger backfill` or `ledger anchor`: an append or a signature did not finish, so a record may or may not be in the log. Run the same command again |
 
 A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish.
@@ -9716,7 +9740,16 @@ the patch is carried and a `patch-decision` residual records the review flag.
 `--emit-easyblock` is the same flag as on `package plan`.
 `--fetch-checksums` downloads each `sources` entry from the recipe's
 `source_urls` when the version changed and `--source-checksum` was omitted,
-and writes that SHA-256 into the recipe and the SBOM. An archive URL that
+and writes that SHA-256 into the recipe and the SBOM. That digest is an
+observation: it is what the URL served during this run, and it pins later
+builds to those bytes. It is not a check against a digest the upstream
+project published, so compare it with the project's release notes or
+signature before the recipe is merged. Only an `https` URL is downloaded;
+an `http`, `ftp` or other URL is listed under `errors` as not fetched and
+its checksum stays empty. A download that starts on `https` does not
+follow a redirect to `http`, and one download ends after 600 seconds
+whatever the server sends. The host a URL names is not restricted: a
+recipe can name an address inside the network the command runs in. An archive URL that
 404s under the recipe's tag spelling is tried with the leading `v` added or
 removed, and the `sources` entry is rewritten to the name that served it. A
 later source whose bytes match the digest the recipe states is confirmed. A
@@ -9728,7 +9761,12 @@ tried the way EasyBuild's patch step applies it (`patch -p<level>` at the
 level EasyBuild guesses, in recipe order): a patch that applies is carried,
 one that reverse-applies or whose modified files are all gone is dropped from
 `patches` and `checksums`, and anything else stays an undecided
-`patch-decision` residual naming the failed hunks. Three cases that
+`patch-decision` residual naming the failed hunks. A dict entry's `opts`
+reaches `patch` only when every option in it is one of `-l`,
+`--ignore-whitespace`, `--binary`, `-E`, `--remove-empty-files`, `-R`,
+`--reverse`, `-N`, `--forward`, `-F<n>` and `--fuzz=<n>`; with any other
+option (`-d`, `-o`, `-p` among them) `patch` does not run and the residual
+names the patch and the option. Three cases that
 neither apply nor reverse-apply are still decided from the source: a patch
 that only creates files the release already contains, a patch whose every change block's
 new lines stand in the target file while its removed lines do not (the
@@ -9913,7 +9951,14 @@ command does not create placeholder recipes.
 included (`--require-configopt --with-tests`). `--strict` lists every
 statement that failed to parse and fails when that list is not empty.
 `if`, `for`, `import`, and the other control keywords stay unreported:
-that is the tolerant skip, not a parse failure.
+that is the tolerant skip, not a parse failure. Four limits are not
+skipped: every command that reads an easyconfig fails on a file larger
+than 2 MiB, an expression nested deeper than 200 levels, an expression
+that evaluates to a string over 1 MiB or to a list or tuple over 100000
+items, and a recipe whose expressions copy and build more than 64 MiB of
+values in total. The message starts with `recipe limit exceeded` and
+names the line. A tree of easyconfigs lists such a file with the recipes
+it could not parse and reads the rest.
 `--verify-sources` classifies each source URL and, with `--seeded-from`,
 rejects a checksum copied from a different artifact class. `--seeded-source-url`
 and `--seeded-git` require `--seeded-from`, which itself requires
@@ -10062,8 +10107,8 @@ eb-stack stack footprints \
 eb-stack stack admit \
   --quota-json QUOTA.json|- | --quota-cmd 'CMD' \
   --footprint 351000 --job 4411 \
-  --reservations RESERVATIONS/ [--margin 100000] \
-  [--lock LOCKFILE [--lock-kind flock|posix]] \
+  --reservations RESERVATIONS/ [--shared-reservations] [--margin 100000] \
+  [--lock LOCKFILE [--lock-kind flock|posix] [--lock-timeout-s 300]] \
   [--live-jobs 4401,4402 | --live-jobs-cmd 'CMD'] \
   [--unknown-reserve 150000] [--drop-stale] \
   [--ts 2026-11-07T00:00:00Z]
@@ -10485,8 +10530,10 @@ unchanged, and listed with the reason under `materialized.unchanged` in
 source is not a commit, when it carries an option that changes how EasyBuild
 finds easyconfigs (`--robot` with a path, `--robot-paths`, `--try-*`,
 `--from-pr`, a second `--from-commit`, a value written as its own word, and
-so on), or when a recipe in its closure names a patch through a template, or
-a patch that is neither on the robot path nor in the commit. A prelude line
+so on), or when a recipe in its closure names a patch through a template, a
+patch that is neither on the robot path nor in the commit, or a patch,
+source, or `alt_location` that is an absolute path or holds `..`: such a
+name points outside the trees, so no file is read or copied for it. A prelude line
 is rewritten only when a rewritten line's closure selected its module.
 `materialized` in `plan.json` lists the build robot paths, the lists, each
 line written and whether its easyconfig came from the commit or the robot
@@ -10578,12 +10625,27 @@ from the quota observation to the reservation write, so two controllers
 of one quota cannot both admit; `--lock-kind` is `flock` (default) or
 `posix`, an fcntl record lock over the whole file, the lock a controller
 written with Python's `fcntl.lockf` holds, and it must match the other
-holders because the two are separate lock namespaces on Linux; `--quota-cmd` runs the
+holders because the two are separate lock namespaces on Linux. The lock
+file is created with mode 600 (660 with `--shared-reservations`) and
+opened without following a symbolic link; it must be a regular file that
+belongs to the account running the command, and group or other
+permissions an earlier run left on it are removed, because any account
+that can open the file can hold the lock. `--shared-reservations` lifts
+the owner check for a lock several accounts take. The command waits
+`--lock-timeout-s` seconds (300) for the lock and then refuses the job
+with status 78 and a `refusal` that names the lock, having run no
+command and written nothing; 0 waits without limit. `--quota-cmd` runs the
 quota command inside that window and reads its output as the quota, and
 `--live-jobs-cmd` runs the scheduler command there too (running jobs
 only, ids one per line or comma-separated, a `+step` suffix dropped);
 either command failing refuses the job (`refusal` says why) rather than
-admitting it. A `--live-jobs` list the shell expanded before the lock
+admitting it. Both are shell command lines for the operator who types
+them: the `eb_stack_admit` tool refuses `quota_cmd` and `live_jobs_cmd`
+and takes `quota_json` and `live_jobs`. A `--live-jobs-cmd` that exits 0 and prints no job id is
+not a failure, but it cannot be told from a pipeline whose scheduler
+call failed, so that run counts every reservation, calls none stale,
+removes none even with `--drop-stale`, and says so in `live_jobs_empty`
+on the JSON line. A `--live-jobs` list the shell expanded before the lock
 can miss a job that reserved in between, so it belongs to a controller
 that holds the lock itself. On admit the reservation `<job>.json` (`job`,
 `footprint`, `margin`, `ts`) is written; `--ts` fixes its time. `--job`
@@ -10593,14 +10655,29 @@ one JSON line (`job`, `admitted`, `available`, `used`, `soft`, `hard`,
 `stale`, `stale_dropped`, `unknown`, `unknown_reserved`, `refusal`,
 `reservation`, `ts`) and exits 0 when admitted, 78 when refused.
 `refusal` is `null` on admit. On a refusal it names the command that
-failed, or the inodes the job is short followed by the `available`,
+failed, the lock that stayed held, or the inodes the job is short followed by the `available`,
 `reserved`, `footprint` and `margin` that decided it:
 ~106000 inodes short: 1000 available, 2000 reserved, footprint 5000,
 margin 100000~. The footprint model is
 [Sharding and inode admission](https://eb-stack.rgoswami.me/../explanation/sharding-admission.html.md). A
-reservation file that is not JSON, has no `job` or `footprint`, or
-names another job than its file name exits 1, because a reservation
-that cannot be read hides inodes.
+reservation file that is not JSON, has no `job` or `footprint`, names
+another job than its file name, or names a `footprint` above 10^12
+inodes exits 1, because a reservation that cannot be read hides inodes.
+A reservation that is a symbolic link, or anything but a regular file,
+exits 1 too: the command opens a reservation without following a link
+and writes one by renaming a new file into place, so it neither reads
+nor writes through a link planted in the directory. The reservations
+decide admission, so the `--reservations` directory must belong to the
+account that runs the command and be writable by no one else (no group
+or other write permission); any other directory exits 1 before the lock
+is taken. The jobs of one service account share such a directory as it
+is. `--shared-reservations` accepts a directory that belongs to another
+account or that a group or others can write to, for controllers that
+run as several accounts; every account that can write there can then
+add, change, or remove a reservation, and so decide admission. The
+command creates a missing directory with mode 755.
+A `--footprint` above that limit is status 2. The reservations are
+summed with saturation, so no set of them wraps to a small total.
 
 ## `stack arch`
 
@@ -12556,6 +12633,54 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 
 `eb_build_test` runs only when `EB_STACK_ALLOW_BUILD=1`.
 
+# What a tool call cannot do
+
+The client that drives the server is not the operator who started it, so
+some arguments of the CLI are closed to a tool call.
+
+`eb_stack_admit` refuses `quota_cmd` and `live_jobs_cmd`. Both are shell
+command lines on the CLI (`--quota-cmd`, `--live-jobs-cmd`). A call that
+carries either one is a tool error that names the argument to pass
+instead, `quota_json` or `live_jobs`, and it runs nothing and writes no
+reservation. The two names stay in the tool schema, which lists every
+flag of `stack admit`.
+
+`eb_campaign_run` resolves `bundle` and `state` inside the workspace
+root, the way the recipe file tools resolve a path: a `..` component, an
+absolute path outside the root and a symlink that leaves it are tool
+errors. `package.plan.json` in the bundle states each verification
+command as a program and its arguments, and a client can write that
+file. The tool therefore runs a verification program only when it is a
+bare name (letters, digits, `.`, `_`, `+` and `-`; no path) that the
+operator listed when starting the server:
+
+```bash
+EB_STACK_MCP_VERIFY_PROGRAMS=eb,module eb-stack mcp --workspace .
+```
+
+The list is comma-separated. With the variable unset or empty, a bundle
+that has any verification command is refused before the state file is
+written and before a recipe builds, and the error names the program, the
+profile and the variable. A listed program runs with the arguments the
+bundle gives it, so a shell or an interpreter on the list runs whatever
+the bundle says. `campaign run` on the command line reads no such list.
+
+`eb_easyblock_dry_run` and `eb_build_test` pass each `try_amend` value
+to `eb --try-amend`. A value that names a parameter EasyBuild runs as a
+command, splices into one, or writes into the module file is a tool
+error: `preconfigopts`, `configopts`, `prebuildopts`, `buildopts`,
+`preinstallopts`, `installopts`, `postinstallcmds`, `pretestopts`,
+`testopts`, `runtest`, `sanity_check_commands`, `modluafooter`,
+`modtclfooter`, `exts_list` and `components`. Those are set in the
+recipe file, where `eb_recipe_diff` shows the change.
+
+`eb_easyblock_dry_run` runs without `EB_STACK_ALLOW_BUILD`. `eb -x`
+compiles and installs nothing, but it imports the easyblock modules
+passed in `easyblocks`, which are Python files in the workspace. A
+server whose client may not run code as the serving account sets
+`EB_STACK_EB=none`, with which no `eb` runs and the dry run reports an
+environment failure, or serves an `eb` that is confined by other means.
+
 # Package bundle reference
 
 `package inspect`, `package plan`, and `package bump` write a version-one
@@ -12986,7 +13111,11 @@ fails with a `reason`.
 
 SSH transport stages a bundle at
 `<work_root>/bundles/<local-bundle-name>`. Commands are shell-quoted before
-being passed to the remote host.
+being passed to the remote host. `host` is one argument of the ssh command
+line and the start of the rsync destination: a value that starts with `-`,
+or whose part after `@` does, would be read as an option, and
+`target list`, `target doctor`, `campaign run` and their tools refuse the
+configuration and name the target.
 
 # Executor
 
@@ -13211,6 +13340,18 @@ active; a remote workload can outlive its controller. Reuse the same state
 path. Package name and version must match, each run increments `attempts`,
 history and findings remain available, and build/binary claims reset until the
 current attempt proves them.
+
+Each write of the state goes to a new file with a name of its own in the
+same directory and is renamed over the state path. The `.lock` and
+`.lock.guard` files are opened without following a symbolic link. A
+symbolic link at the state path or at either lock path is an error, and
+the file it names is left as it is, so a state path in a directory that
+other accounts can write to does not let them overwrite another file.
+
+The `eb_campaign_run` tool takes `bundle` and `state` inside the server's
+workspace root and runs a verification command only when its program is
+listed in `EB_STACK_MCP_VERIFY_PROGRAMS`; the
+[MCP reference](https://eb-stack.rgoswami.me/mcp.html.md) has the rules.
 
 `campaign status` prints the complete audit record. Typed failures retain their
 exact routed command, exit status, and compact evidence, including after their

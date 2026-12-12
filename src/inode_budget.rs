@@ -45,6 +45,15 @@ pub const DEFAULT_LINE_OVERHEAD: u64 = 1_000;
 /// Inodes kept free under the quota by default.
 pub const DEFAULT_MARGIN: u64 = 100_000;
 
+/// The largest footprint a reservation may name: 10^12 inodes, far above the
+/// inode limit of any file set a build campaign writes to. A reservation
+/// above it is an error rather than a number to add, and `stack admit`
+/// rejects such a `--footprint`.
+pub const MAX_RESERVATION_FOOTPRINT: u64 = 1_000_000_000_000;
+
+/// Seconds `stack admit` waits for `--lock` before it refuses the job.
+pub const DEFAULT_LOCK_TIMEOUT_S: u64 = 300;
+
 /// Exit status of `stack admit` when the job is refused.
 pub const REFUSED_EXIT: i32 = 78;
 
@@ -719,9 +728,128 @@ fn reservation_phase(value: &Value) -> Result<&str> {
     }
 }
 
+/// The largest reservation file read: a reservation is a few short fields.
+const MAX_RESERVATION_BYTES: u64 = 1 << 20;
+
+/// Read one reservation file as JSON. The file is opened without following
+/// a symbolic link at its name and must be a regular file, so a link or a
+/// FIFO planted in the directory is an error rather than a read of another
+/// file or a stalled admission.
+fn read_reservation_value(path: &Path) -> Result<Value> {
+    let named = std::fs::symlink_metadata(path)
+        .with_context(|| format!("read reservation {}", path.display()))?;
+    if named.file_type().is_symlink() {
+        bail!("reservation {} is a symbolic link", path.display());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NOFOLLOW covers a link swapped in after the check above;
+        // O_NONBLOCK keeps a FIFO of that name from blocking the open.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("read reservation {}", path.display()))?;
+    let info = file
+        .metadata()
+        .with_context(|| format!("read reservation {}", path.display()))?;
+    if !info.is_file() {
+        bail!("reservation {} is not a regular file", path.display());
+    }
+    if info.len() > MAX_RESERVATION_BYTES {
+        bail!(
+            "reservation {} is {} bytes, more than a reservation holds",
+            path.display(),
+            info.len()
+        );
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut file, &mut text)
+        .with_context(|| format!("read reservation {}", path.display()))?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("reservation {} is not JSON", path.display()))
+}
+
+/// Write one reservation file: pretty JSON in a new file renamed over
+/// `path`, so a reader sees the earlier reservation or this one, and a
+/// symbolic link at `path` is refused rather than written through.
+fn write_reservation(path: &Path, value: &Value) -> Result<()> {
+    let mut text = serde_json::to_string_pretty(value)?;
+    text.push('\n');
+    crate::ledger::replace_file(path, text.as_bytes())
+        .with_context(|| format!("write reservation {}", path.display()))
+}
+
+/// Refuse a reservations directory that another account can write to. A
+/// reservation decides admission, so an account that can add, replace, or
+/// remove one decides it too. The directory must belong to the effective
+/// user and be writable by no one else, unless `shared` says several
+/// accounts keep their reservations in it. A missing directory passes: the
+/// command creates it.
+#[cfg(unix)]
+fn check_reservations_dir(dir: &Path, shared: bool) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let info = match std::fs::metadata(dir) {
+        Ok(info) => info,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("--reservations {}", dir.display()))
+        }
+    };
+    if !info.is_dir() {
+        bail!("--reservations {} is not a directory", dir.display());
+    }
+    if shared {
+        return Ok(());
+    }
+    // SAFETY: `geteuid` takes no argument, cannot fail, and touches no memory.
+    let user = unsafe { libc::geteuid() };
+    if info.uid() != user {
+        bail!(
+            "--reservations {} belongs to uid {}, not to this account (uid {user}); \
+             --shared-reservations accepts a directory several accounts share",
+            dir.display(),
+            info.uid()
+        );
+    }
+    if info.mode() & 0o022 != 0 {
+        bail!(
+            "--reservations {} is writable by its group or by others (mode {:o}); \
+             remove that permission, or pass --shared-reservations when several accounts share it",
+            dir.display(),
+            info.mode() & 0o7777
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_reservations_dir(_dir: &Path, _shared: bool) -> Result<()> {
+    Ok(())
+}
+
+/// Create the reservations directory, for this account alone to write.
+fn create_reservations_dir(dir: &Path) -> Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o755);
+    }
+    builder
+        .create(dir)
+        .with_context(|| format!("create {}", dir.display()))
+}
+
 /// Read every `*.json` reservation under `dir`. A missing directory is no
-/// reservations. A file that is not a reservation is an error, because a
-/// reservation that cannot be read hides inodes.
+/// reservations. A file that is not a reservation, or names a footprint
+/// above [`MAX_RESERVATION_FOOTPRINT`], is an error, because a reservation
+/// that cannot be read hides inodes; so is a symbolic link or any other
+/// entry that is not a regular file.
 pub fn read_reservations(dir: &Path) -> Result<Vec<Reservation>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(dir) {
@@ -734,10 +862,7 @@ pub fn read_reservations(dir: &Path) -> Result<Vec<Reservation>> {
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("read reservation {}", path.display()))?;
-        let value: Value = serde_json::from_str(&text)
-            .with_context(|| format!("reservation {} is not JSON", path.display()))?;
+        let value = read_reservation_value(&path)?;
         reservation_phase(&value)?;
         let job = value
             .get("job")
@@ -747,6 +872,12 @@ pub fn read_reservations(dir: &Path) -> Result<Vec<Reservation>> {
             .get("footprint")
             .and_then(Value::as_u64)
             .ok_or_else(|| anyhow!("reservation {} has no footprint", path.display()))?;
+        if footprint > MAX_RESERVATION_FOOTPRINT {
+            bail!(
+                "reservation {} names a footprint of {footprint} inodes, above the limit of {MAX_RESERVATION_FOOTPRINT}",
+                path.display()
+            );
+        }
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -852,10 +983,10 @@ fn decide_with_waiting(
         })
         .unwrap_or_default();
     let unknown_reserved = unknown_reserve.saturating_mul(unknown.len() as u64);
+    // The sum saturates: a wrapped total would read as no reservations.
     let reserved = counted
         .iter()
-        .map(|r| r.footprint)
-        .sum::<u64>()
+        .fold(0u64, |sum, r| sum.saturating_add(r.footprint))
         .saturating_add(unknown_reserved);
     let headroom =
         i128::from(available) - i128::from(reserved) - i128::from(footprint) - i128::from(margin);
@@ -914,10 +1045,12 @@ impl LockKind {
     }
 }
 
-/// Take a POSIX write lock over the whole file, waiting for the holder.
+/// Take a POSIX write lock over the whole file. With `wait` the call blocks
+/// until the holder releases it; without, a held lock is `Ok(false)`.
 #[cfg(unix)]
-fn posix_record_lock(file: &std::fs::File) -> Result<()> {
+fn posix_record_lock(file: &std::fs::File, wait: bool) -> Result<bool> {
     use std::os::unix::io::AsRawFd;
+    let command = if wait { libc::F_SETLKW } else { libc::F_SETLK };
     // SAFETY: `libc::flock` is plain old data, so the zeroed value is a valid
     // start; the descriptor is open for the lifetime of `file`, and `fcntl`
     // reads the struct through a valid pointer for the duration of the call.
@@ -927,17 +1060,124 @@ fn posix_record_lock(file: &std::fs::File) -> Result<()> {
         lock.l_whence = libc::SEEK_SET as _;
         lock.l_start = 0;
         lock.l_len = 0;
-        libc::fcntl(file.as_raw_fd(), libc::F_SETLKW, &raw const lock)
+        libc::fcntl(file.as_raw_fd(), command, &raw const lock)
     };
     if rc == -1 {
-        return Err(std::io::Error::last_os_error()).context("fcntl F_SETLKW");
+        let error = std::io::Error::last_os_error();
+        let held = matches!(
+            error.raw_os_error(),
+            Some(libc::EACCES) | Some(libc::EAGAIN)
+        );
+        if !wait && held {
+            return Ok(false);
+        }
+        return Err(error).context("fcntl record lock");
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(not(unix))]
-fn posix_record_lock(_file: &std::fs::File) -> Result<()> {
+fn posix_record_lock(_file: &std::fs::File, _wait: bool) -> Result<bool> {
     bail!("POSIX record locks need a Unix platform")
+}
+
+/// Take the lock when no one holds it: `Ok(false)` when another holder has it.
+fn try_lock(file: &std::fs::File, kind: LockKind) -> Result<bool> {
+    match kind {
+        LockKind::Flock => match fs2::FileExt::try_lock_exclusive(file) {
+            Ok(()) => Ok(true),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error).context("flock"),
+        },
+        LockKind::Posix => posix_record_lock(file, false),
+    }
+}
+
+/// Take the lock, waiting at most `timeout_s` seconds for another holder;
+/// 0 waits without limit. `Ok(false)` is a wait that ran out: any process
+/// that can open the lock file can hold the lock, so an unbounded wait lets
+/// one such process stall every admission.
+fn wait_for_lock(file: &std::fs::File, kind: LockKind, timeout_s: u64) -> Result<bool> {
+    use std::time::{Duration, Instant};
+    if timeout_s == 0 {
+        return match kind {
+            LockKind::Flock => {
+                fs2::FileExt::lock_exclusive(file).context("flock")?;
+                Ok(true)
+            }
+            LockKind::Posix => posix_record_lock(file, true),
+        };
+    }
+    let start = Instant::now();
+    let limit = Duration::from_secs(timeout_s);
+    let mut pause = Duration::from_millis(10);
+    loop {
+        if try_lock(file, kind)? {
+            return Ok(true);
+        }
+        let waited = start.elapsed();
+        if waited >= limit {
+            return Ok(false);
+        }
+        std::thread::sleep(pause.min(limit - waited));
+        pause = (pause * 2).min(Duration::from_millis(250));
+    }
+}
+
+/// Open the lock file, creating it for this account alone (for its group
+/// too when `shared`). A symbolic link at the name is not followed, and the
+/// file must be a regular file. Unless `shared`, it must belong to the
+/// effective user, and permissions an earlier run left for its group or
+/// for others are removed: an account that can open the file can hold the
+/// lock.
+fn open_lock(path: &Path, shared: bool) -> Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .custom_flags(libc::O_NOFOLLOW)
+            .mode(if shared { 0o660 } else { 0o600 });
+    }
+    #[cfg(not(unix))]
+    let _ = shared;
+    let file = options.open(path).with_context(|| {
+        format!(
+            "open --lock {} (a symbolic link is not followed)",
+            path.display()
+        )
+    })?;
+    let info = file
+        .metadata()
+        .with_context(|| format!("open --lock {}", path.display()))?;
+    if !info.is_file() {
+        bail!("--lock {} is not a regular file", path.display());
+    }
+    #[cfg(unix)]
+    if !shared {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: `geteuid` takes no argument, cannot fail, and touches no memory.
+        let user = unsafe { libc::geteuid() };
+        if info.uid() != user {
+            bail!(
+                "--lock {} belongs to uid {}, not to this account (uid {user}); \
+                 --shared-reservations accepts a lock several accounts share",
+                path.display(),
+                info.uid()
+            );
+        }
+        if info.mode() & 0o077 != 0 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .with_context(|| format!("restrict --lock {} to this account", path.display()))?;
+        }
+    }
+    Ok(file)
 }
 
 /// Arguments for `stack admit`.
@@ -953,6 +1193,9 @@ pub struct AdmitRequest {
     pub lock: Option<PathBuf>,
     /// Which lock the file takes; it must match what the other holders take.
     pub lock_kind: LockKind,
+    /// Seconds to wait for the lock before the job is refused; 0 waits
+    /// without limit. [`DEFAULT_LOCK_TIMEOUT_S`] on the command line.
+    pub lock_timeout_s: u64,
     /// Inodes counted for each live job without a reservation.
     pub unknown_reserve: u64,
     /// Remove stale reservation files; otherwise they are ignored and kept.
@@ -963,6 +1206,10 @@ pub struct AdmitRequest {
     pub job: String,
     /// The reservation directory.
     pub reservations: PathBuf,
+    /// Several accounts keep reservations in the directory, so it may belong
+    /// to another user or be writable by its group or by others, and so may
+    /// the lock file. Otherwise such a directory or lock is an error.
+    pub shared_reservations: bool,
     /// Inodes kept free.
     pub margin: u64,
     /// Jobs still running, from the caller's scheduler; absent counts every
@@ -1051,6 +1298,12 @@ fn observe_live_jobs(cmd: &str) -> Result<Vec<String>> {
 
 fn validate_admit_request(args: &AdmitRequest) -> Result<()> {
     check_job(&args.job).map_err(|error| crate::cli_parse::usage(error.to_string()))?;
+    if args.footprint > MAX_RESERVATION_FOOTPRINT {
+        return Err(crate::cli_parse::usage(format!(
+            "--footprint {} is above the limit of {MAX_RESERVATION_FOOTPRINT} inodes",
+            args.footprint
+        )));
+    }
     match (&args.quota_json, &args.quota_cmd) {
         (None, None) => {
             return Err(crate::cli_parse::usage(
@@ -1075,25 +1328,100 @@ fn validate_admit_request(args: &AdmitRequest) -> Result<()> {
     Ok(())
 }
 
+/// The JSON line of one decision.
+fn report_document(
+    args: &AdmitRequest,
+    decision: &Decision,
+    quota: &Quota,
+    live_jobs: Option<&[String]>,
+    refusal: Option<&str>,
+    reservation: Option<&Path>,
+    stamp: &str,
+) -> Value {
+    json!({
+        "job": args.job,
+        "admitted": decision.admitted,
+        "available": decision.available,
+        "used": quota.used,
+        "soft": quota.soft,
+        "hard": quota.hard,
+        "grace": quota.grace,
+        "soft_exceeded": matches!((quota.used, quota.soft), (Some(u), Some(s)) if u > s),
+        "reserved": decision.reserved,
+        "footprint": decision.footprint,
+        "margin": decision.margin,
+        "headroom": decision.headroom,
+        "live_jobs": live_jobs,
+        "live_jobs_cmd": args.live_jobs_cmd,
+        "counted": decision
+            .counted
+            .iter()
+            .map(|r| json!({"job": r.job, "footprint": r.footprint}))
+            .collect::<Vec<_>>(),
+        "stale": decision.stale.iter().map(|r| r.job.clone()).collect::<Vec<_>>(),
+        "stale_dropped": args.drop_stale,
+        "lock": args.lock.as_ref().map(|p| p.display().to_string()),
+        "lock_kind": args.lock.as_ref().map(|_| args.lock_kind.name()),
+        "unknown": decision.unknown,
+        "unknown_reserved": decision.unknown_reserved,
+        "refusal": refusal,
+        "reservation": reservation.map(|p| p.display().to_string()),
+        "ts": stamp,
+    })
+}
+
+/// Refuse a job whose decision was never made because the lock was not
+/// obtained: nothing is observed, read, or written.
+fn refuse_without_the_lock(args: &AdmitRequest, refusal: String) -> Result<AdmitReport> {
+    let stamp = crate::site_commands::timestamp_for("--ts", args.ts.clone(), true)?;
+    let quota = Quota {
+        available: 0,
+        used: None,
+        soft: None,
+        grace: None,
+        hard: None,
+    };
+    let mut decision = decide(0, &[], &args.job, None, args.footprint, args.margin, 0);
+    decision.admitted = false;
+    let line = serde_json::to_string(&report_document(
+        args,
+        &decision,
+        &quota,
+        None,
+        Some(&refusal),
+        None,
+        &stamp,
+    ))?;
+    Ok(AdmitReport {
+        decision,
+        reservation: None,
+        line,
+    })
+}
+
 /// Under the lock when one is named: observe the quota, read the
 /// reservations, decide, write the reservation on admit, and remove stale
-/// reservations only when asked. A failed quota observation refuses.
+/// reservations only when asked. A failed quota observation refuses, and so
+/// does a lock another holder keeps past the wait.
 pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
     validate_admit_request(args)?;
+    check_reservations_dir(&args.reservations, args.shared_reservations)?;
     let _lock = match &args.lock {
         Some(path) => {
-            let file = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .read(true)
-                .write(true)
-                .open(path)
-                .with_context(|| format!("open --lock {}", path.display()))?;
-            match args.lock_kind {
-                LockKind::Flock => fs2::FileExt::lock_exclusive(&file)
-                    .with_context(|| format!("lock --lock {}", path.display()))?,
-                LockKind::Posix => posix_record_lock(&file)
-                    .with_context(|| format!("lock --lock {} (posix)", path.display()))?,
+            let file = open_lock(path, args.shared_reservations)?;
+            let held =
+                wait_for_lock(&file, args.lock_kind, args.lock_timeout_s).with_context(|| {
+                    format!("lock --lock {} ({})", path.display(), args.lock_kind.name())
+                })?;
+            if !held {
+                return refuse_without_the_lock(
+                    args,
+                    format!(
+                        "lock wait timed out: --lock {} was held for {} s",
+                        path.display(),
+                        args.lock_timeout_s
+                    ),
+                );
             }
             Some(file)
         }
@@ -1104,12 +1432,12 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
     read_reservations(&args.reservations)?;
     let current_path = args.reservations.join(format!("{}.json", args.job));
     let mut lifecycle = false;
-    if args.lock.is_some() && current_path.is_file() {
-        let mut current: Value = serde_json::from_str(&std::fs::read_to_string(&current_path)?)?;
+    if args.lock.is_some() && std::fs::symlink_metadata(&current_path).is_ok() {
+        let mut current = read_reservation_value(&current_path)?;
         lifecycle = current.get("phase").is_some();
         if matches!(reservation_phase(&current)?, "forecast" | "waiting") {
             current["phase"] = json!("waiting");
-            crate::write_json_pretty(&current_path, &current)?;
+            write_reservation(&current_path, &current)?;
         }
     }
     let (quota, mut refusal) = match observe_quota(args) {
@@ -1138,13 +1466,23 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
             }
         },
     };
+    // A scheduler command that prints no job id cannot be told from one whose
+    // pipeline failed and still exited 0. Such a snapshot names no reservation
+    // stale: every reservation counts and none is removed.
+    let empty_snapshot =
+        args.live_jobs_cmd.is_some() && live_jobs.as_ref().is_some_and(Vec::is_empty);
+    let live_for_decision = if empty_snapshot {
+        None
+    } else {
+        live_jobs.as_deref()
+    };
     let stamp = crate::site_commands::timestamp_for("--ts", args.ts.clone(), true)?;
     let reservations = read_reservations(&args.reservations)?;
     let mut waiting = BTreeSet::new();
     if args.lock.is_some() && refusal.is_none() {
         for record in &reservations {
             let path = args.reservations.join(format!("{}.json", record.job));
-            let value: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+            let value = read_reservation_value(&path)?;
             if reservation_phase(&value)? == "waiting" {
                 waiting.insert(record.job.clone());
             }
@@ -1155,7 +1493,7 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
         quota.available,
         (&reservations, &waiting),
         &args.job,
-        live_jobs.as_deref(),
+        live_for_decision,
         args.footprint,
         args.margin,
         args.unknown_reserve,
@@ -1185,8 +1523,9 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
         }
     }
     let reservation = if decision.admitted {
-        std::fs::create_dir_all(&args.reservations)
-            .with_context(|| format!("create {}", args.reservations.display()))?;
+        create_reservations_dir(&args.reservations)?;
+        // Checked again: the directory may have appeared since the first check.
+        check_reservations_dir(&args.reservations, args.shared_reservations)?;
         let path = args.reservations.join(format!("{}.json", args.job));
         let mut record = json!({
             "job": args.job,
@@ -1197,41 +1536,25 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
         if lifecycle {
             record["phase"] = json!("admitted");
         }
-        crate::write_json_pretty(&path, &record)?;
+        write_reservation(&path, &record)?;
         Some(path)
     } else {
         None
     };
-    let mut report = json!({
-        "job": args.job,
-        "admitted": decision.admitted,
-        "available": decision.available,
-        "used": quota.used,
-        "soft": quota.soft,
-        "hard": quota.hard,
-        "grace": quota.grace,
-        "soft_exceeded": matches!((quota.used, quota.soft), (Some(u), Some(s)) if u > s),
-        "reserved": decision.reserved,
-        "footprint": decision.footprint,
-        "margin": decision.margin,
-        "headroom": decision.headroom,
-        "live_jobs": live_jobs,
-        "live_jobs_cmd": args.live_jobs_cmd,
-        "counted": decision
-            .counted
-            .iter()
-            .map(|r| json!({"job": r.job, "footprint": r.footprint}))
-            .collect::<Vec<_>>(),
-        "stale": decision.stale.iter().map(|r| r.job.clone()).collect::<Vec<_>>(),
-        "stale_dropped": args.drop_stale,
-        "lock": args.lock.as_ref().map(|p| p.display().to_string()),
-        "lock_kind": args.lock.as_ref().map(|_| args.lock_kind.name()),
-        "unknown": decision.unknown,
-        "unknown_reserved": decision.unknown_reserved,
-        "refusal": refusal,
-        "reservation": reservation.as_ref().map(|p| p.display().to_string()),
-        "ts": stamp,
-    });
+    let mut report = report_document(
+        args,
+        &decision,
+        &quota,
+        live_jobs.as_deref(),
+        refusal.as_deref(),
+        reservation.as_deref(),
+        &stamp,
+    );
+    if empty_snapshot {
+        report["live_jobs_empty"] = json!(
+            "--live-jobs-cmd printed no job id: every reservation is counted and none is stale or removed"
+        );
+    }
     if !waiting.is_empty() {
         report["waiting_forecasts"] = json!(waiting);
     }
@@ -1505,6 +1828,59 @@ mod tests {
     }
 
     #[test]
+    fn huge_reservations_saturate_instead_of_wrapping_to_nothing() {
+        // Two footprints that sum to 2^64: a wrapping sum is 0 and admits.
+        let reservations = [reservation("4401", 1 << 63), reservation("4402", 1 << 63)];
+        let decision = decide(1_000_000, &reservations, "4403", None, 1, 0, 0);
+        assert_eq!(decision.reserved, u64::MAX);
+        assert!(!decision.admitted);
+        assert!(decision.headroom < 0);
+        let unknown = decide(
+            1_000_000,
+            &[reservation("4401", u64::MAX)],
+            "4403",
+            Some(&["4401".to_string(), "4402".to_string()]),
+            1,
+            0,
+            5,
+        );
+        assert_eq!(unknown.reserved, u64::MAX);
+        assert!(!unknown.admitted);
+    }
+
+    #[test]
+    fn a_reservation_above_the_footprint_limit_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("4401.json"),
+            format!(r#"{{"job":"4401","footprint":{MAX_RESERVATION_FOOTPRINT}}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            read_reservations(dir.path()).unwrap()[0].footprint,
+            MAX_RESERVATION_FOOTPRINT
+        );
+        std::fs::write(
+            dir.path().join("4402.json"),
+            r#"{"job":"4402","footprint":9223372036854775808}"#,
+        )
+        .unwrap();
+        let error = read_reservations(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("above the limit"), "{error}");
+        assert!(error.contains("4402.json"), "{error}");
+
+        let mut request = request_in(dir.path(), "4403", &[]);
+        request.footprint = MAX_RESERVATION_FOOTPRINT + 1;
+        let error = run_stack_admit(&request).err().expect("usage error");
+        assert!(
+            error
+                .downcast_ref::<crate::cli_parse::UsageError>()
+                .is_some(),
+            "{error:#}"
+        );
+    }
+
+    #[test]
     fn a_jobs_own_reservation_is_not_counted_against_it() {
         let held = [reservation("4401", 351_000), reservation("4403", 351_000)];
         let live = ["4401".to_string(), "4403".to_string()];
@@ -1599,11 +1975,13 @@ mod tests {
             quota_cmd: None,
             lock: Some(dir.path().join("admission.lock")),
             lock_kind: LockKind::Flock,
+            lock_timeout_s: DEFAULT_LOCK_TIMEOUT_S,
             unknown_reserve: 0,
             drop_stale: true,
             footprint: 351_000,
             job: "4403".into(),
             reservations: reservations.clone(),
+            shared_reservations: false,
             margin: 100_000,
             live_jobs: Some(vec!["4401".into()]),
             live_jobs_cmd: None,
@@ -1664,11 +2042,13 @@ mod tests {
             quota_cmd: None,
             lock: None,
             lock_kind: LockKind::Flock,
+            lock_timeout_s: DEFAULT_LOCK_TIMEOUT_S,
             unknown_reserve: 0,
             drop_stale: false,
             footprint: 200_000,
             job: job.into(),
             reservations,
+            shared_reservations: false,
             margin: 100_000,
             live_jobs: Some(live.iter().map(|s| (*s).to_string()).collect()),
             live_jobs_cmd: None,
@@ -1748,11 +2128,13 @@ mod tests {
             quota_cmd: None,
             lock: Some(lock.clone()),
             lock_kind: LockKind::Flock,
+            lock_timeout_s: DEFAULT_LOCK_TIMEOUT_S,
             unknown_reserve: 0,
             drop_stale: false,
             footprint: request.footprint,
             job: "4404".into(),
             reservations: request.reservations.clone(),
+            shared_reservations: false,
             margin: request.margin,
             live_jobs: request.live_jobs.clone(),
             live_jobs_cmd: None,
@@ -1769,6 +2151,76 @@ mod tests {
         fs2::FileExt::unlock(&held).unwrap();
         assert!(worker.join().unwrap());
         assert!(reservations.join("4404.json").exists());
+    }
+
+    #[test]
+    fn a_lock_held_past_the_wait_refuses_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("admission.lock");
+        let mut request = request_in(dir.path(), "4403", &["4401"]);
+        request.lock = Some(lock.clone());
+        request.lock_timeout_s = 1;
+        // A marker proves the quota command never runs without the lock.
+        let marker = dir.path().join("quota-ran");
+        request.quota_json = None;
+        request.quota_cmd = Some(format!(
+            "touch '{}' && printf '{{\"inodes_available\":1000000}}'",
+            marker.display()
+        ));
+        let holder = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock)
+            .unwrap();
+        fs2::FileExt::lock_exclusive(&holder).unwrap();
+        let start = std::time::Instant::now();
+        let refused = run_stack_admit(&request).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        assert!(!refused.decision.admitted);
+        assert!(refused.reservation.is_none());
+        assert!(!marker.exists());
+        assert!(!request.reservations.join("4403.json").exists());
+        let line: Value = serde_json::from_str(&refused.line).unwrap();
+        assert_eq!(line["admitted"], false);
+        assert_eq!(line["job"], "4403");
+        assert_eq!(line["reservation"], Value::Null);
+        let refusal = line["refusal"].as_str().unwrap();
+        assert!(refusal.contains("lock wait timed out"), "{refusal}");
+        fs2::FileExt::unlock(&holder).unwrap();
+        let admitted = run_stack_admit(&request).unwrap();
+        assert!(admitted.decision.admitted, "{}", admitted.line);
+        assert!(marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_file_is_this_accounts_alone_and_no_link_is_followed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("admission.lock");
+        let mut request = request_in(dir.path(), "4403", &["4401"]);
+        request.lock = Some(lock.clone());
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert!(run_stack_admit(&request).unwrap().decision.admitted);
+        assert_eq!(mode(&lock), 0o600);
+        // A lock an earlier run left readable by others is closed to them.
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(run_stack_admit(&request).unwrap().decision.admitted);
+        assert_eq!(mode(&lock), 0o600);
+
+        let target = dir.path().join("target");
+        std::fs::write(&target, "").unwrap();
+        let link = dir.path().join("link.lock");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        request.lock = Some(link);
+        let error = run_stack_admit(&request).err().expect("a link is refused");
+        assert!(format!("{error:#}").contains("open --lock"), "{error:#}");
+
+        let directory = dir.path().join("directory.lock");
+        std::fs::create_dir(&directory).unwrap();
+        request.lock = Some(directory);
+        assert!(run_stack_admit(&request).is_err());
     }
 
     #[test]
@@ -1808,6 +2260,155 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("scheduler observation failed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reservation_that_is_a_link_or_not_a_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside.json");
+        std::fs::write(&outside, r#"{"job":"4405","footprint":1}"#).unwrap();
+        let reservations = dir.path().join("reservations");
+        std::fs::create_dir(&reservations).unwrap();
+        std::os::unix::fs::symlink(&outside, reservations.join("4405.json")).unwrap();
+        let error = format!("{:#}", read_reservations(&reservations).unwrap_err());
+        assert!(error.contains("4405.json is a symbolic link"), "{error}");
+        std::fs::remove_file(reservations.join("4405.json")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("absent"), reservations.join("4406.json"))
+            .unwrap();
+        let error = format!("{:#}", read_reservations(&reservations).unwrap_err());
+        assert!(error.contains("4406.json is a symbolic link"), "{error}");
+        std::fs::remove_file(reservations.join("4406.json")).unwrap();
+        std::fs::create_dir(reservations.join("4407.json")).unwrap();
+        let error = format!("{:#}", read_reservations(&reservations).unwrap_err());
+        assert!(error.contains("4407.json is not a regular file"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn admit_does_not_write_through_a_link_at_its_own_reservation() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request_in(dir.path(), "4403", &["4401"]);
+        let outside = dir.path().join("outside");
+        std::fs::write(&outside, "kept").unwrap();
+        std::os::unix::fs::symlink(&outside, request.reservations.join("4403.json")).unwrap();
+        let error = run_stack_admit(&request).err().expect("a link is refused");
+        assert!(format!("{error:#}").contains("symbolic link"), "{error:#}");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "kept");
+    }
+
+    #[test]
+    fn admit_replaces_the_reservation_and_leaves_no_other_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request_in(dir.path(), "4403", &["4401"]);
+        std::fs::write(
+            request.reservations.join("4403.json"),
+            r#"{"job":"4403","footprint":7,"phase":"forecast"}"#,
+        )
+        .unwrap();
+        request.lock = Some(dir.path().join("admission.lock"));
+        let report = run_stack_admit(&request).unwrap();
+        assert!(report.decision.admitted, "{}", report.line);
+        let written = std::fs::read_to_string(request.reservations.join("4403.json")).unwrap();
+        assert!(written.ends_with("}\n"), "{written}");
+        let written: Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(written["footprint"], 200_000);
+        assert_eq!(written["phase"], "admitted");
+        let mut names: Vec<String> = std::fs::read_dir(&request.reservations)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["4399.json", "4401.json", "4403.json"]);
+    }
+
+    #[test]
+    fn a_malformed_reservation_is_an_error_that_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request_in(dir.path(), "4403", &["4401"]);
+        std::fs::write(request.reservations.join("4402.json"), r#"{"job":"4402""#).unwrap();
+        let error = run_stack_admit(&request).err().expect("not a reservation");
+        let error = format!("{error:#}");
+        assert!(error.contains("4402.json is not JSON"), "{error}");
+        assert!(!request.reservations.join("4403.json").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reservations_directory_others_can_write_needs_the_shared_option() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request_in(dir.path(), "4403", &["4401"]);
+        let mode = |mode| {
+            std::fs::set_permissions(&request.reservations, std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        };
+        for open in [0o775, 0o757, 0o1777] {
+            mode(open);
+            let error = run_stack_admit(&request).err().expect("refused");
+            let error = format!("{error:#}");
+            assert!(
+                error.contains("writable by its group or by others"),
+                "{error}"
+            );
+            assert!(error.contains("--shared-reservations"), "{error}");
+            assert!(!request.reservations.join("4403.json").exists());
+        }
+        mode(0o755);
+        assert!(run_stack_admit(&request).unwrap().decision.admitted);
+        std::fs::remove_file(request.reservations.join("4403.json")).unwrap();
+        mode(0o775);
+        request.shared_reservations = true;
+        assert!(run_stack_admit(&request).unwrap().decision.admitted);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reservations_directory_admit_creates_is_for_this_account_to_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request_in(dir.path(), "4403", &[]);
+        request.reservations = dir.path().join("new/reservations");
+        assert!(run_stack_admit(&request).unwrap().decision.admitted);
+        let mode = std::fs::metadata(&request.reservations)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o022, 0, "{mode:o}");
+        assert!(request.reservations.join("4403.json").is_file());
+    }
+
+    #[test]
+    fn an_empty_scheduler_snapshot_counts_every_reservation_and_drops_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request_in(dir.path(), "4403", &[]);
+        request.live_jobs = None;
+        request.drop_stale = true;
+        // A pipeline whose first command fails still exits 0 with no output.
+        request.live_jobs_cmd = Some("false | cat".to_string());
+        let report = run_stack_admit(&request).unwrap();
+        // 1,000,000 - 600,000 - 200,000 - 100,000: the budget decides.
+        assert!(report.decision.admitted, "{}", report.line);
+        assert_eq!(report.decision.reserved, 600_000);
+        assert!(report.decision.stale.is_empty());
+        assert!(request.reservations.join("4399.json").exists());
+        assert!(request.reservations.join("4401.json").exists());
+        let line: Value = serde_json::from_str(&report.line).unwrap();
+        assert_eq!(line["live_jobs"], json!([]));
+        assert_eq!(line["stale"], json!([]));
+        assert!(line["live_jobs_empty"]
+            .as_str()
+            .unwrap()
+            .contains("none is stale or removed"));
+
+        // A snapshot that names a job behaves as it always has.
+        std::fs::remove_file(request.reservations.join("4403.json")).unwrap();
+        request.live_jobs_cmd = Some("printf '4401\n'".to_string());
+        let report = run_stack_admit(&request).unwrap();
+        assert_eq!(report.decision.reserved, 300_000);
+        assert!(!request.reservations.join("4399.json").exists());
+        let line: Value = serde_json::from_str(&report.line).unwrap();
+        assert!(line.get("live_jobs_empty").is_none());
     }
 
     #[test]
