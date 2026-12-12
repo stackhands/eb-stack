@@ -9740,7 +9740,16 @@ the patch is carried and a `patch-decision` residual records the review flag.
 `--emit-easyblock` is the same flag as on `package plan`.
 `--fetch-checksums` downloads each `sources` entry from the recipe's
 `source_urls` when the version changed and `--source-checksum` was omitted,
-and writes that SHA-256 into the recipe and the SBOM. An archive URL that
+and writes that SHA-256 into the recipe and the SBOM. That digest is an
+observation: it is what the URL served during this run, and it pins later
+builds to those bytes. It is not a check against a digest the upstream
+project published, so compare it with the project's release notes or
+signature before the recipe is merged. Only an `https` URL is downloaded;
+an `http`, `ftp` or other URL is listed under `errors` as not fetched and
+its checksum stays empty. A download that starts on `https` does not
+follow a redirect to `http`, and one download ends after 600 seconds
+whatever the server sends. The host a URL names is not restricted: a
+recipe can name an address inside the network the command runs in. An archive URL that
 404s under the recipe's tag spelling is tried with the leading `v` added or
 removed, and the `sources` entry is rewritten to the name that served it. A
 later source whose bytes match the digest the recipe states is confirmed. A
