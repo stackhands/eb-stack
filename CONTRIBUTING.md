@@ -114,6 +114,17 @@ git push origin v0.14.1
 cargo publish --locked
 ```
 
+### What protects a release
+
+The ancestry check at the start of the `release` workflow stops a tag pushed
+on the wrong commit by mistake. It does not stop a person with write access
+who tags a commit carrying its own edited `release.yml`: the workflow that
+runs is the one in the tagged commit, and that copy can drop the check.
+Repository settings cover that case:
+
+- a tag ruleset on `v*` that restricts who creates, moves or deletes release
+  tags.
+
 Verify the binary surface:
 
 ```bash
