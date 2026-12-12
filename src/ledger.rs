@@ -693,7 +693,7 @@ impl SignedHead {
 
 /// Write `bytes` to a new file beside `path`, flush it, rename it over
 /// `path`, and flush the directory so the rename survives a crash.
-fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path
         .file_name()

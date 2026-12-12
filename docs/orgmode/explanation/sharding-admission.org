@@ -147,7 +147,17 @@ Exit 0 writes ~<job>.json~ (~job~, ~footprint~, ~margin~, ~ts~) under
 says why: the inodes the job is short, or the quota or scheduler command
 that failed.
 A reservation file that is unreadable exits 1, because a reservation
-that cannot be parsed would hide inodes.
+that cannot be parsed would hide inodes. A symbolic link in the
+directory is unreadable in that sense: the command follows none, reading
+or writing.
+
+Whoever can write to ~--reservations~ can add, change, or remove a
+reservation, and so decides admission for every controller. The command
+therefore exits 1 unless the directory belongs to the account that runs
+it and has no group or other write permission. The jobs of one service
+account meet that with an ordinary directory. Controllers that run as
+several accounts pass ~--shared-reservations~, which accepts a directory
+they can all write to and with it the trust in each of them.
 
 With 2900000 inodes used and a soft limit of 3000000, 100000 inodes are
 available. A footprint of 351000 and a margin of 100000 leave a

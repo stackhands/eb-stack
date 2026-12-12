@@ -1743,9 +1743,17 @@ struct AdmitArgs {
     /// This job's id, the reservation's file name under `--reservations`.
     #[arg(long)]
     job: String,
-    /// Directory of reservations, one `<job>.json` per admitted job.
+    /// Directory of reservations, one `<job>.json` per admitted job. It
+    /// must belong to the account that runs the command and be writable by
+    /// no one else, unless `--shared-reservations` is given.
     #[arg(long)]
     reservations: PathBuf,
+    /// Accept a `--reservations` directory that belongs to another account
+    /// or is writable by its group or by others, for controllers that run
+    /// as several accounts. Every account that can write there decides
+    /// admission.
+    #[arg(long)]
+    shared_reservations: bool,
     /// Inodes kept free under the quota.
     #[arg(long, default_value_t = eb_stack::inode_budget::DEFAULT_MARGIN)]
     margin: u64,
@@ -4529,6 +4537,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 footprint,
                 job,
                 reservations,
+                shared_reservations,
                 margin,
                 live_jobs,
                 live_jobs_cmd,
@@ -4546,6 +4555,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     footprint,
                     job,
                     reservations,
+                    shared_reservations,
                     margin,
                     live_jobs,
                     live_jobs_cmd,

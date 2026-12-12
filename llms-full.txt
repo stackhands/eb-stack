@@ -6227,7 +6227,11 @@ without one) cover its footprint plus the margin; the command then
 writes `reservations/<job>.json` and exits 0. Otherwise it exits 78 and
 the controller waits; a failed quota command also exits 78. A
 reservation of a job no longer in the live list is stale: not counted,
-and kept unless `--drop-stale`. `eb_stack_footprints`
+and kept unless `--drop-stale`. Keep `reservations` owned by the account
+that runs the lanes and without group or other write permission
+(`chmod 755 reservations`); the command exits 1 on any other directory
+unless `--shared-reservations` says several accounts write there.
+`eb_stack_footprints`
 and `eb_stack_admit` are the same commands over MCP.
 # Plan a list that fetches PETSc
 
@@ -6946,7 +6950,17 @@ Exit 0 writes `<job>.json` (`job`, `footprint`, `margin`, `ts`) under
 says why: the inodes the job is short, or the quota or scheduler command
 that failed.
 A reservation file that is unreadable exits 1, because a reservation
-that cannot be parsed would hide inodes.
+that cannot be parsed would hide inodes. A symbolic link in the
+directory is unreadable in that sense: the command follows none, reading
+or writing.
+
+Whoever can write to `--reservations` can add, change, or remove a
+reservation, and so decides admission for every controller. The command
+therefore exits 1 unless the directory belongs to the account that runs
+it and has no group or other write permission. The jobs of one service
+account meet that with an ordinary directory. Controllers that run as
+several accounts pass `--shared-reservations`, which accepts a directory
+they can all write to and with it the trust in each of them.
 
 With 2900000 inodes used and a soft limit of 3000000, 100000 inodes are
 available. A footprint of 351000 and a margin of 100000 leave a
@@ -10062,7 +10076,7 @@ eb-stack stack footprints \
 eb-stack stack admit \
   --quota-json QUOTA.json|- | --quota-cmd 'CMD' \
   --footprint 351000 --job 4411 \
-  --reservations RESERVATIONS/ [--margin 100000] \
+  --reservations RESERVATIONS/ [--shared-reservations] [--margin 100000] \
   [--lock LOCKFILE [--lock-kind flock|posix]] \
   [--live-jobs 4401,4402 | --live-jobs-cmd 'CMD'] \
   [--unknown-reserve 150000] [--drop-stale] \
@@ -10603,6 +10617,19 @@ margin 100000~. The footprint model is
 reservation file that is not JSON, has no `job` or `footprint`, names
 another job than its file name, or names a `footprint` above 10^12
 inodes exits 1, because a reservation that cannot be read hides inodes.
+A reservation that is a symbolic link, or anything but a regular file,
+exits 1 too: the command opens a reservation without following a link
+and writes one by renaming a new file into place, so it neither reads
+nor writes through a link planted in the directory. The reservations
+decide admission, so the `--reservations` directory must belong to the
+account that runs the command and be writable by no one else (no group
+or other write permission); any other directory exits 1 before the lock
+is taken. The jobs of one service account share such a directory as it
+is. `--shared-reservations` accepts a directory that belongs to another
+account or that a group or others can write to, for controllers that
+run as several accounts; every account that can write there can then
+add, change, or remove a reservation, and so decide admission. The
+command creates a missing directory with mode 755.
 A `--footprint` above that limit is status 2. The reservations are
 summed with saturation, so no set of them wraps to a small total.
 

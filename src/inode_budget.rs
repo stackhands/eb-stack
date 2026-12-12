@@ -725,10 +725,128 @@ fn reservation_phase(value: &Value) -> Result<&str> {
     }
 }
 
+/// The largest reservation file read: a reservation is a few short fields.
+const MAX_RESERVATION_BYTES: u64 = 1 << 20;
+
+/// Read one reservation file as JSON. The file is opened without following
+/// a symbolic link at its name and must be a regular file, so a link or a
+/// FIFO planted in the directory is an error rather than a read of another
+/// file or a stalled admission.
+fn read_reservation_value(path: &Path) -> Result<Value> {
+    let named = std::fs::symlink_metadata(path)
+        .with_context(|| format!("read reservation {}", path.display()))?;
+    if named.file_type().is_symlink() {
+        bail!("reservation {} is a symbolic link", path.display());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NOFOLLOW covers a link swapped in after the check above;
+        // O_NONBLOCK keeps a FIFO of that name from blocking the open.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("read reservation {}", path.display()))?;
+    let info = file
+        .metadata()
+        .with_context(|| format!("read reservation {}", path.display()))?;
+    if !info.is_file() {
+        bail!("reservation {} is not a regular file", path.display());
+    }
+    if info.len() > MAX_RESERVATION_BYTES {
+        bail!(
+            "reservation {} is {} bytes, more than a reservation holds",
+            path.display(),
+            info.len()
+        );
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut file, &mut text)
+        .with_context(|| format!("read reservation {}", path.display()))?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("reservation {} is not JSON", path.display()))
+}
+
+/// Write one reservation file: pretty JSON in a new file renamed over
+/// `path`, so a reader sees the earlier reservation or this one, and a
+/// symbolic link at `path` is refused rather than written through.
+fn write_reservation(path: &Path, value: &Value) -> Result<()> {
+    let mut text = serde_json::to_string_pretty(value)?;
+    text.push('\n');
+    crate::ledger::replace_file(path, text.as_bytes())
+        .with_context(|| format!("write reservation {}", path.display()))
+}
+
+/// Refuse a reservations directory that another account can write to. A
+/// reservation decides admission, so an account that can add, replace, or
+/// remove one decides it too. The directory must belong to the effective
+/// user and be writable by no one else, unless `shared` says several
+/// accounts keep their reservations in it. A missing directory passes: the
+/// command creates it.
+#[cfg(unix)]
+fn check_reservations_dir(dir: &Path, shared: bool) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let info = match std::fs::metadata(dir) {
+        Ok(info) => info,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("--reservations {}", dir.display()))
+        }
+    };
+    if !info.is_dir() {
+        bail!("--reservations {} is not a directory", dir.display());
+    }
+    if shared {
+        return Ok(());
+    }
+    // SAFETY: `geteuid` takes no argument, cannot fail, and touches no memory.
+    let user = unsafe { libc::geteuid() };
+    if info.uid() != user {
+        bail!(
+            "--reservations {} belongs to uid {}, not to this account (uid {user}); \
+             --shared-reservations accepts a directory several accounts share",
+            dir.display(),
+            info.uid()
+        );
+    }
+    if info.mode() & 0o022 != 0 {
+        bail!(
+            "--reservations {} is writable by its group or by others (mode {:o}); \
+             remove that permission, or pass --shared-reservations when several accounts share it",
+            dir.display(),
+            info.mode() & 0o7777
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_reservations_dir(_dir: &Path, _shared: bool) -> Result<()> {
+    Ok(())
+}
+
+/// Create the reservations directory, for this account alone to write.
+fn create_reservations_dir(dir: &Path) -> Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o755);
+    }
+    builder
+        .create(dir)
+        .with_context(|| format!("create {}", dir.display()))
+}
+
 /// Read every `*.json` reservation under `dir`. A missing directory is no
 /// reservations. A file that is not a reservation, or names a footprint
 /// above [`MAX_RESERVATION_FOOTPRINT`], is an error, because a reservation
-/// that cannot be read hides inodes.
+/// that cannot be read hides inodes; so is a symbolic link or any other
+/// entry that is not a regular file.
 pub fn read_reservations(dir: &Path) -> Result<Vec<Reservation>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(dir) {
@@ -741,10 +859,7 @@ pub fn read_reservations(dir: &Path) -> Result<Vec<Reservation>> {
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("read reservation {}", path.display()))?;
-        let value: Value = serde_json::from_str(&text)
-            .with_context(|| format!("reservation {} is not JSON", path.display()))?;
+        let value = read_reservation_value(&path)?;
         reservation_phase(&value)?;
         let job = value
             .get("job")
@@ -976,6 +1091,10 @@ pub struct AdmitRequest {
     pub job: String,
     /// The reservation directory.
     pub reservations: PathBuf,
+    /// Several accounts keep reservations in the directory, so it may belong
+    /// to another user or be writable by its group or by others. Otherwise
+    /// such a directory is an error.
+    pub shared_reservations: bool,
     /// Inodes kept free.
     pub margin: u64,
     /// Jobs still running, from the caller's scheduler; absent counts every
@@ -1099,6 +1218,7 @@ fn validate_admit_request(args: &AdmitRequest) -> Result<()> {
 /// reservations only when asked. A failed quota observation refuses.
 pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
     validate_admit_request(args)?;
+    check_reservations_dir(&args.reservations, args.shared_reservations)?;
     let _lock = match &args.lock {
         Some(path) => {
             let file = std::fs::OpenOptions::new()
@@ -1123,12 +1243,12 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
     read_reservations(&args.reservations)?;
     let current_path = args.reservations.join(format!("{}.json", args.job));
     let mut lifecycle = false;
-    if args.lock.is_some() && current_path.is_file() {
-        let mut current: Value = serde_json::from_str(&std::fs::read_to_string(&current_path)?)?;
+    if args.lock.is_some() && std::fs::symlink_metadata(&current_path).is_ok() {
+        let mut current = read_reservation_value(&current_path)?;
         lifecycle = current.get("phase").is_some();
         if matches!(reservation_phase(&current)?, "forecast" | "waiting") {
             current["phase"] = json!("waiting");
-            crate::write_json_pretty(&current_path, &current)?;
+            write_reservation(&current_path, &current)?;
         }
     }
     let (quota, mut refusal) = match observe_quota(args) {
@@ -1163,7 +1283,7 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
     if args.lock.is_some() && refusal.is_none() {
         for record in &reservations {
             let path = args.reservations.join(format!("{}.json", record.job));
-            let value: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+            let value = read_reservation_value(&path)?;
             if reservation_phase(&value)? == "waiting" {
                 waiting.insert(record.job.clone());
             }
@@ -1204,8 +1324,9 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
         }
     }
     let reservation = if decision.admitted {
-        std::fs::create_dir_all(&args.reservations)
-            .with_context(|| format!("create {}", args.reservations.display()))?;
+        create_reservations_dir(&args.reservations)?;
+        // Checked again: the directory may have appeared since the first check.
+        check_reservations_dir(&args.reservations, args.shared_reservations)?;
         let path = args.reservations.join(format!("{}.json", args.job));
         let mut record = json!({
             "job": args.job,
@@ -1216,7 +1337,7 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
         if lifecycle {
             record["phase"] = json!("admitted");
         }
-        crate::write_json_pretty(&path, &record)?;
+        write_reservation(&path, &record)?;
         Some(path)
     } else {
         None
@@ -1676,6 +1797,7 @@ mod tests {
             footprint: 351_000,
             job: "4403".into(),
             reservations: reservations.clone(),
+            shared_reservations: false,
             margin: 100_000,
             live_jobs: Some(vec!["4401".into()]),
             live_jobs_cmd: None,
@@ -1741,6 +1863,7 @@ mod tests {
             footprint: 200_000,
             job: job.into(),
             reservations,
+            shared_reservations: false,
             margin: 100_000,
             live_jobs: Some(live.iter().map(|s| (*s).to_string()).collect()),
             live_jobs_cmd: None,
@@ -1825,6 +1948,7 @@ mod tests {
             footprint: request.footprint,
             job: "4404".into(),
             reservations: request.reservations.clone(),
+            shared_reservations: false,
             margin: request.margin,
             live_jobs: request.live_jobs.clone(),
             live_jobs_cmd: None,
@@ -1880,6 +2004,122 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("scheduler observation failed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reservation_that_is_a_link_or_not_a_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside.json");
+        std::fs::write(&outside, r#"{"job":"4405","footprint":1}"#).unwrap();
+        let reservations = dir.path().join("reservations");
+        std::fs::create_dir(&reservations).unwrap();
+        std::os::unix::fs::symlink(&outside, reservations.join("4405.json")).unwrap();
+        let error = format!("{:#}", read_reservations(&reservations).unwrap_err());
+        assert!(error.contains("4405.json is a symbolic link"), "{error}");
+        std::fs::remove_file(reservations.join("4405.json")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("absent"), reservations.join("4406.json"))
+            .unwrap();
+        let error = format!("{:#}", read_reservations(&reservations).unwrap_err());
+        assert!(error.contains("4406.json is a symbolic link"), "{error}");
+        std::fs::remove_file(reservations.join("4406.json")).unwrap();
+        std::fs::create_dir(reservations.join("4407.json")).unwrap();
+        let error = format!("{:#}", read_reservations(&reservations).unwrap_err());
+        assert!(error.contains("4407.json is not a regular file"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn admit_does_not_write_through_a_link_at_its_own_reservation() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request_in(dir.path(), "4403", &["4401"]);
+        let outside = dir.path().join("outside");
+        std::fs::write(&outside, "kept").unwrap();
+        std::os::unix::fs::symlink(&outside, request.reservations.join("4403.json")).unwrap();
+        let error = run_stack_admit(&request).err().expect("a link is refused");
+        assert!(format!("{error:#}").contains("symbolic link"), "{error:#}");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "kept");
+    }
+
+    #[test]
+    fn admit_replaces_the_reservation_and_leaves_no_other_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request_in(dir.path(), "4403", &["4401"]);
+        std::fs::write(
+            request.reservations.join("4403.json"),
+            r#"{"job":"4403","footprint":7,"phase":"forecast"}"#,
+        )
+        .unwrap();
+        request.lock = Some(dir.path().join("admission.lock"));
+        let report = run_stack_admit(&request).unwrap();
+        assert!(report.decision.admitted, "{}", report.line);
+        let written = std::fs::read_to_string(request.reservations.join("4403.json")).unwrap();
+        assert!(written.ends_with("}\n"), "{written}");
+        let written: Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(written["footprint"], 200_000);
+        assert_eq!(written["phase"], "admitted");
+        let mut names: Vec<String> = std::fs::read_dir(&request.reservations)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["4399.json", "4401.json", "4403.json"]);
+    }
+
+    #[test]
+    fn a_malformed_reservation_is_an_error_that_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = request_in(dir.path(), "4403", &["4401"]);
+        std::fs::write(request.reservations.join("4402.json"), r#"{"job":"4402""#).unwrap();
+        let error = run_stack_admit(&request).err().expect("not a reservation");
+        let error = format!("{error:#}");
+        assert!(error.contains("4402.json is not JSON"), "{error}");
+        assert!(!request.reservations.join("4403.json").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reservations_directory_others_can_write_needs_the_shared_option() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request_in(dir.path(), "4403", &["4401"]);
+        let mode = |mode| {
+            std::fs::set_permissions(&request.reservations, std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        };
+        for open in [0o775, 0o757, 0o1777] {
+            mode(open);
+            let error = run_stack_admit(&request).err().expect("refused");
+            let error = format!("{error:#}");
+            assert!(
+                error.contains("writable by its group or by others"),
+                "{error}"
+            );
+            assert!(error.contains("--shared-reservations"), "{error}");
+            assert!(!request.reservations.join("4403.json").exists());
+        }
+        mode(0o755);
+        assert!(run_stack_admit(&request).unwrap().decision.admitted);
+        std::fs::remove_file(request.reservations.join("4403.json")).unwrap();
+        mode(0o775);
+        request.shared_reservations = true;
+        assert!(run_stack_admit(&request).unwrap().decision.admitted);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reservations_directory_admit_creates_is_for_this_account_to_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request_in(dir.path(), "4403", &[]);
+        request.reservations = dir.path().join("new/reservations");
+        assert!(run_stack_admit(&request).unwrap().decision.admitted);
+        let mode = std::fs::metadata(&request.reservations)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o022, 0, "{mode:o}");
+        assert!(request.reservations.join("4403.json").is_file());
     }
 
     #[test]

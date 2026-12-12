@@ -287,7 +287,11 @@ without one) cover its footprint plus the margin; the command then
 writes ~reservations/<job>.json~ and exits 0. Otherwise it exits 78 and
 the controller waits; a failed quota command also exits 78. A
 reservation of a job no longer in the live list is stale: not counted,
-and kept unless ~--drop-stale~. ~eb_stack_footprints~
+and kept unless ~--drop-stale~. Keep ~reservations~ owned by the account
+that runs the lanes and without group or other write permission
+(~chmod 755 reservations~); the command exits 1 on any other directory
+unless ~--shared-reservations~ says several accounts write there.
+~eb_stack_footprints~
 and ~eb_stack_admit~ are the same commands over MCP.
 * Plan a list that fetches PETSc
 
