@@ -819,3 +819,99 @@ tmp_root = "/tmp"
     let error = resolve_target_layers(&[layer]).expect_err("empty image");
     assert!(error.to_string().contains("runtime image"), "{error}");
 }
+
+fn ssh_target_layer(host: &str) -> TargetConfigLayer {
+    TargetConfigLayer::from_toml_str(&format!(
+        r#"
+schema_version = 1
+
+[[targets]]
+name = "site-builder"
+
+[targets.transport]
+kind = "ssh"
+host = "{host}"
+
+[targets.executor]
+kind = "direct"
+
+[targets.runtime]
+kind = "host"
+
+[targets.easybuild]
+command = "eb"
+robot_paths = ["/opt/easybuild/easyconfigs"]
+work_root = "/work/campaign"
+tmp_root = "/work/easybuild-tmp"
+"#
+    ))
+    .expect("ssh target layer")
+}
+
+#[test]
+fn an_ssh_host_that_reads_as_an_option_is_rejected() {
+    for host in [
+        "-oProxyCommand=touch /tmp/owned",
+        "-F/tmp/config",
+        " -oProxyCommand=id",
+        "-l",
+        "-user@builder.example.org",
+        "builder@-oProxyCommand=id",
+    ] {
+        let error = resolve_target_layers(&[ssh_target_layer(host)])
+            .expect_err("an option-like host must not resolve")
+            .to_string();
+        assert!(error.contains("site-builder"), "{host}: {error}");
+        assert!(error.contains("ssh host"), "{host}: {error}");
+        assert!(error.contains("read as an option"), "{host}: {error}");
+    }
+    for host in [
+        "builder.example.org",
+        "builder@builder.example.org",
+        "build-user@build-01.example.org",
+    ] {
+        let targets = resolve_target_layers(&[ssh_target_layer(host)]).expect("plain host");
+        assert_eq!(targets[0].build_command("/work/x.eb").args[0], host);
+    }
+}
+
+#[test]
+fn target_cli_rejects_an_option_like_ssh_host() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let marker = temp.path().join("owned");
+    let config = temp.path().join("targets.toml");
+    std::fs::write(
+        &config,
+        format!(
+            r#"
+schema_version = 1
+[[targets]]
+name = "site-builder"
+[targets.transport]
+kind = "ssh"
+host = "-oProxyCommand=touch {}"
+[targets.executor]
+kind = "direct"
+[targets.runtime]
+kind = "host"
+[targets.easybuild]
+command = "eb"
+robot_paths = ["/tmp"]
+work_root = "/tmp"
+tmp_root = "/tmp"
+"#,
+            marker.display()
+        ),
+    )
+    .expect("config");
+    let output = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .args(["target", "doctor", "--config"])
+        .arg(&config)
+        .args(["--target", "site-builder"])
+        .output()
+        .expect("target doctor");
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("read as an option"), "{stderr}");
+    assert!(!marker.exists(), "ssh ran with the host as an option");
+}
