@@ -1596,15 +1596,30 @@ fn write_state(path: &Path, state: &CampaignState) -> Result<(), CampaignError> 
         std::fs::create_dir_all(parent)
             .map_err(|error| CampaignError::Io(parent.to_path_buf(), error))?;
     }
-    let temporary = path.with_extension("tmp");
     let mut text = serde_json::to_string_pretty(state)
         .map_err(|error| CampaignError::Json(path.to_path_buf(), error))?;
     text.push('\n');
-    std::fs::write(&temporary, text)
-        .map_err(|error| CampaignError::Io(temporary.clone(), error))?;
-    std::fs::rename(&temporary, path)
-        .map_err(|error| CampaignError::Io(path.to_path_buf(), error))?;
-    Ok(())
+    // The temporary file has a name of its own and is created with
+    // `create_new`, so a file or a symbolic link that another account put
+    // at a predictable name beside the state is never written through.
+    crate::ledger::replace_file(path, text.as_bytes()).map_err(|error| {
+        CampaignError::Io(
+            path.to_path_buf(),
+            std::io::Error::other(format!("{error:#}")),
+        )
+    })
+}
+
+/// Options for the campaign's lock files. A symbolic link at the path is an
+/// error: opening through it would create or truncate the file it names.
+fn lock_file_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options
 }
 
 struct CampaignLock {
@@ -1621,7 +1636,7 @@ impl CampaignLock {
         }
         let metadata_path = PathBuf::from(format!("{}.lock", state_path.display()));
         let guard_path = PathBuf::from(format!("{}.lock.guard", state_path.display()));
-        let guard = OpenOptions::new()
+        let guard = lock_file_options()
             .read(true)
             .write(true)
             .create(true)
@@ -1642,12 +1657,16 @@ impl CampaignLock {
             pid: std::process::id(),
             process_start_ticks: process_start_ticks(std::process::id()),
         };
-        let mut metadata = OpenOptions::new()
+        let mut metadata = lock_file_options()
             .write(true)
             .create(true)
             .truncate(true)
             .open(&metadata_path)
-            .map_err(|error| CampaignError::Io(metadata_path.clone(), error))?;
+            .map_err(|error| {
+                // No campaign holds the guard once this returns.
+                let _ = std::fs::remove_file(&guard_path);
+                CampaignError::Io(metadata_path.clone(), error)
+            })?;
         serde_json::to_writer_pretty(&mut metadata, &record)
             .map_err(|error| CampaignError::Json(metadata_path.clone(), error))?;
         metadata
@@ -2118,6 +2137,106 @@ mod campaign_lock_tests {
                     .trim()
                     .to_string()
             })
+    }
+
+    fn planned_state() -> CampaignState {
+        CampaignState {
+            schema_version: CAMPAIGN_SCHEMA_VERSION,
+            package: "eOn".into(),
+            version: "2.16.0".into(),
+            bundle: "bundle".into(),
+            target: "test-builder".into(),
+            status: CampaignStatus::Planned,
+            attempts: 0,
+            claims: ClaimLadder {
+                resolves: true,
+                builds: false,
+                binary_verified: false,
+            },
+            execution_context: ExecutionContext::default(),
+            current_recipe: None,
+            findings: Vec::new(),
+            history: Vec::new(),
+            lock_identity: None,
+            lock_epoch_start_attempt: 0,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn campaign_state_is_not_written_through_a_planted_temporary_link() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let victim = temp.path().join("victim");
+        std::fs::write(&victim, "keep\n").expect("victim");
+        let state = temp.path().join("campaign.json");
+        // The name a fixed `with_extension("tmp")` temporary would have.
+        std::os::unix::fs::symlink(&victim, temp.path().join("campaign.tmp")).expect("link");
+
+        write_state(&state, &planned_state()).expect("write state");
+        write_state(&state, &planned_state()).expect("rewrite state");
+
+        assert_eq!(std::fs::read_to_string(&victim).expect("victim"), "keep\n");
+        let written: CampaignState = read_json(&state).expect("state");
+        assert_eq!(written.package, "eOn");
+        let leftovers: Vec<String> = std::fs::read_dir(temp.path())
+            .expect("list")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|name| name.ends_with(".tmp") && name != "campaign.tmp")
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn campaign_state_refuses_a_symbolic_link_at_the_state_path() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let victim = temp.path().join("victim");
+        std::fs::write(&victim, "keep\n").expect("victim");
+        let state = temp.path().join("campaign.json");
+        std::os::unix::fs::symlink(&victim, &state).expect("link");
+
+        let error = write_state(&state, &planned_state()).expect_err("a link is refused");
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+        assert_eq!(std::fs::read_to_string(&victim).expect("victim"), "keep\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn campaign_lock_does_not_open_through_a_symbolic_link() {
+        for suffix in [".lock", ".lock.guard"] {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let victim = temp.path().join("victim");
+            std::fs::write(&victim, "keep\n").expect("victim");
+            let state = temp.path().join("campaign.json");
+            let planted = temp.path().join(format!("campaign.json{suffix}"));
+            std::os::unix::fs::symlink(&victim, &planted).expect("link");
+
+            let error = match CampaignLock::acquire(&state) {
+                Ok(_) => panic!("{suffix}: a lock was taken through a symbolic link"),
+                Err(error) => error,
+            };
+            assert!(
+                matches!(error, CampaignError::Io(ref path, _) if *path == planted),
+                "{error}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&victim).expect("victim"),
+                "keep\n",
+                "{suffix}"
+            );
+            // A dangling link is refused too, and nothing is created at its target.
+            let missing = temp.path().join("missing");
+            std::fs::remove_file(&planted).expect("unlink");
+            std::os::unix::fs::symlink(&missing, &planted).expect("dangling link");
+            assert!(CampaignLock::acquire(&state).is_err(), "{suffix}");
+            assert!(!missing.exists(), "{suffix}");
+        }
     }
 
     #[test]
