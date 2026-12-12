@@ -184,8 +184,8 @@ fn fill(
     result
 }
 
-/// A repository path as a relative path with no `..`, root, or prefix.
-fn safe_relative(path: &str) -> Result<PathBuf, String> {
+/// A repository path as a relative path with no `.`, `..`, root, or prefix.
+pub(crate) fn safe_relative(path: &str) -> Result<PathBuf, String> {
     let relative = Path::new(path);
     if path.is_empty()
         || relative

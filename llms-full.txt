@@ -10485,8 +10485,10 @@ unchanged, and listed with the reason under `materialized.unchanged` in
 source is not a commit, when it carries an option that changes how EasyBuild
 finds easyconfigs (`--robot` with a path, `--robot-paths`, `--try-*`,
 `--from-pr`, a second `--from-commit`, a value written as its own word, and
-so on), or when a recipe in its closure names a patch through a template, or
-a patch that is neither on the robot path nor in the commit. A prelude line
+so on), or when a recipe in its closure names a patch through a template, a
+patch that is neither on the robot path nor in the commit, or a patch,
+source, or `alt_location` that is an absolute path or holds `..`: such a
+name points outside the trees, so no file is read or copied for it. A prelude line
 is rewritten only when a rewritten line's closure selected its module.
 `materialized` in `plan.json` lists the build robot paths, the lists, each
 line written and whether its easyconfig came from the commit or the robot
