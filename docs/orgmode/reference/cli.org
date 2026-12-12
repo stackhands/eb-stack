@@ -253,7 +253,12 @@ tried the way EasyBuild's patch step applies it (~patch -p<level>~ at the
 level EasyBuild guesses, in recipe order): a patch that applies is carried,
 one that reverse-applies or whose modified files are all gone is dropped from
 ~patches~ and ~checksums~, and anything else stays an undecided
-~patch-decision~ residual naming the failed hunks. Three cases that
+~patch-decision~ residual naming the failed hunks. A dict entry's ~opts~
+reaches ~patch~ only when every option in it is one of ~-l~,
+~--ignore-whitespace~, ~--binary~, ~-E~, ~--remove-empty-files~, ~-R~,
+~--reverse~, ~-N~, ~--forward~, ~-F<n>~ and ~--fuzz=<n>~; with any other
+option (~-d~, ~-o~, ~-p~ among them) ~patch~ does not run and the residual
+names the patch and the option. Three cases that
 neither apply nor reverse-apply are still decided from the source: a patch
 that only creates files the release already contains, a patch whose every change block's
 new lines stand in the target file while its removed lines do not (the
