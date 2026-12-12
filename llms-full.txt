@@ -9942,7 +9942,14 @@ command does not create placeholder recipes.
 included (`--require-configopt --with-tests`). `--strict` lists every
 statement that failed to parse and fails when that list is not empty.
 `if`, `for`, `import`, and the other control keywords stay unreported:
-that is the tolerant skip, not a parse failure.
+that is the tolerant skip, not a parse failure. Four limits are not
+skipped: every command that reads an easyconfig fails on a file larger
+than 2 MiB, an expression nested deeper than 200 levels, an expression
+that evaluates to a string over 1 MiB or to a list or tuple over 100000
+items, and a recipe whose expressions copy and build more than 64 MiB of
+values in total. The message starts with `recipe limit exceeded` and
+names the line. A tree of easyconfigs lists such a file with the recipes
+it could not parse and reads the rest.
 `--verify-sources` classifies each source URL and, with `--seeded-from`,
 rejects a checksum copied from a different artifact class. `--seeded-source-url`
 and `--seeded-git` require `--seeded-from`, which itself requires

@@ -335,6 +335,83 @@ fn strip_comments(src: &str) -> String {
 
 // --- recursive-descent expression parser -----------------------------------------
 
+/// Deepest nesting of brackets, calls and f-string fields in one expression.
+/// The parser recurses once per level, so input alone must not choose the
+/// depth. The deepest recipe in the test trees nests fewer than ten levels.
+pub const MAX_NESTING_DEPTH: usize = 200;
+
+/// Largest easyconfig the parser reads: the size the workspace file tools
+/// accept. The largest recipe in the test trees is under 200 KiB.
+pub const MAX_EASYCONFIG_BYTES: u64 = crate::workspace_fs::MAX_WORKSPACE_FILE_BYTES;
+
+/// Longest string an expression may evaluate to, in bytes.
+pub const MAX_VALUE_STRING_BYTES: usize = 1024 * 1024;
+
+/// Most items a list or tuple an expression evaluates to may hold.
+pub const MAX_VALUE_ITEMS: usize = 100_000;
+
+/// Total size of the values one recipe may copy out of its variables and
+/// produce with operators and methods while it is read. Repeating a large
+/// variable in a list, a format call or a comprehension counts each copy.
+const MAX_EVALUATED_BYTES: usize = 64 * 1024 * 1024;
+
+/// Start of every message for a limit above. A statement the parser cannot
+/// model is skipped; a statement over a limit fails the whole recipe.
+const LIMIT_MARK: &str = "recipe limit exceeded: ";
+
+/// Bytes a value holds, counting each item of a container.
+fn value_weight(value: &Value) -> usize {
+    const ITEM: usize = std::mem::size_of::<Value>();
+    match value {
+        Value::Str(text) => ITEM + text.len(),
+        Value::Int(_) | Value::Bool(_) | Value::None => ITEM,
+        Value::List(items) | Value::Tuple(items) => {
+            ITEM + items.iter().map(value_weight).sum::<usize>()
+        }
+        Value::Dict(entries) => {
+            ITEM + entries
+                .iter()
+                .map(|(key, value)| key.len() + value_weight(value))
+                .sum::<usize>()
+        }
+    }
+}
+
+/// Why `value` is over a size limit, or `None` when it is within them.
+fn value_over_limit(value: &Value) -> Option<String> {
+    match value {
+        Value::Str(text) if text.len() > MAX_VALUE_STRING_BYTES => Some(format!(
+            "{LIMIT_MARK}a string of {} bytes (limit {MAX_VALUE_STRING_BYTES})",
+            text.len()
+        )),
+        Value::List(items) | Value::Tuple(items) if items.len() > MAX_VALUE_ITEMS => Some(format!(
+            "{LIMIT_MARK}a sequence of {} items (limit {MAX_VALUE_ITEMS})",
+            items.len()
+        )),
+        _ => None,
+    }
+}
+
+/// Read an easyconfig, refusing one over [`MAX_EASYCONFIG_BYTES`] without
+/// holding more than that in memory.
+fn read_easyconfig_text(path: &Path) -> Result<String, ParseError> {
+    use std::io::Read;
+    let io = |error: std::io::Error| ParseError::Io(path.display().to_string(), error);
+    let file = std::fs::File::open(path).map_err(io)?;
+    let mut raw = Vec::new();
+    file.take(MAX_EASYCONFIG_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(io)?;
+    if raw.len() as u64 > MAX_EASYCONFIG_BYTES {
+        return Err(ParseError::Parse(
+            path.display().to_string(),
+            format!("{LIMIT_MARK}the file is larger than {MAX_EASYCONFIG_BYTES} bytes"),
+        ));
+    }
+    String::from_utf8(raw)
+        .map_err(|error| io(std::io::Error::new(std::io::ErrorKind::InvalidData, error)))
+}
+
 struct Parser<'a> {
     src: &'a [u8],
     pos: usize,
@@ -347,6 +424,12 @@ struct Parser<'a> {
     /// literals across lines only inside brackets, and this is what tells the
     /// two cases apart.
     depth: usize,
+    /// Expressions being evaluated, one inside another. Bounded by
+    /// [`MAX_NESTING_DEPTH`].
+    nest: usize,
+    /// Bytes of values copied and produced so far. Bounded by
+    /// [`MAX_EVALUATED_BYTES`].
+    evaluated: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -363,7 +446,36 @@ impl<'a> Parser<'a> {
             arch: arch.to_string(),
             skipped: Vec::new(),
             depth: 0,
+            nest: 0,
+            evaluated: 0,
         }
+    }
+
+    /// Count one more expression level, refusing the level past the limit.
+    /// Every `Ok` is paired with a `self.nest -= 1` by the caller.
+    fn enter(&mut self) -> Result<(), String> {
+        if self.nest >= MAX_NESTING_DEPTH {
+            return Err(self.err(format!(
+                "{LIMIT_MARK}an expression nested deeper than {MAX_NESTING_DEPTH} levels"
+            )));
+        }
+        self.nest += 1;
+        Ok(())
+    }
+
+    /// Check a value an operator, a method or a variable just produced
+    /// against the size limits, and count it against the recipe's total.
+    fn produced(&mut self, value: Value) -> Result<Value, String> {
+        if let Some(reason) = value_over_limit(&value) {
+            return Err(self.err(reason));
+        }
+        self.evaluated = self.evaluated.saturating_add(value_weight(&value));
+        if self.evaluated > MAX_EVALUATED_BYTES {
+            return Err(self.err(format!(
+                "{LIMIT_MARK}the expressions evaluate to more than {MAX_EVALUATED_BYTES} bytes in total"
+            )));
+        }
+        Ok(value)
     }
 
     fn err(&self, msg: impl Into<String>) -> String {
@@ -427,6 +539,7 @@ impl<'a> Parser<'a> {
             match self.try_list_append() {
                 Ok(true) => continue,
                 Ok(false) => {}
+                Err(message) if message.contains(LIMIT_MARK) => return Err(message),
                 Err(message) => {
                     self.pos = append_at;
                     let line = self.line_of(append_at);
@@ -449,8 +562,10 @@ impl<'a> Parser<'a> {
             // A statement that failed mid-bracket leaves the counter raised;
             // each statement starts at the outermost level by definition.
             self.depth = 0;
+            self.nest = 0;
             match self.parse_assignment() {
                 Ok(()) => {}
+                Err(message) if message.contains(LIMIT_MARK) => return Err(message),
                 Err(message) => {
                     // Tolerance is the default, but the reason is not thrown
                     // away: strict callers report what could not be modelled.
@@ -591,7 +706,10 @@ impl<'a> Parser<'a> {
 
     fn parse_cond_not(&mut self) -> Result<Value, String> {
         if self.eat_kw(b"not") {
-            let inner = self.parse_cond_not()?;
+            self.enter()?;
+            let inner = self.parse_cond_not();
+            self.nest -= 1;
+            let inner = inner?;
             let b = value_truthy(&inner).ok_or_else(|| self.err("untruthy operand in 'not'"))?;
             return Ok(Value::Bool(!b));
         }
@@ -631,7 +749,10 @@ impl<'a> Parser<'a> {
         if self.peek() == Some(b'(') {
             let saved = self.pos;
             self.pos += 1;
-            if let Ok(val) = self.parse_cond_or() {
+            self.enter()?;
+            let grouped = self.parse_cond_or();
+            self.nest -= 1;
+            if let Ok(val) = grouped {
                 self.skip_ws();
                 if self.peek() == Some(b')') {
                     self.pos += 1;
@@ -897,22 +1018,20 @@ impl<'a> Parser<'a> {
         self.skip_ws();
         let val = self.parse_expr()?;
         if aug_add {
-            match (self.env.get(&name).cloned(), val) {
-                (Some(Value::Str(a)), Value::Str(b)) => {
-                    self.env.insert(name, Value::Str(a + &b));
-                }
+            let combined = match (self.env.get(&name).cloned(), val) {
+                (Some(Value::Str(a)), Value::Str(b)) => Value::Str(a + &b),
                 (Some(Value::List(mut a)), Value::List(b) | Value::Tuple(b)) => {
                     a.extend(b);
-                    self.env.insert(name, Value::List(a));
+                    Value::List(a)
                 }
                 (Some(Value::Tuple(mut a)), Value::Tuple(b)) => {
                     a.extend(b);
-                    self.env.insert(name, Value::Tuple(a));
+                    Value::Tuple(a)
                 }
-                (_, v) => {
-                    self.env.insert(name, v);
-                }
-            }
+                (_, v) => v,
+            };
+            let combined = self.produced(combined)?;
+            self.env.insert(name, combined);
         } else {
             self.env.insert(name, val);
         }
@@ -1053,8 +1172,9 @@ impl<'a> Parser<'a> {
                 if let Some(for_at) = self.comprehension_for(elem_at) {
                     let gen = self.eval_comprehension(elem_at, for_at, b')')?;
                     positional.push(gen);
-                    return call_method(&receiver, &name, &positional, &keywords)
-                        .map_err(|e| self.err(e));
+                    let called = call_method(&receiver, &name, &positional, &keywords)
+                        .map_err(|e| self.err(e))?;
+                    return self.produced(called);
                 }
             }
             if let Some((key, value)) = self.parse_keyword_arg()? {
@@ -1083,7 +1203,9 @@ impl<'a> Parser<'a> {
             }
         }
         self.depth -= 1;
-        call_method(&receiver, &name, &positional, &keywords).map_err(|e| self.err(e))
+        let called =
+            call_method(&receiver, &name, &positional, &keywords).map_err(|e| self.err(e))?;
+        self.produced(called)
     }
 
     /// `name=expr` as one keyword argument, or `None` when the argument is
@@ -1172,6 +1294,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr(&mut self) -> Result<Value, String> {
+        self.enter()?;
+        let value = self.parse_binary_ops();
+        self.nest -= 1;
+        value
+    }
+
+    fn parse_binary_ops(&mut self) -> Result<Value, String> {
         let mut left = self.parse_postfix()?;
         // String / value binary ops used in real easyconfigs: `+` concat, `%` format.
         loop {
@@ -1195,6 +1324,7 @@ impl<'a> Parser<'a> {
                         return Err(self.err(format!("unsupported implicit concat: {a:?} {b:?}")));
                     }
                 };
+                left = self.produced(left)?;
                 continue;
             }
             match self.peek() {
@@ -1218,6 +1348,7 @@ impl<'a> Parser<'a> {
                             return Err(self.err(format!("unsupported + operands: {a:?} + {b:?}")));
                         }
                     };
+                    left = self.produced(left)?;
                 }
                 Some(b'%') => {
                     self.pos += 1;
@@ -1260,6 +1391,7 @@ impl<'a> Parser<'a> {
                             return Err(self.err(format!("unsupported % operands: {a:?} % {b:?}")));
                         }
                     };
+                    left = self.produced(left)?;
                 }
                 _ => break,
             }
@@ -1372,7 +1504,7 @@ impl<'a> Parser<'a> {
     /// Used for the inside of an f-string field, which is an expression like
     /// any other and deserves the same reader rather than a second, weaker
     /// one.
-    fn eval_fragment(&self, fragment: &str) -> Result<Value, String> {
+    fn eval_fragment(&mut self, fragment: &str) -> Result<Value, String> {
         let mut sub = Parser {
             src: fragment.as_bytes(),
             pos: 0,
@@ -1382,8 +1514,13 @@ impl<'a> Parser<'a> {
             // A fragment sits inside braces, so the bracket-sensitive rules
             // behave as if nested, which is what it is.
             depth: self.depth + 1,
+            // The fragment's levels and values count against this recipe.
+            nest: self.nest,
+            evaluated: self.evaluated,
         };
-        sub.parse_expr()
+        let value = sub.parse_expr();
+        self.evaluated = sub.evaluated;
+        value
     }
 
     /// Recognize a bare, raw, formatted, or raw-formatted string prefix.
@@ -1473,6 +1610,11 @@ impl<'a> Parser<'a> {
                     return Err(self.err(format!("f-string field {expr} is {other:?}")));
                 }
             }
+            if out.len() > MAX_VALUE_STRING_BYTES {
+                return Err(self.err(format!(
+                    "{LIMIT_MARK}an f-string of more than {MAX_VALUE_STRING_BYTES} bytes"
+                )));
+            }
             rest = &tail[end + 1..];
         }
         out.push_str(rest);
@@ -1526,7 +1668,8 @@ impl<'a> Parser<'a> {
             "ARCH" => Ok(Value::Str(self.arch.clone())),
             other => {
                 if let Some(v) = self.env.get(other) {
-                    Ok(v.clone())
+                    let copy = v.clone();
+                    self.produced(copy)
                 } else {
                     Err(self.err(format!("unknown name '{other}'")))
                 }
@@ -1916,7 +2059,21 @@ fn string_method(receiver: &Value, name: &str, args: &[Value]) -> Result<Value, 
             Ok(Value::Str(out.join(&sep)))
         }
         ("replace", [Value::Str(from), Value::Str(to)]) => {
-            Ok(Value::Str(text()?.replace(from.as_str(), to)))
+            let text = text()?;
+            // Each match becomes `to`: a short text with many matches and a
+            // long `to` multiplies, so the size is checked before it is built.
+            let matches = if from.is_empty() {
+                text.chars().count() + 1
+            } else {
+                text.matches(from.as_str()).count()
+            };
+            let grown = matches.saturating_mul(to.len()).saturating_add(text.len());
+            if grown > MAX_VALUE_STRING_BYTES {
+                return Err(format!(
+                    "{LIMIT_MARK}.replace() would build a string of up to {grown} bytes (limit {MAX_VALUE_STRING_BYTES})"
+                ));
+            }
+            Ok(Value::Str(text.replace(from.as_str(), to)))
         }
         ("lower", []) => Ok(Value::Str(text()?.to_lowercase())),
         ("upper", []) => Ok(Value::Str(text()?.to_uppercase())),
@@ -2167,6 +2324,11 @@ fn python_format(
                 ));
             };
             out.push_str(&format_argument(value)?);
+            if out.len() > MAX_VALUE_STRING_BYTES {
+                return Err(format!(
+                    "{LIMIT_MARK}.format() builds a string of more than {MAX_VALUE_STRING_BYTES} bytes"
+                ));
+            }
             i = j + 1;
             continue;
         }
@@ -3020,8 +3182,7 @@ pub fn resolve_easyconfig_file_reporting_for_arch(
     path: &Path,
     arch: &str,
 ) -> Result<(ResolvedEasyconfig, Vec<SkippedStatement>), ParseError> {
-    let raw =
-        std::fs::read_to_string(path).map_err(|e| ParseError::Io(path.display().to_string(), e))?;
+    let raw = read_easyconfig_text(path)?;
     let (mut resolved, skipped) =
         resolve_easyconfig_str_reporting_for_arch(&raw, arch).map_err(|e| match e {
             ParseError::Parse(_, msg) => ParseError::Parse(path.display().to_string(), msg),
@@ -3160,6 +3321,12 @@ type InnerResolved = (
 );
 
 fn resolve_easyconfig_str_inner(src: &str, arch: &str) -> Result<InnerResolved, ParseError> {
+    if src.len() as u64 > MAX_EASYCONFIG_BYTES {
+        return Err(ParseError::Parse(
+            "<string>".into(),
+            format!("{LIMIT_MARK}the recipe is larger than {MAX_EASYCONFIG_BYTES} bytes"),
+        ));
+    }
     let cleaned = strip_comments(src);
     let mut parser = Parser::new(&cleaned, arch);
     parser
@@ -4312,8 +4479,7 @@ pub fn resolve_easyconfig_file_for_arch(
     path: &Path,
     arch: &str,
 ) -> Result<ResolvedEasyconfig, ParseError> {
-    let raw =
-        std::fs::read_to_string(path).map_err(|e| ParseError::Io(path.display().to_string(), e))?;
+    let raw = read_easyconfig_text(path)?;
     let mut resolved = resolve_easyconfig_str_for_arch(&raw, arch).map_err(|e| match e {
         ParseError::Parse(_, msg) => ParseError::Parse(path.display().to_string(), msg),
         other => other,
@@ -5378,6 +5544,152 @@ dependencies = [('Java', '21', '', SYSTEM)]\nmoduleclass = 'devel'\n";
         assert!(
             got.is_empty(),
             "Boost 1.88.0 sits at GCCcore-14.3.0 and must not answer a GCCcore-15.2.0 query, got {got:?}"
+        );
+    }
+
+    fn limit_error(src: &str) -> String {
+        match resolve_easyconfig_str(src) {
+            Err(ParseError::Parse(_, message)) => message,
+            other => panic!("expected a limit error, got {:?}", other.map(|r| r.name)),
+        }
+    }
+
+    const LIMIT_HEAD: &str = "name = 'x'\nversion = '1'\ntoolchain = SYSTEM\n";
+
+    /// The main thread's stack. The test harness gives a test thread 2 MiB,
+    /// and an unoptimised build spends several KiB of stack on each of the
+    /// `MAX_NESTING_DEPTH` levels; the commands parse on the main thread.
+    fn on_a_main_sized_stack(test: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(test)
+            .expect("spawn")
+            .join()
+            .expect("the parser test thread");
+    }
+
+    #[test]
+    fn deep_nesting_is_a_parse_error_not_a_stack_overflow() {
+        on_a_main_sized_stack(|| {
+            for (open, close) in [("[", "]"), ("(", ")"), ("{'k': ", "}"), ("[-1][", "]")] {
+                let src = format!("{LIMIT_HEAD}local_deep = {}\n", open.repeat(100_000));
+                let message = limit_error(&src);
+                assert!(
+                    message.contains("nested deeper than 200 levels"),
+                    "{open}: {message}"
+                );
+                // The same shape closed again, far above what a recipe
+                // nests and under the limit, is read.
+                let level = MAX_NESTING_DEPTH / 4;
+                let shallow = format!(
+                    "{LIMIT_HEAD}local_deep = {}1{}\n",
+                    open.repeat(level),
+                    close.repeat(level)
+                );
+                let recipe = resolve_easyconfig_str(&shallow).expect("under the limit");
+                assert_eq!(recipe.name, "x", "{open}");
+            }
+            let nots = format!(
+                "{LIMIT_HEAD}if {}True:\n    local_x = 1\n",
+                "not ".repeat(100_000)
+            );
+            assert_eq!(
+                resolve_easyconfig_str(&nots).expect("skipped branch").name,
+                "x"
+            );
+            let groups = format!(
+                "{LIMIT_HEAD}if {}True:\n    local_x = 1\n",
+                "(".repeat(5_000)
+            );
+            assert_eq!(
+                resolve_easyconfig_str(&groups)
+                    .expect("skipped branch")
+                    .name,
+                "x"
+            );
+        });
+    }
+
+    #[test]
+    fn repeated_doubling_is_a_parse_error() {
+        let doubled_string = format!(
+            "{LIMIT_HEAD}local_a = 'xxxxxxxxxxxxxxxx'\n{}",
+            "local_a = local_a + local_a\n".repeat(40)
+        );
+        let message = limit_error(&doubled_string);
+        assert!(
+            message.contains("recipe limit exceeded: a string of"),
+            "{message}"
+        );
+        let doubled_list = format!(
+            "{LIMIT_HEAD}local_l = ['a', 'b']\n{}",
+            "local_l = local_l + local_l\n".repeat(40)
+        );
+        let message = limit_error(&doubled_list);
+        assert!(
+            message.contains("recipe limit exceeded: a sequence of"),
+            "{message}"
+        );
+        let augmented = format!(
+            "{LIMIT_HEAD}local_a = 'xxxxxxxxxxxxxxxx'\n{}",
+            "local_a += local_a\n".repeat(40)
+        );
+        assert!(limit_error(&augmented).contains("recipe limit exceeded: a string of"));
+        let formatted = format!(
+            "{LIMIT_HEAD}local_a = 'xxxxxxxxxxxxxxxx'\n{}",
+            "local_a = '%s%s' % (local_a, local_a)\n".repeat(40)
+        );
+        assert!(limit_error(&formatted).contains("recipe limit exceeded"));
+        let fstring = format!(
+            "{LIMIT_HEAD}local_a = 'xxxxxxxxxxxxxxxx'\n{}",
+            "local_a = f'{local_a}{local_a}'\n".repeat(40)
+        );
+        assert!(limit_error(&fstring).contains("recipe limit exceeded"));
+        let replaced = format!(
+            "{LIMIT_HEAD}local_a = '{}'\nlocal_b = local_a.replace('x', local_a)\n",
+            "x".repeat(4096)
+        );
+        assert!(limit_error(&replaced).contains(".replace() would build"));
+        let repeated = format!(
+            "{LIMIT_HEAD}local_a = '{}'\nlocal_b = [{}]\n",
+            "x".repeat(512 * 1024),
+            "local_a, ".repeat(200)
+        );
+        assert!(limit_error(&repeated).contains("in total"));
+    }
+
+    #[test]
+    fn an_oversized_recipe_is_a_parse_error() {
+        let big = format!(
+            "{LIMIT_HEAD}# {}\n",
+            "x".repeat(MAX_EASYCONFIG_BYTES as usize)
+        );
+        assert!(limit_error(&big).contains("larger than 2097152 bytes"));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp.path().join("big.eb");
+        std::fs::write(&path, &big).expect("write");
+        match resolve_easyconfig_file(&path) {
+            Err(ParseError::Parse(file, message)) => {
+                assert!(file.ends_with("big.eb"), "{file}");
+                assert!(message.contains("larger than 2097152 bytes"), "{message}");
+            }
+            other => panic!("expected a size error, got {:?}", other.map(|r| r.name)),
+        }
+    }
+
+    #[test]
+    fn the_largest_fixture_recipe_is_far_below_the_limits() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "tests/sbom_recorded/rebuild/easybuild/easyconfigs/r/R-bundle-CRAN/R-bundle-CRAN-2026.07-foss-2026.1.eb",
+        );
+        let size = std::fs::metadata(&path).expect("fixture").len();
+        assert!(size * 8 < MAX_EASYCONFIG_BYTES, "{size}");
+        let recipe = resolve_easyconfig_file(&path).expect("the fixture parses");
+        assert_eq!(recipe.name, "R-bundle-CRAN");
+        let gromacs = fixture_eb_root().join("foss-2025b/GROMACS-2025.0-foss-2025b.eb");
+        assert_eq!(
+            parse_easyconfig_file(&gromacs).expect("parse").name,
+            "GROMACS"
         );
     }
 
