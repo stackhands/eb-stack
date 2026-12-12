@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.14.1 - 2026-12-12
+
+### Fixed
+
+- `ledger show --provider` reads a rebuild record whose `build` has a `new_target` as the take over of a forwarder: the state is `forwarded`, the table and `leads_to` name the generation, and the end condition is the record's. It printed `installed` with no tree.
+
+
 ## 0.14.0 - 2026-12-10
 
 ### Added
