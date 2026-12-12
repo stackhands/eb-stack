@@ -124,6 +124,16 @@ Repository settings cover that case:
 
 - a tag ruleset on `v*` that restricts who creates, moves or deletes release
   tags.
+- the `release` environment, which every job holding `contents: write`,
+  `id-token: write` or `attestations: write` runs in: `host` in
+  `release.yml`, `crates` in `publish.yml` and `publish` in
+  `mcp_registry.yml`. The environment has a
+  required reviewer and a deployment rule that admits `v*` tags only, so no
+  workflow copy reaches those permissions without a second person approving
+  the run.
+
+Each of those jobs waits for an approval of its `release` deployment;
+approve it after checking the run is for the tag just pushed.
 
 Verify the binary surface:
 

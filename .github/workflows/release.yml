@@ -267,6 +267,10 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     runs-on: "ubuntu-22.04"
     timeout-minutes: 20
+    # The only job with write permissions runs in the `release` environment:
+    # its required reviewer and tag rule are repository settings, outside the
+    # reach of a workflow file edited on the tagged commit.
+    environment: release
     permissions:
       contents: write
     outputs:
