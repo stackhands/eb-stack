@@ -14440,8 +14440,13 @@ stays absent until the test is updated for a published citation.
 
 Merge the release branch with a merge commit, then sign the tag cog made,
 `vX.Y.Z`, and push it. `.github/workflows/release.yml` (cargo-dist)
-builds the installers and publishes the GitHub Release. It does not publish
-to crates.io.
+refuses a tag whose commit is not on `main`, builds the installers and
+archives, attests the build provenance of every asset and opens a draft
+GitHub Release, which a maintainer checks and publishes. It does not publish
+to crates.io; `.github/workflows/publish.yml` does, on the same tag. The jobs
+that hold write permissions or an OIDC token run in the `release`
+environment and wait for a reviewer's approval. `CONTRIBUTING.md` says what
+the ancestry check does not cover and which repository settings do.
 
 # Changelog
 
