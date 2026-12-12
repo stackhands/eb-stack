@@ -24,7 +24,10 @@ concurrency:
   cancel-in-progress: false
 
 # This task will run whenever you push a git tag that looks like a version
-# like "1.0.0", "v0.1.0-prerelease.1", "my-app/0.1.0", "releases/v1.0.0", etc.
+# with a "v" prefix, like "v1.0.0" or "v0.1.0-prerelease.1". The pattern is
+# narrower than the one dist generates ('**[0-9]+.[0-9]+.[0-9]+*'): release
+# tags here are "v" tags, the ones the tag ruleset protects, so no tag outside
+# that ruleset starts a release. dist-workspace.toml sets no tag-namespace.
 # Various formats will be parsed into a VERSION and an optional PACKAGE_NAME, where
 # PACKAGE_NAME must be the name of a Cargo package in your workspace, and VERSION
 # must be a Cargo-style SemVer Version (must have at least major.minor.patch).
@@ -48,7 +51,7 @@ on:
   pull_request:
   push:
     tags:
-      - '**[0-9]+.[0-9]+.[0-9]+*'
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
   # A release is cut from reviewed history only: on a tag push the tagged
@@ -80,8 +83,11 @@ jobs:
       - guard
     runs-on: "ubuntu-22.04"
     timeout-minutes: 15
+    # Read-only on pull requests and on tags alike: for GitHub hosting
+    # `dist host --steps=create` computes the manifest and writes nothing to
+    # the repository; the release is created by the host job.
     permissions:
-      contents: write
+      contents: read
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
       tag: ${{ !github.event.pull_request && github.ref_name || '' }}
@@ -109,9 +115,16 @@ jobs:
       # functionality based on whether this is a pull_request, and whether it's from a fork.
       # (PRs run on the *source* but secrets are usually on the *target* -- that's *good*
       # but also really annoying to build CI around when it needs secrets to work right.)
+      # The ref name reaches the shell as the runner's GITHUB_REF_NAME, never
+      # as text pasted into the script.
       - id: plan
+        shell: bash
         run: |
-          dist ${{ (!github.event.pull_request && format('host --steps=create --tag={0}', github.ref_name)) || 'plan' }} --output-format=json > plan-dist-manifest.json
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            dist plan --output-format=json > plan-dist-manifest.json
+          else
+            dist host --steps=create "--tag=${GITHUB_REF_NAME}" --output-format=json > plan-dist-manifest.json
+          fi
           echo "dist ran successfully"
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
@@ -148,6 +161,11 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+      # Values from the plan and the matrix reach the build script as
+      # environment variables, never as text pasted into the script.
+      TAG_FLAG: ${{ needs.plan.outputs.tag-flag }}
+      DIST_ARGS: ${{ matrix.dist_args }}
+      DIST_TARGETS: ${{ join(matrix.targets, ' ') }}
     steps:
       - name: enable windows longpaths
         run: |
@@ -182,7 +200,7 @@ jobs:
       - name: Build artifacts
         shell: bash
         run: |
-          case "${{ join(matrix.targets, ' ') }}" in
+          case "${DIST_TARGETS}" in
             *x86_64-unknown-linux-musl*)
               unset CARGO_ENCODED_RUSTFLAGS
               export RUSTFLAGS='-C target-cpu=x86-64'
@@ -192,7 +210,9 @@ jobs:
               ;;
           esac
           # Actually do builds and make zips and whatnot
-          dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          # DIST_ARGS holds several flags and splits on spaces by design.
+          # shellcheck disable=SC2086
+          dist build ${TAG_FLAG:+"$TAG_FLAG"} --print=linkage --output-format=json ${DIST_ARGS} > dist-manifest.json
           echo "dist ran successfully"
       - id: cargo-dist
         name: Post-build
@@ -225,6 +245,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
+      TAG_FLAG: ${{ needs.plan.outputs.tag-flag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -246,7 +267,7 @@ jobs:
       - id: cargo-dist
         shell: bash
         run: |
-          dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
+          dist build ${TAG_FLAG:+"$TAG_FLAG"} --output-format=json "--artifacts=global" > dist-manifest.json
           echo "dist ran successfully"
 
           # Parse out what we just built and upload it to scratch storage
@@ -304,8 +325,10 @@ jobs:
           merge-multiple: true
       - id: host
         shell: bash
+        env:
+          TAG_FLAG: ${{ needs.plan.outputs.tag-flag }}
         run: |
-          dist host ${{ needs.plan.outputs.tag-flag }} --steps=upload --steps=release --output-format=json > dist-manifest.json
+          dist host ${TAG_FLAG:+"$TAG_FLAG"} --steps=upload --steps=release --output-format=json > dist-manifest.json
           echo "artifacts uploaded and released successfully"
           cat dist-manifest.json
           echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
@@ -339,11 +362,12 @@ jobs:
           ANNOUNCEMENT_TITLE: "${{ fromJson(steps.host.outputs.manifest).announcement_title }}"
           ANNOUNCEMENT_BODY: "${{ fromJson(steps.host.outputs.manifest).announcement_github_body }}"
           RELEASE_COMMIT: "${{ github.sha }}"
+          RELEASE_TAG: "${{ needs.plan.outputs.tag }}"
         run: |
           # Write and read notes from a file to avoid quoting breaking things
           echo "$ANNOUNCEMENT_BODY" > $RUNNER_TEMP/notes.txt
 
-          gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" --draft artifacts/*
+          gh release create "$RELEASE_TAG" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" --draft artifacts/*
 
   announce:
     needs:
