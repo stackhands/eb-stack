@@ -104,8 +104,11 @@ Then sign the tag cog made and push it:
 ```bash
 git tag -s -f v0.14.1 -m "eb-stack 0.14.1" 'v0.14.1^{}'
 git push origin v0.14.1
-# .github/workflows/release.yml (cargo-dist) builds the installers
-# and publishes the GitHub Release.
+# .github/workflows/release.yml (cargo-dist) builds the installers and
+# archives, attests the build provenance of every asset and opens a DRAFT
+# GitHub Release. Check the assets and an attestation
+# (gh attestation verify FILE --repo stackhands/eb-stack), then publish the
+# draft; the installer URLs resolve once it is published.
 # .github/workflows/publish.yml publishes eb_stack to crates.io with Trusted
 # Publishing and then registers the MCP server (mcp_registry.yml). It skips a
 # version already on crates.io. Until crates.io lists stackhands/eb-stack as a
