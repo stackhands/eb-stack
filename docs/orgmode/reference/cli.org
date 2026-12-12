@@ -1126,9 +1126,11 @@ failed, or the inodes the job is short followed by the ~available~,
 ~106000 inodes short: 1000 available, 2000 reserved, footprint 5000,
 margin 100000~. The footprint model is
 [[file:../explanation/sharding-admission.org][Sharding and inode admission]]. A
-reservation file that is not JSON, has no ~job~ or ~footprint~, or
-names another job than its file name exits 1, because a reservation
-that cannot be read hides inodes.
+reservation file that is not JSON, has no ~job~ or ~footprint~, names
+another job than its file name, or names a ~footprint~ above 10^12
+inodes exits 1, because a reservation that cannot be read hides inodes.
+A ~--footprint~ above that limit is status 2. The reservations are
+summed with saturation, so no set of them wraps to a small total.
 
 ** ~stack arch~
 

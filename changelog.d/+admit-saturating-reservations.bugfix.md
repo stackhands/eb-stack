@@ -1,0 +1,1 @@
+`stack admit` sums the reservations with saturation and refuses a reservation file, or a `--footprint`, above 10^12 inodes. Two reservation files with very large footprints summed past 2^64 in a release build, the total wrapped to a small number, and every job was admitted.

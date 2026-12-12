@@ -45,6 +45,12 @@ pub const DEFAULT_LINE_OVERHEAD: u64 = 1_000;
 /// Inodes kept free under the quota by default.
 pub const DEFAULT_MARGIN: u64 = 100_000;
 
+/// The largest footprint a reservation may name: 10^12 inodes, far above the
+/// inode limit of any file set a build campaign writes to. A reservation
+/// above it is an error rather than a number to add, and `stack admit`
+/// rejects such a `--footprint`.
+pub const MAX_RESERVATION_FOOTPRINT: u64 = 1_000_000_000_000;
+
 /// Exit status of `stack admit` when the job is refused.
 pub const REFUSED_EXIT: i32 = 78;
 
@@ -720,8 +726,9 @@ fn reservation_phase(value: &Value) -> Result<&str> {
 }
 
 /// Read every `*.json` reservation under `dir`. A missing directory is no
-/// reservations. A file that is not a reservation is an error, because a
-/// reservation that cannot be read hides inodes.
+/// reservations. A file that is not a reservation, or names a footprint
+/// above [`MAX_RESERVATION_FOOTPRINT`], is an error, because a reservation
+/// that cannot be read hides inodes.
 pub fn read_reservations(dir: &Path) -> Result<Vec<Reservation>> {
     let mut out = Vec::new();
     let entries = match std::fs::read_dir(dir) {
@@ -747,6 +754,12 @@ pub fn read_reservations(dir: &Path) -> Result<Vec<Reservation>> {
             .get("footprint")
             .and_then(Value::as_u64)
             .ok_or_else(|| anyhow!("reservation {} has no footprint", path.display()))?;
+        if footprint > MAX_RESERVATION_FOOTPRINT {
+            bail!(
+                "reservation {} names a footprint of {footprint} inodes, above the limit of {MAX_RESERVATION_FOOTPRINT}",
+                path.display()
+            );
+        }
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -852,10 +865,10 @@ fn decide_with_waiting(
         })
         .unwrap_or_default();
     let unknown_reserved = unknown_reserve.saturating_mul(unknown.len() as u64);
+    // The sum saturates: a wrapped total would read as no reservations.
     let reserved = counted
         .iter()
-        .map(|r| r.footprint)
-        .sum::<u64>()
+        .fold(0u64, |sum, r| sum.saturating_add(r.footprint))
         .saturating_add(unknown_reserved);
     let headroom =
         i128::from(available) - i128::from(reserved) - i128::from(footprint) - i128::from(margin);
@@ -1051,6 +1064,12 @@ fn observe_live_jobs(cmd: &str) -> Result<Vec<String>> {
 
 fn validate_admit_request(args: &AdmitRequest) -> Result<()> {
     check_job(&args.job).map_err(|error| crate::cli_parse::usage(error.to_string()))?;
+    if args.footprint > MAX_RESERVATION_FOOTPRINT {
+        return Err(crate::cli_parse::usage(format!(
+            "--footprint {} is above the limit of {MAX_RESERVATION_FOOTPRINT} inodes",
+            args.footprint
+        )));
+    }
     match (&args.quota_json, &args.quota_cmd) {
         (None, None) => {
             return Err(crate::cli_parse::usage(
@@ -1502,6 +1521,59 @@ mod tests {
         assert!(!all.admitted);
         assert_eq!(all.reserved, 502_000);
         assert!(all.stale.is_empty());
+    }
+
+    #[test]
+    fn huge_reservations_saturate_instead_of_wrapping_to_nothing() {
+        // Two footprints that sum to 2^64: a wrapping sum is 0 and admits.
+        let reservations = [reservation("4401", 1 << 63), reservation("4402", 1 << 63)];
+        let decision = decide(1_000_000, &reservations, "4403", None, 1, 0, 0);
+        assert_eq!(decision.reserved, u64::MAX);
+        assert!(!decision.admitted);
+        assert!(decision.headroom < 0);
+        let unknown = decide(
+            1_000_000,
+            &[reservation("4401", u64::MAX)],
+            "4403",
+            Some(&["4401".to_string(), "4402".to_string()]),
+            1,
+            0,
+            5,
+        );
+        assert_eq!(unknown.reserved, u64::MAX);
+        assert!(!unknown.admitted);
+    }
+
+    #[test]
+    fn a_reservation_above_the_footprint_limit_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("4401.json"),
+            format!(r#"{{"job":"4401","footprint":{MAX_RESERVATION_FOOTPRINT}}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            read_reservations(dir.path()).unwrap()[0].footprint,
+            MAX_RESERVATION_FOOTPRINT
+        );
+        std::fs::write(
+            dir.path().join("4402.json"),
+            r#"{"job":"4402","footprint":9223372036854775808}"#,
+        )
+        .unwrap();
+        let error = read_reservations(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("above the limit"), "{error}");
+        assert!(error.contains("4402.json"), "{error}");
+
+        let mut request = request_in(dir.path(), "4403", &[]);
+        request.footprint = MAX_RESERVATION_FOOTPRINT + 1;
+        let error = run_stack_admit(&request).err().expect("usage error");
+        assert!(
+            error
+                .downcast_ref::<crate::cli_parse::UsageError>()
+                .is_some(),
+            "{error:#}"
+        );
     }
 
     #[test]
