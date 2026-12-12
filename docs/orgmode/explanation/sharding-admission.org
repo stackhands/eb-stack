@@ -126,6 +126,13 @@ is the fcntl record lock a Python ~lockf~ takes on the same file;
 ids expanded by the shell before the lock can miss a job that reserved
 in between.
 
+Any process that can open the lock file can hold the lock, so the file
+is created with mode 600, must belong to the account that runs the
+command, and is never reached through a symbolic link. The wait for it
+is bounded: after ~--lock-timeout-s~ seconds (300) the command exits 78
+without observing or writing anything, and the controller asks again
+later, as it does after any refusal.
+
 The quota document is ~inodes_available~, or ~inodes_used~ together with
 the limits. Which limit governs follows GPFS:
 
@@ -144,8 +151,8 @@ and deleted only with ~--drop-stale~.
 
 Exit 0 writes ~<job>.json~ (~job~, ~footprint~, ~margin~, ~ts~) under
 ~--reservations~. Exit 78 writes nothing, and the JSON ~refusal~ field
-says why: the inodes the job is short, or the quota or scheduler command
-that failed.
+says why: the inodes the job is short, the quota or scheduler command
+that failed, or the lock that stayed held.
 A reservation file that is unreadable exits 1, because a reservation
 that cannot be parsed would hide inodes. A symbolic link in the
 directory is unreadable in that sense: the command follows none, reading

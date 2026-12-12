@@ -6929,6 +6929,13 @@ is the fcntl record lock a Python `lockf` takes on the same file;
 ids expanded by the shell before the lock can miss a job that reserved
 in between.
 
+Any process that can open the lock file can hold the lock, so the file
+is created with mode 600, must belong to the account that runs the
+command, and is never reached through a symbolic link. The wait for it
+is bounded: after `--lock-timeout-s` seconds (300) the command exits 78
+without observing or writing anything, and the controller asks again
+later, as it does after any refusal.
+
 The quota document is `inodes_available`, or `inodes_used` together with
 the limits. Which limit governs follows GPFS:
 
@@ -6947,8 +6954,8 @@ and deleted only with `--drop-stale`.
 
 Exit 0 writes `<job>.json` (`job`, `footprint`, `margin`, `ts`) under
 `--reservations`. Exit 78 writes nothing, and the JSON `refusal` field
-says why: the inodes the job is short, or the quota or scheduler command
-that failed.
+says why: the inodes the job is short, the quota or scheduler command
+that failed, or the lock that stayed held.
 A reservation file that is unreadable exits 1, because a reservation
 that cannot be parsed would hide inodes. A symbolic link in the
 directory is unreadable in that sense: the command follows none, reading
@@ -9505,7 +9512,7 @@ reachability, toolchain family, and the claim ladder are defined in
 | 0 | The command finished the work it was asked to do |
 | 1 | The work was attempted and failed: a missing or unreadable file, a document that does not parse, a check that found errors, a network fetch that failed, a doctor probe, or a campaign whose build failed |
 | 2 | The command line was rejected before that work: a missing or unknown flag (clap), or a flag value or combination the command does not accept |
-| 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, or the quota command or the scheduler command failed |
+| 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, the quota command or the scheduler command failed, or `--lock` stayed held for `--lock-timeout-s` seconds |
 | 75 | `ledger backfill` or `ledger anchor`: an append or a signature did not finish, so a record may or may not be in the log. Run the same command again |
 
 A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish.
@@ -10077,7 +10084,7 @@ eb-stack stack admit \
   --quota-json QUOTA.json|- | --quota-cmd 'CMD' \
   --footprint 351000 --job 4411 \
   --reservations RESERVATIONS/ [--shared-reservations] [--margin 100000] \
-  [--lock LOCKFILE [--lock-kind flock|posix]] \
+  [--lock LOCKFILE [--lock-kind flock|posix] [--lock-timeout-s 300]] \
   [--live-jobs 4401,4402 | --live-jobs-cmd 'CMD'] \
   [--unknown-reserve 150000] [--drop-stale] \
   [--ts 2026-11-07T00:00:00Z]
@@ -10594,7 +10601,16 @@ from the quota observation to the reservation write, so two controllers
 of one quota cannot both admit; `--lock-kind` is `flock` (default) or
 `posix`, an fcntl record lock over the whole file, the lock a controller
 written with Python's `fcntl.lockf` holds, and it must match the other
-holders because the two are separate lock namespaces on Linux; `--quota-cmd` runs the
+holders because the two are separate lock namespaces on Linux. The lock
+file is created with mode 600 (660 with `--shared-reservations`) and
+opened without following a symbolic link; it must be a regular file that
+belongs to the account running the command, and group or other
+permissions an earlier run left on it are removed, because any account
+that can open the file can hold the lock. `--shared-reservations` lifts
+the owner check for a lock several accounts take. The command waits
+`--lock-timeout-s` seconds (300) for the lock and then refuses the job
+with status 78 and a `refusal` that names the lock, having run no
+command and written nothing; 0 waits without limit. `--quota-cmd` runs the
 quota command inside that window and reads its output as the quota, and
 `--live-jobs-cmd` runs the scheduler command there too (running jobs
 only, ids one per line or comma-separated, a `+step` suffix dropped);
@@ -10609,7 +10625,7 @@ one JSON line (`job`, `admitted`, `available`, `used`, `soft`, `hard`,
 `stale`, `stale_dropped`, `unknown`, `unknown_reserved`, `refusal`,
 `reservation`, `ts`) and exits 0 when admitted, 78 when refused.
 `refusal` is `null` on admit. On a refusal it names the command that
-failed, or the inodes the job is short followed by the `available`,
+failed, the lock that stayed held, or the inodes the job is short followed by the `available`,
 `reserved`, `footprint` and `margin` that decided it:
 ~106000 inodes short: 1000 available, 2000 reserved, footprint 5000,
 margin 100000~. The footprint model is

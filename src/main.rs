@@ -1723,13 +1723,20 @@ struct AdmitArgs {
     #[arg(long)]
     quota_cmd: Option<String>,
     /// A lock file held from the quota observation to the reservation
-    /// write, shared by every controller of the same quota.
+    /// write, shared by every controller of the same quota. It is created
+    /// with mode 600, a symbolic link is not followed, and it must belong
+    /// to the account that runs the command unless `--shared-reservations`
+    /// is given.
     #[arg(long)]
     lock: Option<PathBuf>,
     /// The lock `--lock` takes: `flock`, or `posix` (an fcntl record lock,
     /// what Python's lockf takes). It must match the other holders.
     #[arg(long, default_value = "flock", value_parser = ["flock", "posix"])]
     lock_kind: String,
+    /// Seconds to wait for `--lock` before the job is refused with status
+    /// 78. 0 waits without limit.
+    #[arg(long, default_value_t = eb_stack::inode_budget::DEFAULT_LOCK_TIMEOUT_S)]
+    lock_timeout_s: u64,
     /// Inodes counted for each live job that has no reservation.
     #[arg(long, default_value_t = 0)]
     unknown_reserve: u64,
@@ -4532,6 +4539,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 quota_cmd,
                 lock,
                 lock_kind,
+                lock_timeout_s,
                 unknown_reserve,
                 drop_stale,
                 footprint,
@@ -4550,6 +4558,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     quota_cmd,
                     lock,
                     lock_kind,
+                    lock_timeout_s,
                     unknown_reserve,
                     drop_stale,
                     footprint,

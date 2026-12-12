@@ -525,7 +525,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_admit",
-            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A refusal is a result with admitted false, not a tool error.",
+            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error.",
             &[
                 ("footprint", "integer"),
                 ("job", "string"),
@@ -536,6 +536,7 @@ fn tool_catalog() -> Vec<Value> {
                 ("quota_cmd", "string"),
                 ("lock", "string"),
                 ("lock_kind", "string"),
+                ("lock_timeout_s", "integer"),
                 ("unknown_reserve", "integer"),
                 ("drop_stale", "boolean"),
                 ("shared_reservations", "boolean"),
@@ -3596,6 +3597,8 @@ fn stack_admit_tool(arguments: &Value) -> Result<Value, String> {
             None => crate::inode_budget::LockKind::default(),
             Some(name) => crate::inode_budget::LockKind::parse(&name).map_err(|e| e.to_string())?,
         },
+        lock_timeout_s: optional_u64(arguments, "lock_timeout_s")?
+            .unwrap_or(crate::inode_budget::DEFAULT_LOCK_TIMEOUT_S),
         unknown_reserve: optional_u64(arguments, "unknown_reserve")?.unwrap_or(0),
         drop_stale: optional_bool(arguments, "drop_stale"),
         footprint: optional_u64(arguments, "footprint")?.ok_or("footprint is required")?,
