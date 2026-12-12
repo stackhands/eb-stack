@@ -120,9 +120,9 @@ cargo publish --locked
 
 ### What protects a release
 
-The ancestry check at the start of the `release` workflow stops a tag pushed
-on the wrong commit by mistake. It does not stop a person with write access
-who tags a commit carrying its own edited `release.yml`: the workflow that
+The ancestry check at the start of the `release` and `publish` workflows
+stops a tag pushed on the wrong commit by mistake. It does not stop a person with write access
+who tags a commit carrying its own edited workflow files: the workflow that
 runs is the one in the tagged commit, and that copy can drop the check.
 Repository settings cover that case:
 
