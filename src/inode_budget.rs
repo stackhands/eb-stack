@@ -1466,6 +1466,16 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
             }
         },
     };
+    // A scheduler command that prints no job id cannot be told from one whose
+    // pipeline failed and still exited 0. Such a snapshot names no reservation
+    // stale: every reservation counts and none is removed.
+    let empty_snapshot =
+        args.live_jobs_cmd.is_some() && live_jobs.as_ref().is_some_and(Vec::is_empty);
+    let live_for_decision = if empty_snapshot {
+        None
+    } else {
+        live_jobs.as_deref()
+    };
     let stamp = crate::site_commands::timestamp_for("--ts", args.ts.clone(), true)?;
     let reservations = read_reservations(&args.reservations)?;
     let mut waiting = BTreeSet::new();
@@ -1483,7 +1493,7 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
         quota.available,
         (&reservations, &waiting),
         &args.job,
-        live_jobs.as_deref(),
+        live_for_decision,
         args.footprint,
         args.margin,
         args.unknown_reserve,
@@ -1540,6 +1550,11 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
         reservation.as_deref(),
         &stamp,
     );
+    if empty_snapshot {
+        report["live_jobs_empty"] = json!(
+            "--live-jobs-cmd printed no job id: every reservation is counted and none is stale or removed"
+        );
+    }
     if !waiting.is_empty() {
         report["waiting_forecasts"] = json!(waiting);
     }
@@ -2361,6 +2376,39 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o022, 0, "{mode:o}");
         assert!(request.reservations.join("4403.json").is_file());
+    }
+
+    #[test]
+    fn an_empty_scheduler_snapshot_counts_every_reservation_and_drops_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request_in(dir.path(), "4403", &[]);
+        request.live_jobs = None;
+        request.drop_stale = true;
+        // A pipeline whose first command fails still exits 0 with no output.
+        request.live_jobs_cmd = Some("false | cat".to_string());
+        let report = run_stack_admit(&request).unwrap();
+        // 1,000,000 - 600,000 - 200,000 - 100,000: the budget decides.
+        assert!(report.decision.admitted, "{}", report.line);
+        assert_eq!(report.decision.reserved, 600_000);
+        assert!(report.decision.stale.is_empty());
+        assert!(request.reservations.join("4399.json").exists());
+        assert!(request.reservations.join("4401.json").exists());
+        let line: Value = serde_json::from_str(&report.line).unwrap();
+        assert_eq!(line["live_jobs"], json!([]));
+        assert_eq!(line["stale"], json!([]));
+        assert!(line["live_jobs_empty"]
+            .as_str()
+            .unwrap()
+            .contains("none is stale or removed"));
+
+        // A snapshot that names a job behaves as it always has.
+        std::fs::remove_file(request.reservations.join("4403.json")).unwrap();
+        request.live_jobs_cmd = Some("printf '4401\n'".to_string());
+        let report = run_stack_admit(&request).unwrap();
+        assert_eq!(report.decision.reserved, 300_000);
+        assert!(!request.reservations.join("4399.json").exists());
+        let line: Value = serde_json::from_str(&report.line).unwrap();
+        assert!(line.get("live_jobs_empty").is_none());
     }
 
     #[test]

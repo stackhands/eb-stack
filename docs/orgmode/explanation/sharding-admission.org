@@ -147,7 +147,10 @@ The job's own earlier reservation is left out of the sum, so a retry is
 judged on the other jobs. A live job with no reservation counts
 ~--unknown-reserve~ inodes (0 unless the controller sets it). A
 reservation whose job is absent from the live list is stale: ignored,
-and deleted only with ~--drop-stale~.
+and deleted only with ~--drop-stale~. A ~--live-jobs-cmd~ that prints no
+job id at all makes no reservation stale: a pipeline whose scheduler
+call failed looks the same, so that run counts every reservation and
+deletes none.
 
 Exit 0 writes ~<job>.json~ (~job~, ~footprint~, ~margin~, ~ts~) under
 ~--reservations~. Exit 78 writes nothing, and the JSON ~refusal~ field

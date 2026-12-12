@@ -6950,7 +6950,10 @@ The job's own earlier reservation is left out of the sum, so a retry is
 judged on the other jobs. A live job with no reservation counts
 `--unknown-reserve` inodes (0 unless the controller sets it). A
 reservation whose job is absent from the live list is stale: ignored,
-and deleted only with `--drop-stale`.
+and deleted only with `--drop-stale`. A `--live-jobs-cmd` that prints no
+job id at all makes no reservation stale: a pipeline whose scheduler
+call failed looks the same, so that run counts every reservation and
+deletes none.
 
 Exit 0 writes `<job>.json` (`job`, `footprint`, `margin`, `ts`) under
 `--reservations`. Exit 78 writes nothing, and the JSON `refusal` field
@@ -10615,7 +10618,11 @@ quota command inside that window and reads its output as the quota, and
 `--live-jobs-cmd` runs the scheduler command there too (running jobs
 only, ids one per line or comma-separated, a `+step` suffix dropped);
 either command failing refuses the job (`refusal` says why) rather than
-admitting it. A `--live-jobs` list the shell expanded before the lock
+admitting it. A `--live-jobs-cmd` that exits 0 and prints no job id is
+not a failure, but it cannot be told from a pipeline whose scheduler
+call failed, so that run counts every reservation, calls none stale,
+removes none even with `--drop-stale`, and says so in `live_jobs_empty`
+on the JSON line. A `--live-jobs` list the shell expanded before the lock
 can miss a job that reserved in between, so it belongs to a controller
 that holds the lock itself. On admit the reservation `<job>.json` (`job`,
 `footprint`, `margin`, `ts`) is written; `--ts` fixes its time. `--job`
