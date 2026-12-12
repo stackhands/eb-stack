@@ -113,7 +113,8 @@ git push origin v0.14.1
 # Publishing and then registers the MCP server (mcp_registry.yml). It skips a
 # version already on crates.io. Until crates.io lists stackhands/eb-stack as a
 # Trusted Publisher, publish by hand from the tagged checkout, then run the
-# mcp-registry workflow:
+# mcp-registry workflow from the tag (gh workflow run mcp_registry.yml
+# --ref v0.14.1); it does nothing on a branch:
 cargo publish --locked
 ```
 

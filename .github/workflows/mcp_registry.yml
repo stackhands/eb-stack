@@ -5,7 +5,9 @@
 # no token is stored. The registry also reads the crates.io README of the
 # version in server.json for its mcp-name line, so this runs after that
 # version is on crates.io: called by publish.yml after the crate is out,
-# or by hand.
+# or by hand after a crate published from a maintainer's machine. Either
+# way the job runs only on a v* tag ref: a run by hand picks the tag in
+# "Use workflow from".
 name: mcp-registry
 on:
   workflow_call:
@@ -21,6 +23,7 @@ jobs:
     # The job that signs in to the registry with OIDC runs in the `release`
     # environment, behind its required reviewer and tag rule.
     environment: release
+    if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: server.json names the crate version on crates.io
