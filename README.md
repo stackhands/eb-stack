@@ -518,6 +518,7 @@ The [stackhands lesson](https://supersurf.rgoswami.me/stackhands/) runs `eb-stac
 
 - [Planning and pipelining a stack](https://supersurf.rgoswami.me/stackhands/04-planning-and-pipelining-a-stack.html)
 - [From scratch: adding eOn and a variant to an EESSI stack](https://supersurf.rgoswami.me/stackhands/07-from-scratch-eon.html)
+- [Fix a base module locally, then give it back](https://supersurf.rgoswami.me/stackhands/11-fix-a-base-module-and-give-it-back.html)
 
 <!-- stackhands:begin -->
 ## Part of stackhands

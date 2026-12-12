@@ -201,7 +201,11 @@ fn walk(entries: &[&Entry]) -> (Vec<Step>, Vec<usize>, Option<Provider>) {
             open.push(entry.index);
         }
         let location = text(entry, "location").unwrap_or_default().to_string();
-        let forwards = matches!(action, "forward" | "unforward");
+        // A rebuild of a forwarded module switches the link as a forward
+        // does, and its record names the tree the link leads to.
+        let takes_over = matches!(action, "rebuild-inplace" | "rebuild-bump")
+            && build_text(entry, "new_target").is_some();
+        let forwards = matches!(action, "forward" | "unforward") || takes_over;
         let mut by = corrected_by.remove(&entry.index).unwrap_or_default();
         by.sort_unstable();
         chain.push(Step {
@@ -225,6 +229,11 @@ fn walk(entries: &[&Entry]) -> (Vec<Step>, Vec<usize>, Option<Provider>) {
             continue;
         }
         let (state, leads_to, end_condition) = match action {
+            "rebuild-inplace" | "rebuild-bump" if takes_over => (
+                "forwarded",
+                build_text(entry, "new_target").map(str::to_string),
+                build_text(entry, "end_condition").map(str::to_string),
+            ),
             "install" | "rebuild-inplace" | "rebuild-bump" | "unretire" => {
                 ("installed", None, None)
             }
@@ -272,9 +281,9 @@ fn render(report: &ProviderReport) -> String {
     let mut out = String::from("index\tts\taction\tstage\tstatus\tlocation\tleads to\n");
     for step in &report.chain {
         let leads_to = match step.action.as_str() {
-            "forward" => step.new_target.as_deref(),
             "unforward" => step.old_target.as_deref(),
-            _ => None,
+            // A forward, or a rebuild that took a forwarder over.
+            _ => step.new_target.as_deref(),
         };
         let _ = writeln!(
             out,

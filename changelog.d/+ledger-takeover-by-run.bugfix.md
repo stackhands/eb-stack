@@ -1,0 +1,1 @@
+`ledger show --provider` reads a rebuild record whose `build` has a `new_target` as the take over of a forwarder: the state is `forwarded`, the table and `leads_to` name the generation, and the end condition is the record's. It printed `installed` with no tree.
