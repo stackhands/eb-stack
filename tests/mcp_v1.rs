@@ -4328,3 +4328,49 @@ fn mcp_stack_admit_refuses_the_command_arguments() {
         );
     }
 }
+
+#[test]
+fn mcp_eb_tools_refuse_a_try_amend_of_a_command_parameter() {
+    for (index, parameter) in [
+        "preconfigopts",
+        "configopts",
+        "prebuildopts",
+        "buildopts",
+        "preinstallopts",
+        "installopts",
+        "postinstallcmds",
+        "pretestopts",
+        "testopts",
+        "runtest",
+        "sanity_check_commands",
+        "modluafooter",
+        "modtclfooter",
+        "exts_list",
+        "components",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for tool in ["eb_easyblock_dry_run", "eb_build_test"] {
+            let message = mcp_error_text(
+                9200 + index as u64,
+                tool,
+                json!({
+                    "recipe": "x.eb",
+                    "easyblocks": ["x.py"],
+                    "try_amend": ["version=1.0", format!("{parameter}=touch /tmp/x")],
+                }),
+            );
+            if tool == "eb_build_test" && message.contains("EB_STACK_ALLOW_BUILD=1 is not set") {
+                continue;
+            }
+            assert_eq!(
+                message,
+                format!(
+                    "try_amend does not set {parameter} over MCP: EasyBuild runs that parameter as a command or writes it into the module file; change it in the recipe file instead"
+                ),
+                "{tool}"
+            );
+        }
+    }
+}

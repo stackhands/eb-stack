@@ -12649,6 +12649,22 @@ profile and the variable. A listed program runs with the arguments the
 bundle gives it, so a shell or an interpreter on the list runs whatever
 the bundle says. `campaign run` on the command line reads no such list.
 
+`eb_easyblock_dry_run` and `eb_build_test` pass each `try_amend` value
+to `eb --try-amend`. A value that names a parameter EasyBuild runs as a
+command, splices into one, or writes into the module file is a tool
+error: `preconfigopts`, `configopts`, `prebuildopts`, `buildopts`,
+`preinstallopts`, `installopts`, `postinstallcmds`, `pretestopts`,
+`testopts`, `runtest`, `sanity_check_commands`, `modluafooter`,
+`modtclfooter`, `exts_list` and `components`. Those are set in the
+recipe file, where `eb_recipe_diff` shows the change.
+
+`eb_easyblock_dry_run` runs without `EB_STACK_ALLOW_BUILD`. `eb -x`
+compiles and installs nothing, but it imports the easyblock modules
+passed in `easyblocks`, which are Python files in the workspace. A
+server whose client may not run code as the serving account sets
+`EB_STACK_EB=none`, with which no `eb` runs and the dry run reports an
+environment failure, or serves an `eb` that is confined by other means.
+
 # Package bundle reference
 
 `package inspect`, `package plan`, and `package bump` write a version-one
