@@ -2,8 +2,8 @@
 //! sandboxed recipe and easyblock tools.
 
 use crate::campaign::{
-    claim_finding, resolve_finding, run_campaign, CampaignRequest, CampaignStatus,
-    FindingResolution,
+    claim_finding, resolve_finding, run_campaign_with_verification_programs, CampaignError,
+    CampaignRequest, CampaignStatus, FindingResolution,
 };
 use crate::dep_versions::dep_versions;
 use crate::domain::Toolchain;
@@ -685,7 +685,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool(
             "eb_campaign_run",
-            "Start or resume a persisted build campaign on a named target.",
+            "Start or resume a persisted build campaign on a named target. bundle and state are paths inside the workspace root. A bundle whose package.plan.json has a verification command is refused before anything builds unless the command's program is a bare name that the operator listed in EB_STACK_MCP_VERIFY_PROGRAMS (comma-separated) when starting the server; with that variable unset no verification program runs.",
             &[
                 ("bundle", "string"),
                 ("configs", "array"),
@@ -4525,18 +4525,51 @@ fn target_doctor(arguments: &Value) -> Result<Value, String> {
     Ok(json!({"target": report.target, "ok": report.ok(), "checks": report.checks}))
 }
 
+/// Environment variable that lists, comma-separated, the programs a bundle's
+/// verification commands may run when `eb_campaign_run` drives the campaign.
+/// The operator sets it when starting the server. Unset or empty, no
+/// verification program is accepted.
+pub const VERIFY_PROGRAMS_ENV: &str = "EB_STACK_MCP_VERIFY_PROGRAMS";
+
+fn verification_programs() -> Vec<String> {
+    std::env::var(VERIFY_PROGRAMS_ENV)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|program| !program.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A required path argument resolved inside the workspace root: `..`, an
+/// absolute path outside the root and a symlink that leaves it are errors.
+/// The last component may not exist yet; its directory must.
+fn workspace_path(arguments: &Value, name: &str) -> Result<PathBuf, String> {
+    let root = configured_workspace_root()?;
+    let requested = required_path(arguments, name)?;
+    resolve_inside(&root, &requested)
+        .map(|(_, path)| path)
+        .map_err(|error| format!("argument {name}: {error}"))
+}
+
 fn campaign_run(arguments: &Value) -> Result<Value, String> {
     let name = required_string(arguments, "target")?;
     let target = load_targets(arguments)?
         .into_iter()
         .find(|candidate| candidate.name == name)
         .ok_or_else(|| format!("target {name} is not configured"))?;
-    let state = run_campaign(&CampaignRequest {
-        bundle: required_path(arguments, "bundle")?,
+    let request = CampaignRequest {
+        bundle: workspace_path(arguments, "bundle")?,
         target,
-        state_path: required_path(arguments, "state")?,
-    })
-    .map_err(|error| error.to_string())?;
+        state_path: workspace_path(arguments, "state")?,
+    };
+    let state = run_campaign_with_verification_programs(&request, &verification_programs())
+        .map_err(|error| match error {
+            CampaignError::VerificationProgram { .. } => format!(
+                "{error}; over MCP a campaign runs only the verification programs that the operator names in {VERIFY_PROGRAMS_ENV} when starting the server"
+            ),
+            other => other.to_string(),
+        })?;
     if state.status == CampaignStatus::Failed {
         let body = serde_json::to_string_pretty(&state).unwrap_or_default();
         return Err(format!(

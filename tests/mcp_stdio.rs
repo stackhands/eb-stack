@@ -20,10 +20,16 @@ struct McpClient {
 
 impl McpClient {
     fn spawn(workspace: &Path) -> Self {
+        Self::spawn_with_env(workspace, &[])
+    }
+
+    /// A server whose environment carries `env` on top of the test's own.
+    fn spawn_with_env(workspace: &Path, env: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
             .args(["mcp", "--workspace"])
             .arg(workspace)
             .env_remove("EASYBUILD_FILTER_DEPS")
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -746,4 +752,185 @@ tmp_root = "/tmp"
     let on_disk: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&mcp_state).unwrap()).unwrap();
     assert_eq!(on_disk["status"], "failed");
+}
+
+/// A bundle whose default profile verifies with `program args`, and a local
+/// target whose EasyBuild command is `true`.
+fn verification_bundle(root: &Path, program: &str, args: &[&str]) -> (PathBuf, PathBuf) {
+    let bundle = root.join("bundle");
+    let recipes = bundle.join("easyconfigs/e/eOn");
+    std::fs::create_dir_all(&recipes).unwrap();
+    std::fs::create_dir_all(bundle.join("locks")).unwrap();
+    std::fs::write(
+        bundle.join("package.plan.json"),
+        json!({
+            "package": {"name": "eOn", "version": "2.16.0"},
+            "build": {"toolchain": {"name": "foss", "version": "2026.1"}},
+            "profiles": [{
+                "name": "default",
+                "default": true,
+                "versionsuffix": [],
+                "verification_commands": [{"program": program, "args": args}]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        bundle.join("locks/default.lock.json"),
+        r#"{"profile":"default","solver":"resolvo"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        recipes.join("eOn.eb"),
+        "name = 'eOn'\nversion = '2.16.0'\ntoolchain = SYSTEM\nsources = ['source.tar.gz']\nchecksums = ['deadbeef']\nmoduleclass = 'tools'\n",
+    )
+    .unwrap();
+    let config = root.join("targets.toml");
+    std::fs::write(
+        &config,
+        r#"
+schema_version = 1
+[[targets]]
+name = "test-builder"
+[targets.transport]
+kind = "local"
+[targets.executor]
+kind = "direct"
+[targets.runtime]
+kind = "host"
+[targets.easybuild]
+command = "true"
+robot_paths = ["/tmp"]
+work_root = "/tmp"
+tmp_root = "/tmp"
+"#,
+    )
+    .unwrap();
+    (bundle, config)
+}
+
+#[test]
+fn mcp_stdio_campaign_run_refuses_an_unlisted_verification_program() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let marker = temp.path().join("verified");
+    let script = format!("touch '{}'", marker.display());
+    let (bundle, config) = verification_bundle(temp.path(), "sh", &["-c", script.as_str()]);
+    let state = temp.path().join("campaign.json");
+    let environments: [&[(&str, &str)]; 2] = [&[], &[("EB_STACK_MCP_VERIFY_PROGRAMS", "true, eb")]];
+    for env in environments {
+        let mut client = McpClient::spawn_with_env(temp.path(), env);
+        client.handshake();
+        let response = client.call(
+            "eb_campaign_run",
+            json!({
+                "bundle": bundle,
+                "configs": [config],
+                "target": "test-builder",
+                "state": state,
+            }),
+        );
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("error text");
+        assert!(
+            text.contains("verification program \"sh\" of profile default is refused"),
+            "{text}"
+        );
+        assert!(text.contains("EB_STACK_MCP_VERIFY_PROGRAMS"), "{text}");
+        assert!(!marker.exists(), "the verification command ran");
+        assert!(!state.exists(), "a refused bundle wrote campaign state");
+    }
+}
+
+#[test]
+fn mcp_stdio_campaign_run_refuses_a_verification_program_that_is_a_path() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (bundle, config) = verification_bundle(temp.path(), "/bin/true", &[]);
+    let mut client = McpClient::spawn_with_env(
+        temp.path(),
+        &[("EB_STACK_MCP_VERIFY_PROGRAMS", "/bin/true")],
+    );
+    client.handshake();
+    let response = client.call(
+        "eb_campaign_run",
+        json!({
+            "bundle": bundle,
+            "configs": [config],
+            "target": "test-builder",
+            "state": temp.path().join("campaign.json"),
+        }),
+    );
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert!(
+        response.to_string().contains("not a bare program name"),
+        "{response}"
+    );
+}
+
+#[test]
+fn mcp_stdio_campaign_run_runs_a_listed_verification_program() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (bundle, config) = verification_bundle(temp.path(), "true", &[]);
+    let mut client =
+        McpClient::spawn_with_env(temp.path(), &[("EB_STACK_MCP_VERIFY_PROGRAMS", "true")]);
+    client.handshake();
+    let response = client.call(
+        "eb_campaign_run",
+        json!({
+            "bundle": bundle,
+            "configs": [config],
+            "target": "test-builder",
+            "state": temp.path().join("campaign.json"),
+        }),
+    );
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let state = &response["result"]["structuredContent"]["state"];
+    assert_eq!(state["status"], "completed", "{response}");
+    assert_eq!(state["claims"]["binary_verified"], true, "{response}");
+}
+
+#[test]
+fn mcp_stdio_campaign_run_keeps_bundle_and_state_inside_the_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let (inside_bundle, config) = verification_bundle(&workspace, "true", &[]);
+    let (outside_bundle, _) = verification_bundle(&outside, "true", &[]);
+    let mut client =
+        McpClient::spawn_with_env(&workspace, &[("EB_STACK_MCP_VERIFY_PROGRAMS", "true")]);
+    client.handshake();
+    for (bundle, state, argument) in [
+        (&outside_bundle, workspace.join("campaign.json"), "bundle"),
+        (&inside_bundle, outside.join("campaign.json"), "state"),
+        (
+            &inside_bundle,
+            workspace.join("../outside/campaign.json"),
+            "state",
+        ),
+    ] {
+        let response = client.call(
+            "eb_campaign_run",
+            json!({
+                "bundle": bundle,
+                "configs": [config],
+                "target": "test-builder",
+                "state": state,
+            }),
+        );
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("error text");
+        assert!(
+            text.starts_with(&format!("argument {argument}: ")),
+            "{text}"
+        );
+        assert!(text.contains("escapes the workspace root"), "{text}");
+    }
+    assert!(!outside.join("campaign.json").exists());
+    assert!(!outside.join("campaign.json.lock").exists());
 }

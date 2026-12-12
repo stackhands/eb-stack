@@ -284,9 +284,68 @@ pub struct CampaignState {
 /// the same state fails with [`CampaignError::Busy`] rather than interleaving
 /// writes with the first.
 pub fn run_campaign(request: &CampaignRequest) -> Result<CampaignState, CampaignError> {
+    run_campaign_checked(request, None)
+}
+
+/// Run a campaign whose bundle may name only `programs` as verification
+/// programs.
+///
+/// `package.plan.json` states each verification command as a program and its
+/// arguments, and the campaign runs them on the target. A caller that did not
+/// write the bundle itself passes the programs its operator accepts. A
+/// verification program that is not one bare name from that list fails with
+/// [`CampaignError::VerificationProgram`] before the state file is written
+/// and before any recipe builds. An empty list refuses every bundle that has
+/// a verification command.
+pub fn run_campaign_with_verification_programs(
+    request: &CampaignRequest,
+    programs: &[String],
+) -> Result<CampaignState, CampaignError> {
+    run_campaign_checked(request, Some(programs))
+}
+
+/// True for one word that names a program: letters, digits, `.`, `_`, `+`
+/// and `-`, not starting with `.` or `-`. A path, a shell word and a
+/// `{token}` template are not bare names.
+fn is_bare_program_name(program: &str) -> bool {
+    !program.is_empty()
+        && !program.starts_with(['.', '-'])
+        && program
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-'))
+}
+
+fn check_verification_programs(manifest: &Value, programs: &[String]) -> Result<(), CampaignError> {
+    for profile in verification_profiles(manifest)? {
+        for verification in &profile.verification_commands {
+            let program = &verification.program;
+            let reason = if !is_bare_program_name(program) {
+                "it is not a bare program name"
+            } else if !programs.iter().any(|allowed| allowed == program) {
+                "the operator's list of verification programs does not name it"
+            } else {
+                continue;
+            };
+            return Err(CampaignError::VerificationProgram {
+                program: program.clone(),
+                profile: profile.name.clone(),
+                reason: reason.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn run_campaign_checked(
+    request: &CampaignRequest,
+    verification_programs: Option<&[String]>,
+) -> Result<CampaignState, CampaignError> {
     let _lock = CampaignLock::acquire(&request.state_path)?;
     let manifest_path = request.bundle.join("package.plan.json");
     let manifest: Value = read_json(&manifest_path)?;
+    if let Some(programs) = verification_programs {
+        check_verification_programs(&manifest, programs)?;
+    }
     let package = manifest
         .pointer("/package/name")
         .and_then(Value::as_str)
@@ -1655,6 +1714,16 @@ pub enum CampaignError {
     #[error("invalid package bundle: {0}")]
     /// The bundle is missing or does not describe a buildable package.
     InvalidBundle(String),
+    #[error("verification program {program:?} of profile {profile} is refused: {reason}")]
+    /// The bundle names a verification program the caller does not accept.
+    VerificationProgram {
+        /// Program as `package.plan.json` states it.
+        program: String,
+        /// Profile whose verification command names it.
+        profile: String,
+        /// Why it is refused.
+        reason: String,
+    },
     #[error("unsupported campaign schema version {0}")]
     /// The state file declares a schema this build does not read.
     UnsupportedSchema(u32),
@@ -1977,6 +2046,62 @@ fn lock_identity(locks: &[PathBuf]) -> Option<String> {
             .map(|byte| format!("{byte:02x}"))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod verification_program_tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_program_name_is_one_plain_word() {
+        for name in ["true", "eb", "python3.12", "g++", "my_tool-2"] {
+            assert!(is_bare_program_name(name), "{name}");
+        }
+        for name in [
+            "",
+            "/bin/true",
+            "./tool",
+            "bin/tool",
+            "..",
+            ".hidden",
+            "-c",
+            "sh -c",
+            "{module}",
+            "a;b",
+            "$(id)",
+            "tool\n",
+        ] {
+            assert!(!is_bare_program_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn verification_programs_are_checked_against_the_list() {
+        let manifest = serde_json::json!({
+            "profiles": [
+                {"name": "default", "default": true, "versionsuffix": [],
+                 "verification_commands": [{"program": "true", "args": []}]},
+                {"name": "mpi", "default": false, "versionsuffix": ["-mpi"],
+                 "verification_commands": [{"program": "sh", "args": ["-c", "id"]}]}
+            ]
+        });
+        let allowed = |programs: &[&str]| {
+            let programs: Vec<String> = programs.iter().map(|name| name.to_string()).collect();
+            check_verification_programs(&manifest, &programs)
+        };
+        assert!(allowed(&["true", "sh"]).is_ok());
+        let short_lists: [&[&str]; 2] = [&[], &["true"]];
+        for programs in short_lists {
+            let error = allowed(programs)
+                .expect_err("an unlisted program")
+                .to_string();
+            assert!(error.contains("does not name it"), "{error}");
+        }
+        let error = allowed(&["sh"]).expect_err("true is unlisted").to_string();
+        assert!(error.contains("\"true\" of profile default"), "{error}");
+        let none = serde_json::json!({"package": {"name": "x", "version": "1"}});
+        assert!(check_verification_programs(&none, &[]).is_ok());
+    }
 }
 
 #[cfg(test)]

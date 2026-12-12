@@ -12629,6 +12629,26 @@ instead, `quota_json` or `live_jobs`, and it runs nothing and writes no
 reservation. The two names stay in the tool schema, which lists every
 flag of `stack admit`.
 
+`eb_campaign_run` resolves `bundle` and `state` inside the workspace
+root, the way the recipe file tools resolve a path: a `..` component, an
+absolute path outside the root and a symlink that leaves it are tool
+errors. `package.plan.json` in the bundle states each verification
+command as a program and its arguments, and a client can write that
+file. The tool therefore runs a verification program only when it is a
+bare name (letters, digits, `.`, `_`, `+` and `-`; no path) that the
+operator listed when starting the server:
+
+```bash
+EB_STACK_MCP_VERIFY_PROGRAMS=eb,module eb-stack mcp --workspace .
+```
+
+The list is comma-separated. With the variable unset or empty, a bundle
+that has any verification command is refused before the state file is
+written and before a recipe builds, and the error names the program, the
+profile and the variable. A listed program runs with the arguments the
+bundle gives it, so a shell or an interpreter on the list runs whatever
+the bundle says. `campaign run` on the command line reads no such list.
+
 # Package bundle reference
 
 `package inspect`, `package plan`, and `package bump` write a version-one
@@ -13284,6 +13304,11 @@ active; a remote workload can outlive its controller. Reuse the same state
 path. Package name and version must match, each run increments `attempts`,
 history and findings remain available, and build/binary claims reset until the
 current attempt proves them.
+
+The `eb_campaign_run` tool takes `bundle` and `state` inside the server's
+workspace root and runs a verification command only when its program is
+listed in `EB_STACK_MCP_VERIFY_PROGRAMS`; the
+[MCP reference](https://eb-stack.rgoswami.me/mcp.html.md) has the rules.
 
 `campaign status` prints the complete audit record. Typed failures retain their
 exact routed command, exit status, and compact evidence, including after their

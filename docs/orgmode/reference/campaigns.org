@@ -40,6 +40,11 @@ path. Package name and version must match, each run increments ~attempts~,
 history and findings remain available, and build/binary claims reset until the
 current attempt proves them.
 
+The ~eb_campaign_run~ tool takes ~bundle~ and ~state~ inside the server's
+workspace root and runs a verification command only when its program is
+listed in ~EB_STACK_MCP_VERIFY_PROGRAMS~; the
+[[file:mcp.org][MCP reference]] has the rules.
+
 ~campaign status~ prints the complete audit record. Typed failures retain their
 exact routed command, exit status, and compact evidence, including after their
 findings are resolved or superseded. For a compact operator view during a long
