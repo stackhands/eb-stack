@@ -174,3 +174,15 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 | ~eb_build_test~ | Run a build |
 
 ~eb_build_test~ runs only when ~EB_STACK_ALLOW_BUILD=1~.
+
+* What a tool call cannot do
+
+The client that drives the server is not the operator who started it, so
+some arguments of the CLI are closed to a tool call.
+
+~eb_stack_admit~ refuses ~quota_cmd~ and ~live_jobs_cmd~. Both are shell
+command lines on the CLI (~--quota-cmd~, ~--live-jobs-cmd~). A call that
+carries either one is a tool error that names the argument to pass
+instead, ~quota_json~ or ~live_jobs~, and it runs nothing and writes no
+reservation. The two names stay in the tool schema, which lists every
+flag of ~stack admit~.

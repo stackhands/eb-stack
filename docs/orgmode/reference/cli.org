@@ -1120,7 +1120,9 @@ quota command inside that window and reads its output as the quota, and
 ~--live-jobs-cmd~ runs the scheduler command there too (running jobs
 only, ids one per line or comma-separated, a ~+step~ suffix dropped);
 either command failing refuses the job (~refusal~ says why) rather than
-admitting it. A ~--live-jobs-cmd~ that exits 0 and prints no job id is
+admitting it. Both are shell command lines for the operator who types
+them: the ~eb_stack_admit~ tool refuses ~quota_cmd~ and ~live_jobs_cmd~
+and takes ~quota_json~ and ~live_jobs~. A ~--live-jobs-cmd~ that exits 0 and prints no job id is
 not a failure, but it cannot be told from a pipeline whose scheduler
 call failed, so that run counts every reservation, calls none stale,
 removes none even with ~--drop-stale~, and says so in ~live_jobs_empty~

@@ -10618,7 +10618,9 @@ quota command inside that window and reads its output as the quota, and
 `--live-jobs-cmd` runs the scheduler command there too (running jobs
 only, ids one per line or comma-separated, a `+step` suffix dropped);
 either command failing refuses the job (`refusal` says why) rather than
-admitting it. A `--live-jobs-cmd` that exits 0 and prints no job id is
+admitting it. Both are shell command lines for the operator who types
+them: the `eb_stack_admit` tool refuses `quota_cmd` and `live_jobs_cmd`
+and takes `quota_json` and `live_jobs`. A `--live-jobs-cmd` that exits 0 and prints no job id is
 not a failure, but it cannot be told from a pipeline whose scheduler
 call failed, so that run counts every reservation, calls none stale,
 removes none even with `--drop-stale`, and says so in `live_jobs_empty`
@@ -12609,6 +12611,18 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 | `eb_build_test` | Run a build |
 
 `eb_build_test` runs only when `EB_STACK_ALLOW_BUILD=1`.
+
+# What a tool call cannot do
+
+The client that drives the server is not the operator who started it, so
+some arguments of the CLI are closed to a tool call.
+
+`eb_stack_admit` refuses `quota_cmd` and `live_jobs_cmd`. Both are shell
+command lines on the CLI (`--quota-cmd`, `--live-jobs-cmd`). A call that
+carries either one is a tool error that names the argument to pass
+instead, `quota_json` or `live_jobs`, and it runs nothing and writes no
+reservation. The two names stay in the tool schema, which lists every
+flag of `stack admit`.
 
 # Package bundle reference
 

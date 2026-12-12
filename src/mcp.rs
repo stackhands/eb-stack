@@ -525,7 +525,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_admit",
-            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error.",
+            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error. quota_cmd and live_jobs_cmd are command lines of the CLI and a call that carries either is a tool error: pass quota_json and live_jobs.",
             &[
                 ("footprint", "integer"),
                 ("job", "string"),
@@ -3584,14 +3584,26 @@ fn stack_footprints_tool(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
+/// `quota_cmd` and `live_jobs_cmd` are shell command lines. The CLI takes
+/// them from the operator who types them; a tool call is not that operator.
+fn refuse_admit_commands(arguments: &Value) -> Result<(), String> {
+    for (name, instead) in [("quota_cmd", "quota_json"), ("live_jobs_cmd", "live_jobs")] {
+        if arguments.get(name).is_some_and(|value| !value.is_null()) {
+            return Err(format!("{name} is not available over MCP; pass {instead}"));
+        }
+    }
+    Ok(())
+}
+
 fn stack_admit_tool(arguments: &Value) -> Result<Value, String> {
+    refuse_admit_commands(arguments)?;
     let live_jobs = match arguments.get("live_jobs") {
         None | Some(Value::Null) => None,
         Some(_) => Some(string_array(arguments, "live_jobs")?),
     };
     let request = crate::inode_budget::AdmitRequest {
         quota_json: optional_path(arguments, "quota_json"),
-        quota_cmd: optional_string(arguments, "quota_cmd"),
+        quota_cmd: None,
         lock: optional_path(arguments, "lock"),
         lock_kind: match optional_string(arguments, "lock_kind") {
             None => crate::inode_budget::LockKind::default(),
@@ -3607,7 +3619,7 @@ fn stack_admit_tool(arguments: &Value) -> Result<Value, String> {
         shared_reservations: optional_bool(arguments, "shared_reservations"),
         margin: optional_u64(arguments, "margin")?.unwrap_or(crate::inode_budget::DEFAULT_MARGIN),
         live_jobs,
-        live_jobs_cmd: optional_string(arguments, "live_jobs_cmd"),
+        live_jobs_cmd: None,
         ts: optional_string(arguments, "ts"),
     };
     let report = crate::inode_budget::run_stack_admit(&request).map_err(workflow_error)?;

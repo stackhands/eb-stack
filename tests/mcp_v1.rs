@@ -4295,3 +4295,36 @@ fn mcp_stack_oom_takes_easybuild_parallel_and_max_parallel() {
         "{message}"
     );
 }
+
+#[test]
+fn mcp_stack_admit_refuses_the_command_arguments() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let reservations = temp.path().join("reservations");
+    std::fs::create_dir(&reservations).expect("reservations");
+    let quota = temp.path().join("quota.json");
+    std::fs::write(&quota, r#"{"inodes_available": 1000000}"#).expect("quota");
+    let marker = temp.path().join("ran");
+    let command = format!("touch '{}'", marker.display());
+    for (id, name, instead) in [
+        (9101, "quota_cmd", "quota_json"),
+        (9102, "live_jobs_cmd", "live_jobs"),
+    ] {
+        let mut arguments = json!({
+            "footprint": 1,
+            "job": "j1",
+            "reservations": reservations,
+            "quota_json": quota,
+        });
+        arguments[name] = json!(command);
+        let message = mcp_error_text(id, "eb_stack_admit", arguments);
+        assert_eq!(
+            message,
+            format!("{name} is not available over MCP; pass {instead}")
+        );
+        assert!(!marker.exists(), "{name} ran a command");
+        assert!(
+            !reservations.join("j1.json").exists(),
+            "{name} wrote a reservation"
+        );
+    }
+}
