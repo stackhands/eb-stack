@@ -752,7 +752,7 @@ pub fn handle_message(message: &Value) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let result = call_tool(name, &arguments);
+            let result = call_tool_inside_roots(name, &arguments);
             Some(json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -1716,6 +1716,38 @@ fn tool_with_optional(
             "additionalProperties": true
         }
     })
+}
+
+/// Result key that lists the symbolic links a tool call did not follow.
+const LINKS_NOT_FOLLOWED: &str = "links_not_followed";
+
+/// Run a tool with the tree walks of this thread held to the workspace root
+/// and the read roots. A path argument is checked before the tool runs; a
+/// symbolic link below a directory argument is checked when a walk meets it
+/// ([`crate::workspace_fs::link_stays_in_roots`]). A link that leaves the
+/// roots is not followed, and the result says so: `links_not_followed` in a
+/// result, the same lines after the message of an error.
+fn call_tool_inside_roots(name: &str, arguments: &Value) -> Result<Value, String> {
+    let mut roots: Vec<PathBuf> = configured_workspace_root().into_iter().collect();
+    roots.extend(server_scope().read_roots);
+    let guard = crate::workspace_fs::TreeLinkGuard::enter(&roots);
+    let result = call_tool(name, arguments);
+    let refused = guard.refused();
+    if refused.is_empty() {
+        return result;
+    }
+    match result {
+        Ok(mut value) => {
+            if let Some(object) = value.as_object_mut() {
+                object.insert(LINKS_NOT_FOLLOWED.to_string(), json!(refused));
+            }
+            Ok(value)
+        }
+        Err(error) => Err(format!(
+            "{error}\nnot followed: {}",
+            refused.join("\nnot followed: ")
+        )),
+    }
 }
 
 fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {

@@ -12690,6 +12690,16 @@ written. An easystack entry is cut to its file name and looked up only
 under the `easyconfigs` directories of the call, so a path written in an
 easystack is never opened.
 
+A symbolic link below a directory argument is checked when the tool
+meets it. A tool that walks a tree (an `easyconfigs` directory, an
+easyblocks or module tree, a source tree, a bundle) follows a link whose
+target resolves inside the workspace root or a read root, the way
+EasyBuild trees use them, and leaves a link whose target lies outside:
+the file is not opened and the directory is not entered. The result of
+the call lists each such link under `links_not_followed`, with its
+target, and a tool error ends with the same lines after `not followed:`.
+The command line follows every link.
+
 A read root is a directory the operator names when starting the server.
 There is none by default, so a call reads only inside the workspace:
 

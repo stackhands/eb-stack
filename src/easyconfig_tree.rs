@@ -211,6 +211,9 @@ impl Tree {
                         continue;
                     };
                     for child in read.flatten() {
+                        if !crate::workspace_fs::link_stays_in_roots(&child.path()) {
+                            continue;
+                        }
                         let name = child.file_name().to_string_lossy().into_owned();
                         let child_rel = format!("{rel}{name}");
                         let Ok(kind) = child.file_type() else {
@@ -288,7 +291,9 @@ impl Tree {
                     children.sort_by_key(|entry| entry.file_name());
                     for child in children {
                         let name = child.file_name().to_string_lossy().into_owned();
-                        if name.starts_with('.') {
+                        if name.starts_with('.')
+                            || !crate::workspace_fs::link_stays_in_roots(&child.path())
+                        {
                             continue;
                         }
                         let rel = join(&prefix, &name);

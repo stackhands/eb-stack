@@ -746,6 +746,9 @@ fn collect_cargo_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), std::i
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
+            if !crate::workspace_fs::link_stays_in_roots(&path) {
+                continue;
+            }
             if path.is_dir() {
                 stack.push(path);
             } else if detect_foreign_format(&path) == Some(ForeignFormat::Cargo) {
@@ -804,6 +807,9 @@ fn collect_named_files(
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
+            if !crate::workspace_fs::link_stays_in_roots(&path) {
+                continue;
+            }
             if path.is_dir() {
                 stack.push(path);
             } else if let Some(name) = path.file_name().and_then(|value| value.to_str()) {

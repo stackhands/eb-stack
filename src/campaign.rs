@@ -1574,6 +1574,9 @@ fn discover_files(root: &Path, extension: &str) -> Result<Vec<PathBuf>, Campaign
         {
             let entry = entry.map_err(|error| CampaignError::Io(directory.clone(), error))?;
             let path = entry.path();
+            if !crate::workspace_fs::link_stays_in_roots(&path) {
+                continue;
+            }
             if path.is_dir() {
                 directories.push(path);
             } else if path.extension().and_then(|value| value.to_str()) == Some(extension) {
@@ -1790,6 +1793,9 @@ fn bundle_easyblocks(bundle: &Path) -> Vec<PathBuf> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            if !crate::workspace_fs::link_stays_in_roots(&path) {
+                continue;
+            }
             if path.is_dir() {
                 walk(&path, out);
             } else if path.extension().is_some_and(|extension| extension == "py") {

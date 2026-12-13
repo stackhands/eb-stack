@@ -289,6 +289,9 @@ pub fn overlay_candidates(
                     .map_err(|error| format!("{}: {error}", dir.display()))?;
                 for entry in entries.flatten() {
                     let path = entry.path();
+                    if !crate::workspace_fs::link_stays_in_roots(&path) {
+                        continue;
+                    }
                     if path.is_dir() {
                         if entry.file_name() != ".git" {
                             stack.push(path);
