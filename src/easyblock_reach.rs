@@ -473,6 +473,9 @@ fn collect_py(root: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
         .collect::<Result<Vec<_>, _>>()?;
     entries.sort();
     for path in entries {
+        if !crate::workspace_fs::link_stays_in_roots(&path) {
+            continue;
+        }
         if path.is_dir() {
             if path.file_name().is_some_and(|name| name == "__pycache__") {
                 continue;
@@ -839,6 +842,9 @@ fn collect_eb(root: &Path, files: &mut Vec<PathBuf>) -> Result<(), ReachError> {
         .collect::<Result<Vec<_>, _>>()?;
     entries.sort();
     for path in entries {
+        if !crate::workspace_fs::link_stays_in_roots(&path) {
+            continue;
+        }
         if path.is_dir() {
             collect_eb(&path, files)?;
         } else if path.extension().is_some_and(|ext| ext == "eb") {

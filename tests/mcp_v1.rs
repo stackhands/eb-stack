@@ -2507,6 +2507,76 @@ fn refusal(response: &serde_json::Value) -> String {
         .to_string()
 }
 
+/// A link below a directory argument is judged when a walk meets it: one
+/// that leaves the roots is not read and the result names it, one that
+/// stays inside a root is read.
+#[cfg(unix)]
+#[test]
+fn mcp_tree_walks_do_not_follow_a_link_out_of_the_roots() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let tree = workspace.join("tree");
+    let read_root = temp.path().join("read-root");
+    let outside = temp.path().join("outside");
+    for dir in [&tree, &read_root, &outside] {
+        std::fs::create_dir_all(dir).expect("dir");
+    }
+    std::fs::write(
+        read_root.join("Inner-1.0.eb"),
+        "name = 'Inner'\nversion = '1.0'\ntoolchain = SYSTEM\n",
+    )
+    .expect("inner");
+    std::fs::write(
+        outside.join("Leak-1.0.eb"),
+        "name = 'Leak'\nversion = '1.0'\ntoolchain = SYSTEM\ndescription = 'tree-link-secret'\n",
+    )
+    .expect("leak");
+    std::os::unix::fs::symlink(read_root.join("Inner-1.0.eb"), tree.join("Inner-1.0.eb"))
+        .expect("inner link");
+    std::os::unix::fs::symlink(outside.join("Leak-1.0.eb"), tree.join("Leak-1.0.eb"))
+        .expect("leak link");
+    let scope = eb_stack::mcp::ServerScope {
+        workspace: Some(workspace.clone()),
+        read_roots: vec![read_root.clone()],
+        target_configs: Vec::new(),
+    };
+
+    let leak = scoped_call(
+        &scope,
+        "eb_stack_order",
+        json!({"easyconfigs": [tree], "root": ["Leak"], "out": workspace.join("leak.txt")}),
+    );
+    let text = refusal(&leak);
+    assert!(
+        text.contains("not followed: ")
+            && text.contains("Leak-1.0.eb: symbolic link to ")
+            && text.contains("outside the workspace root and the read roots"),
+        "{text}"
+    );
+    assert!(!leak.to_string().contains("tree-link-secret"), "{leak}");
+    assert!(!workspace.join("leak.txt").exists(), "{leak}");
+
+    let inner = scoped_call(
+        &scope,
+        "eb_stack_order",
+        json!({"easyconfigs": [tree], "root": ["Inner"], "out": workspace.join("inner.txt")}),
+    );
+    assert_eq!(inner["result"]["isError"], false, "{inner}");
+    let body = &inner["result"]["structuredContent"];
+    let not_followed = body["links_not_followed"].as_array().expect("links");
+    assert_eq!(not_followed.len(), 1, "{body}");
+    assert!(
+        not_followed[0]
+            .as_str()
+            .unwrap_or("")
+            .contains("Leak-1.0.eb"),
+        "{body}"
+    );
+    let order = std::fs::read_to_string(workspace.join("inner.txt")).expect("order");
+    assert!(order.contains("Inner-1.0.eb"), "{order}");
+    assert!(!inner.to_string().contains("tree-link-secret"), "{inner}");
+}
+
 /// A path argument is judged where it resolves, symlinks included: a read
 /// stays in the workspace or a read root, a write stays in the workspace.
 #[cfg(unix)]

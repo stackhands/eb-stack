@@ -111,7 +111,7 @@ fn archives_in(software: &Path, module: &str) -> ArchiveFact {
             continue;
         }
         let path = entry.path();
-        if !path.is_dir() {
+        if !crate::workspace_fs::link_stays_in_roots(&path) || !path.is_dir() {
             continue;
         }
         let Ok(files) = std::fs::read_dir(&path) else {
