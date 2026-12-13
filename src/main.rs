@@ -104,7 +104,7 @@ enum Command {
     /// Serve each CLI workflow over stdio, including pr-overlap, rebuild-set,
     /// component-reach, and easyblock-reach.
     #[command(
-        after_long_help = "Examples:\n  eb-stack mcp --workspace .\n\nThe server reads JSON-RPC on stdin and writes it on stdout. --workspace sets EB_STACK_WORKSPACE for the recipe file tools. When it is omitted, an existing EB_STACK_WORKSPACE is kept; otherwise the server uses its current directory."
+        after_long_help = "Examples:\n  eb-stack mcp --workspace .\n\nThe server reads JSON-RPC on stdin and writes it on stdout. --workspace sets EB_STACK_WORKSPACE for the recipe file tools. When it is omitted, an existing EB_STACK_WORKSPACE is kept; otherwise the server uses its current directory. --config names a target configuration file for the target and campaign tools and sets EB_STACK_MCP_TARGET_CONFIGS; a tool call cannot name another one."
     )]
     Mcp {
         /// Workspace root for the recipe file tools.
@@ -113,6 +113,13 @@ enum Command {
         /// `EB_STACK_WORKSPACE` is kept; otherwise the server uses its current directory.
         #[arg(long)]
         workspace: Option<PathBuf>,
+        /// Target configuration file for the target and campaign tools; repeat
+        /// for layers.
+        ///
+        /// Sets `EB_STACK_MCP_TARGET_CONFIGS` for this process. A tool call
+        /// reads these files and cannot name another one.
+        #[arg(long = "config", value_name = "FILE")]
+        config: Vec<PathBuf>,
     },
     /// Which easyconfigs an easyblock or framework change reaches.
     #[command(
@@ -2749,9 +2756,14 @@ fn dispatch() -> Result<()> {
         Command::Campaign { command } => run_campaign(command),
         Command::Repro { command } => run_repro(command),
         Command::Ledger { command } => run_ledger(*command),
-        Command::Mcp { workspace } => {
+        Command::Mcp { workspace, config } => {
             if let Some(workspace) = workspace {
                 std::env::set_var("EB_STACK_WORKSPACE", &workspace);
+            }
+            if !config.is_empty() {
+                let joined = std::env::join_paths(&config)
+                    .context("--config: a path contains the list separator")?;
+                std::env::set_var(eb_stack::mcp::TARGET_CONFIGS_ENV, joined);
             }
             let stdin = std::io::stdin();
             let stdout = std::io::stdout();

@@ -50,6 +50,73 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Environment variable that lists the target configuration files of a
+/// server, separated the way `PATH` is (`:` on Unix). `eb-stack mcp --config`
+/// sets it before serving.
+pub const TARGET_CONFIGS_ENV: &str = "EB_STACK_MCP_TARGET_CONFIGS";
+
+/// What the operator who started a server lets its tool calls use.
+///
+/// The client that sends tool calls is not the operator, so nothing here is
+/// read from a tool call. `eb-stack mcp` fills it from its flags and
+/// environment once, before the first message; an embedding program passes
+/// one to [`handle_message_scoped`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerScope {
+    /// Target configuration files, in layer order. `eb_target_list`,
+    /// `eb_target_doctor` and `eb_campaign_run` read these and no other.
+    pub target_configs: Vec<PathBuf>,
+}
+
+impl ServerScope {
+    /// The scope the environment of this process states.
+    pub fn from_env() -> Self {
+        Self {
+            target_configs: env_paths(TARGET_CONFIGS_ENV),
+        }
+    }
+}
+
+/// The non-empty entries of a `PATH`-style environment variable.
+fn env_paths(name: &str) -> Vec<PathBuf> {
+    std::env::var_os(name)
+        .map(|value| {
+            std::env::split_paths(&value)
+                .filter(|path| !path.as_os_str().is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+thread_local! {
+    /// The scope of the message this thread is answering, when the caller
+    /// passed one to [`handle_message_scoped`].
+    static ACTIVE_SCOPE: std::cell::RefCell<Option<ServerScope>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The scope of the current tool call: the one passed to
+/// [`handle_message_scoped`], else the environment's.
+fn server_scope() -> ServerScope {
+    ACTIVE_SCOPE
+        .with(|active| active.borrow().clone())
+        .unwrap_or_else(ServerScope::from_env)
+}
+
+/// Answer one JSON-RPC message under `scope` instead of the scope the
+/// environment states. Several threads can each serve their own scope.
+pub fn handle_message_scoped(scope: &ServerScope, message: &Value) -> Option<Value> {
+    struct Restore(Option<ServerScope>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            ACTIVE_SCOPE.with(|active| *active.borrow_mut() = previous);
+        }
+    }
+    let _restore = Restore(ACTIVE_SCOPE.with(|active| active.borrow_mut().replace(scope.clone())));
+    handle_message(message)
+}
+
 /// Serve MCP over a line-delimited JSON-RPC stream until the reader ends.
 pub fn run_server<R: BufRead, W: Write>(reader: R, mut writer: W) -> std::io::Result<()> {
     for line in reader.lines() {
@@ -674,25 +741,27 @@ fn tool_catalog() -> Vec<Value> {
                 ("osv_cache", "string"),
             ],
         ),
-        tool(
+        tool_with_optional(
             "eb_target_list",
-            "Resolve and list layered public build-target TOML configuration.",
+            "Resolve and list the build targets of the target configuration files this server was started with (eb-stack mcp --config FILE, or EB_STACK_MCP_TARGET_CONFIGS). Omit configs; a path in it that is not one of those files is an error.",
+            &[],
             &[("configs", "array")],
         ),
-        tool(
+        tool_with_optional(
             "eb_target_doctor",
-            "Check target transport, executor, runtime, and EasyBuild command layers.",
-            &[("configs", "array"), ("target", "string")],
+            "Check target transport, executor, runtime, and EasyBuild command layers of one target from the target configuration files this server was started with. Omit configs; a path in it that is not one of those files is an error.",
+            &[("target", "string")],
+            &[("configs", "array")],
         ),
-        tool(
+        tool_with_optional(
             "eb_campaign_run",
-            "Start or resume a persisted build campaign on a named target. Runs only on a server started with EB_STACK_ALLOW_BUILD=1; without it the call is refused before anything is read or written. bundle and state are paths inside the workspace root. A bundle whose package.plan.json has a verification command is refused before anything builds unless the command's program is a bare name that the operator listed in EB_STACK_MCP_VERIFY_PROGRAMS (comma-separated) when starting the server; with that variable unset no verification program runs.",
+            "Start or resume a persisted build campaign on a named target of the target configuration files this server was started with (omit configs; a path in it that is not one of those files is an error). Runs only on a server started with EB_STACK_ALLOW_BUILD=1; without it the call is refused before anything is read or written. bundle and state are paths inside the workspace root. A bundle whose package.plan.json has a verification command is refused before anything builds unless the command's program is a bare name that the operator listed in EB_STACK_MCP_VERIFY_PROGRAMS (comma-separated) when starting the server; with that variable unset no verification program runs.",
             &[
                 ("bundle", "string"),
-                ("configs", "array"),
                 ("target", "string"),
                 ("state", "string"),
             ],
+            &[("configs", "array")],
         ),
         tool(
             "eb_campaign_status",
@@ -4689,8 +4758,35 @@ fn campaign_finding_resolve(arguments: &Value) -> Result<Value, String> {
     serde_json::to_value(state).map_err(|error| error.to_string())
 }
 
+/// The targets of the configuration files this server was started with.
+///
+/// A target configuration names the programs a target runs (its transport,
+/// runtime and EasyBuild commands), so a tool call does not supply one. The
+/// `configs` argument may repeat start-time files; any other path is an
+/// error, and the full start-time list is what loads.
 fn load_targets(arguments: &Value) -> Result<Vec<BuildTarget>, String> {
-    let layers = path_array(arguments, "configs")?
+    let configured = server_scope().target_configs;
+    if configured.is_empty() {
+        return Err(format!(
+            "this server was started without a target configuration; the operator names the files with `eb-stack mcp --config FILE` or {TARGET_CONFIGS_ENV}, and a tool call cannot add one"
+        ));
+    }
+    let canonical = configured
+        .iter()
+        .map(|path| {
+            path.canonicalize()
+                .map_err(|error| format!("target configuration {}: {error}", path.display()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for requested in string_array(arguments, "configs")? {
+        let found = Path::new(&requested).canonicalize().ok();
+        if !found.is_some_and(|found| canonical.contains(&found)) {
+            return Err(format!(
+                "argument configs: {requested} is not a target configuration this server was started with; the operator names the files with `eb-stack mcp --config FILE` or {TARGET_CONFIGS_ENV}, and a tool call cannot add one. Omit configs to use the server's"
+            ));
+        }
+    }
+    let layers = configured
         .iter()
         .map(|path| TargetConfigLayer::from_path(path).map_err(|error| error.to_string()))
         .collect::<Result<Vec<_>, _>>()?;

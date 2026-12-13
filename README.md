@@ -413,6 +413,9 @@ changed Python from a local clone (`refs/pull/N/head` for a pull request).
 for `pr-overlap`, `rebuild-set`, `component-reach`, and `easyblock-reach`.
 `eb-stack mcp --workspace ROOT` (or `EB_STACK_WORKSPACE`) is the root for the
 recipe file tools.
+`--config FILE` (or `EB_STACK_MCP_TARGET_CONFIGS`) names the target
+configuration the target and campaign tools read; a tool call cannot name
+another one.
 
 - `eb_package_inspect`, `eb_package_plan`, `eb_package_bump`,
   `eb_package_latest`;

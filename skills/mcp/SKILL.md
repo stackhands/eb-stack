@@ -81,6 +81,8 @@ Bump does not: it requires `toolchain`, or both `toolchain_name` and `toolchain_
 `eb_stack_sbom` takes `lock` and optional `out`, `backport_list`, `cve`, `osv_cache`, and `reachability`.
 `eb_pr_overlap` takes `pr` as an array of paths and `easyconfigs` as an array of directories.
 
+`eb_target_list`, `eb_target_doctor`, and `eb_campaign_run` read the target configuration files the server was started with (`eb-stack mcp --config FILE`, repeatable, or `EB_STACK_MCP_TARGET_CONFIGS`). Leave `configs` out of the call; a path in it that is not one of those files is a tool error.
+
 `eb_build_test`, `eb_easyblock_dry_run`, and `eb_campaign_run` run only when the server was started with `EB_STACK_ALLOW_BUILD=1`; without it each is a tool error that names the variable.
 
 # Registry manifest and client configuration

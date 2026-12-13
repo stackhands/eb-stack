@@ -34,7 +34,32 @@ impl McpClient {
         Self::spawn_command(workspace, env, true)
     }
 
+    /// A server started with `args` after `mcp --workspace <workspace>`.
+    fn spawn_with_args(workspace: &Path, args: &[&str]) -> Self {
+        Self::spawn_full(workspace, args, &[], false)
+    }
+
+    /// A server with no target configuration, whatever the test's own
+    /// environment carries.
+    fn spawn_without_target_configs(workspace: &Path) -> Self {
+        Self::spawn_full(
+            workspace,
+            &[],
+            &[("EB_STACK_MCP_TARGET_CONFIGS", "")],
+            false,
+        )
+    }
+
     fn spawn_command(workspace: &Path, env: &[(&str, &str)], drop_build_switch: bool) -> Self {
+        Self::spawn_full(workspace, &[], env, drop_build_switch)
+    }
+
+    fn spawn_full(
+        workspace: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+        drop_build_switch: bool,
+    ) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_eb-stack"));
         if drop_build_switch {
             command.env_remove("EB_STACK_ALLOW_BUILD");
@@ -42,6 +67,7 @@ impl McpClient {
         let mut child = command
             .args(["mcp", "--workspace"])
             .arg(workspace)
+            .args(args)
             .env_remove("EASYBUILD_FILTER_DEPS")
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
@@ -735,7 +761,13 @@ tmp_root = "/tmp"
     let cli_body: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("cli state json");
 
-    let mut client = McpClient::spawn_with_env(temp.path(), &[("EB_STACK_ALLOW_BUILD", "1")]);
+    let mut client = McpClient::spawn_with_env(
+        temp.path(),
+        &[
+            ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_TARGET_CONFIGS", config.to_str().unwrap()),
+        ],
+    );
     client.handshake();
     let response = client.call(
         "eb_campaign_run",
@@ -831,10 +863,15 @@ fn mcp_stdio_campaign_run_refuses_an_unlisted_verification_program() {
     let script = format!("touch '{}'", marker.display());
     let (bundle, config) = verification_bundle(temp.path(), "sh", &["-c", script.as_str()]);
     let state = temp.path().join("campaign.json");
+    let targets = config.to_str().unwrap();
     let environments: [&[(&str, &str)]; 2] = [
-        &[("EB_STACK_ALLOW_BUILD", "1")],
         &[
             ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_TARGET_CONFIGS", targets),
+        ],
+        &[
+            ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_TARGET_CONFIGS", targets),
             ("EB_STACK_MCP_VERIFY_PROGRAMS", "true, eb"),
         ],
     ];
@@ -872,6 +909,7 @@ fn mcp_stdio_campaign_run_refuses_a_verification_program_that_is_a_path() {
         temp.path(),
         &[
             ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_TARGET_CONFIGS", config.to_str().unwrap()),
             ("EB_STACK_MCP_VERIFY_PROGRAMS", "/bin/true"),
         ],
     );
@@ -890,6 +928,80 @@ fn mcp_stdio_campaign_run_refuses_a_verification_program_that_is_a_path() {
         response.to_string().contains("not a bare program name"),
         "{response}"
     );
+}
+
+/// The target configuration is the operator's: `--config` at start is what
+/// the target tools read, and a file a tool call names is refused, whether
+/// the server has a configuration or not.
+#[test]
+fn mcp_stdio_target_tools_read_only_the_start_time_configuration() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (_, config) = verification_bundle(temp.path(), "true", &[]);
+    let written = temp.path().join("written.toml");
+    std::fs::write(
+        &written,
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .replace("command = \"true\"", "command = \"sh\"")
+            .replace("test-builder", "written-builder"),
+    )
+    .unwrap();
+
+    let mut client =
+        McpClient::spawn_with_args(temp.path(), &["--config", config.to_str().unwrap()]);
+    client.handshake();
+    let listed = client.call("eb_target_list", json!({}));
+    assert_eq!(listed["result"]["isError"], false, "{listed}");
+    assert_eq!(
+        listed["result"]["structuredContent"][0]["name"], "test-builder",
+        "{listed}"
+    );
+    let repeated = client.call("eb_target_list", json!({"configs": [config]}));
+    assert_eq!(repeated["result"]["isError"], false, "{repeated}");
+    assert_eq!(
+        repeated["result"]["structuredContent"],
+        listed["result"]["structuredContent"]
+    );
+    for (tool, arguments) in [
+        ("eb_target_list", json!({"configs": [written]})),
+        ("eb_target_list", json!({"configs": [config, written]})),
+        (
+            "eb_target_doctor",
+            json!({"configs": [written], "target": "written-builder"}),
+        ),
+    ] {
+        let response = client.call(tool, arguments);
+        assert_eq!(response["result"]["isError"], true, "{tool}: {response}");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("error text");
+        assert!(
+            text.starts_with("argument configs: ") && text.contains("written.toml"),
+            "{text}"
+        );
+        assert!(text.contains("EB_STACK_MCP_TARGET_CONFIGS"), "{text}");
+    }
+    let doctor = client.call("eb_target_doctor", json!({"target": "written-builder"}));
+    assert_eq!(doctor["result"]["isError"], true, "{doctor}");
+    assert!(
+        doctor
+            .to_string()
+            .contains("written-builder is not configured"),
+        "{doctor}"
+    );
+
+    let mut bare = McpClient::spawn_without_target_configs(temp.path());
+    bare.handshake();
+    for arguments in [json!({}), json!({"configs": [config]})] {
+        let response = bare.call("eb_target_list", arguments);
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(
+            response
+                .to_string()
+                .contains("started without a target configuration"),
+            "{response}"
+        );
+    }
 }
 
 /// Without the build switch the campaign does not start, even when the
@@ -936,6 +1048,7 @@ fn mcp_stdio_campaign_run_runs_a_listed_verification_program() {
         temp.path(),
         &[
             ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_TARGET_CONFIGS", config.to_str().unwrap()),
             ("EB_STACK_MCP_VERIFY_PROGRAMS", "true"),
         ],
     );
@@ -968,6 +1081,7 @@ fn mcp_stdio_campaign_run_keeps_bundle_and_state_inside_the_workspace() {
         &workspace,
         &[
             ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_TARGET_CONFIGS", config.to_str().unwrap()),
             ("EB_STACK_MCP_VERIFY_PROGRAMS", "true"),
         ],
     );

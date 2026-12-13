@@ -506,18 +506,25 @@ tmp_root = "/tmp"
 "#,
     )
     .expect("config");
-    let response = handle_message(&json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": "eb_target_doctor",
-            "arguments": {
-                "configs": [config],
-                "target": "local-doctor"
+    // The operator names the target configuration when starting the server.
+    let scope = eb_stack::mcp::ServerScope {
+        target_configs: vec![config.clone()],
+    };
+    let response = eb_stack::mcp::handle_message_scoped(
+        &scope,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "eb_target_doctor",
+                "arguments": {
+                    "configs": [config],
+                    "target": "local-doctor"
+                }
             }
-        }
-    }))
+        }),
+    )
     .expect("doctor response");
     assert_eq!(response["result"]["isError"], false, "{response}");
     let body = response["result"]["structuredContent"].clone();

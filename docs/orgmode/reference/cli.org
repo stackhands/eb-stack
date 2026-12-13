@@ -81,7 +81,7 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~ledger ingest-bot~ | Ingest an EESSI bot build tarball or directory into canonical ~install~ records |
 | ~ledger ingest-closure~ | Record a closure archive from its ~eb-local closure export --json~ receipt and write its inclusion proof |
 | ~ledger move~ | Record a module migration to a CVMFS repository with verified ~moved_from~ / ~moved_to~ links |
-| ~mcp [--workspace]~ | Serve each CLI workflow over stdio, including ~pr-overlap~, ~rebuild-set~, ~component-reach~, and ~easyblock-reach~, with recipe file tools rooted at ~--workspace~ |
+| ~mcp [--workspace] [--config]~ | Serve each CLI workflow over stdio, including ~pr-overlap~, ~rebuild-set~, ~component-reach~, and ~easyblock-reach~, with recipe file tools rooted at ~--workspace~ |
 | ~easyblock-reach~ | Report easyconfigs and installed modules reached by an easyblock or framework change |
 
 * Package commands
@@ -2596,12 +2596,19 @@ from the clone (~--repo~, or the first ~--easyblocks~ path). The report is
 * MCP
 
 #+begin_src bash
-eb-stack mcp [--workspace ROOT]
+eb-stack mcp [--workspace ROOT] [--config FILE]...
 #+end_src
 
 ~--workspace~ sets ~EB_STACK_WORKSPACE~ for the recipe file tools. When it is
 omitted, an existing ~EB_STACK_WORKSPACE~ is kept, and otherwise the server's
 current directory is the root.
+
+~--config~ names a target configuration file for ~eb_target_list~,
+~eb_target_doctor~ and ~eb_campaign_run~; repeat it for layers. It sets
+~EB_STACK_MCP_TARGET_CONFIGS~, a list separated the way ~PATH~ is. When it
+is omitted, an existing ~EB_STACK_MCP_TARGET_CONFIGS~ is kept. A tool call
+reads these files and cannot name another one; see
+[[file:mcp.org][the MCP reference]].
 
 The stdio server exposes one MCP tool for each of these CLI workflows,
 plus sandboxed recipe and easyblock tools:

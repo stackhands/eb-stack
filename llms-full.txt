@@ -9580,7 +9580,7 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `ledger ingest-bot` | Ingest an EESSI bot build tarball or directory into canonical `install` records |
 | `ledger ingest-closure` | Record a closure archive from its `eb-local closure export --json` receipt and write its inclusion proof |
 | `ledger move` | Record a module migration to a CVMFS repository with verified `moved_from` / `moved_to` links |
-| `mcp [--workspace]` | Serve each CLI workflow over stdio, including `pr-overlap`, `rebuild-set`, `component-reach`, and `easyblock-reach`, with recipe file tools rooted at `--workspace` |
+| `mcp [--workspace] [--config]` | Serve each CLI workflow over stdio, including `pr-overlap`, `rebuild-set`, `component-reach`, and `easyblock-reach`, with recipe file tools rooted at `--workspace` |
 | `easyblock-reach` | Report easyconfigs and installed modules reached by an easyblock or framework change |
 
 # Package commands
@@ -12094,12 +12094,19 @@ from the clone (`--repo`, or the first `--easyblocks` path). The report is
 # MCP
 
 ```bash
-eb-stack mcp [--workspace ROOT]
+eb-stack mcp [--workspace ROOT] [--config FILE]...
 ```
 
 `--workspace` sets `EB_STACK_WORKSPACE` for the recipe file tools. When it is
 omitted, an existing `EB_STACK_WORKSPACE` is kept, and otherwise the server's
 current directory is the root.
+
+`--config` names a target configuration file for `eb_target_list`,
+`eb_target_doctor` and `eb_campaign_run`; repeat it for layers. It sets
+`EB_STACK_MCP_TARGET_CONFIGS`, a list separated the way `PATH` is. When it
+is omitted, an existing `EB_STACK_MCP_TARGET_CONFIGS` is kept. A tool call
+reads these files and cannot name another one; see
+[the MCP reference](https://eb-stack.rgoswami.me/mcp.html.md).
 
 The stdio server exposes one MCP tool for each of these CLI workflows,
 plus sandboxed recipe and easyblock tools:
@@ -12647,6 +12654,28 @@ instead, `quota_json` or `live_jobs`, and it runs nothing and writes no
 reservation. The two names stay in the tool schema, which lists every
 flag of `stack admit`.
 
+## Target configuration
+
+A target configuration names programs: the transport, the runtime and
+the EasyBuild command of each target. `eb_target_doctor` and
+`eb_campaign_run` start them, so the files are fixed when the server
+starts and a tool call does not supply one:
+
+```bash
+eb-stack mcp --workspace . --config site/targets.toml --config site/local.toml
+EB_STACK_MCP_TARGET_CONFIGS=site/targets.toml:site/local.toml eb-stack mcp --workspace .
+```
+
+`--config` repeats for layers, in order, and sets
+`EB_STACK_MCP_TARGET_CONFIGS` for the process; the variable is a list
+separated the way `PATH` is. `eb_target_list`, `eb_target_doctor` and
+`eb_campaign_run` load every start-time file, whatever the call says.
+`configs` stays in the three schemas as an optional argument. A call may
+leave it out, or repeat start-time files in it; a path that is not one
+of them, compared after symlinks are resolved, is a tool error that
+starts with `argument configs:`. On a server started without a target
+configuration the three tools are tool errors that say so.
+
 ## The build switch
 
 Three tools start EasyBuild or a verification program, and each one is a
@@ -12680,7 +12709,7 @@ the recipe to check it; `check_contrib.ran` is false and
 `eb_target_doctor` starts the transport, executor, runtime and EasyBuild
 commands of a target with a fixed probe argument (`true`, `--version`
 or `--help`). It runs without the switch; the commands come from the
-target configuration, not from the call.
+start-time target configuration, not from the call.
 
 ## Campaign paths and verification programs
 

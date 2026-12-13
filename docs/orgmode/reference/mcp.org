@@ -188,6 +188,28 @@ instead, ~quota_json~ or ~live_jobs~, and it runs nothing and writes no
 reservation. The two names stay in the tool schema, which lists every
 flag of ~stack admit~.
 
+** Target configuration
+
+A target configuration names programs: the transport, the runtime and
+the EasyBuild command of each target. ~eb_target_doctor~ and
+~eb_campaign_run~ start them, so the files are fixed when the server
+starts and a tool call does not supply one:
+
+#+begin_src bash
+eb-stack mcp --workspace . --config site/targets.toml --config site/local.toml
+EB_STACK_MCP_TARGET_CONFIGS=site/targets.toml:site/local.toml eb-stack mcp --workspace .
+#+end_src
+
+~--config~ repeats for layers, in order, and sets
+~EB_STACK_MCP_TARGET_CONFIGS~ for the process; the variable is a list
+separated the way ~PATH~ is. ~eb_target_list~, ~eb_target_doctor~ and
+~eb_campaign_run~ load every start-time file, whatever the call says.
+~configs~ stays in the three schemas as an optional argument. A call may
+leave it out, or repeat start-time files in it; a path that is not one
+of them, compared after symlinks are resolved, is a tool error that
+starts with ~argument configs:~. On a server started without a target
+configuration the three tools are tool errors that say so.
+
 ** The build switch
 
 Three tools start EasyBuild or a verification program, and each one is a
@@ -221,7 +243,7 @@ the recipe to check it; ~check_contrib.ran~ is false and
 ~eb_target_doctor~ starts the transport, executor, runtime and EasyBuild
 commands of a target with a fixed probe argument (~true~, ~--version~
 or ~--help~). It runs without the switch; the commands come from the
-target configuration, not from the call.
+start-time target configuration, not from the call.
 
 ** Campaign paths and verification programs
 
