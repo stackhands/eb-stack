@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.15.2 - 2026-12-13
+
+### Fixed
+
+- An MCP tool that walks a directory argument does not follow a symbolic link whose target lies outside the workspace root and the read roots: the file is not opened, the directory is not entered, and the result lists the link under `links_not_followed` (a tool error ends with the same lines). A link that stays inside the roots is followed. `workspace_fs::TreeLinkGuard` and `workspace_fs::link_stays_in_roots` are the shared check, and the command line, which holds no guard, follows every link.
+
+
 ## 0.15.1 - 2026-12-13
 
 ### Changed
