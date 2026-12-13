@@ -2005,7 +2005,7 @@ fn mcp_toolchain_and_stack_policy_match_the_cli_names() {
         "method": "tools/call",
         "params": {
             "name": "eb_package_inspect",
-            "arguments": {"source": "recipe.yaml", "out_dir": "bundle", "toolchain": "foss"}
+            "arguments": {"source": "recipe.yaml", "out_dir": std::env::temp_dir().join("bundle"), "toolchain": "foss"}
         }
     }))
     .expect("inspect");

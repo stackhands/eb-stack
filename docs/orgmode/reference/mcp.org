@@ -207,8 +207,8 @@ A read root is a directory the operator names when starting the server.
 There is none by default, so a call reads only inside the workspace:
 
 #+begin_src bash
-eb-stack mcp --workspace work --read-root /path/to/easyconfigs --read-root /path/to/modules
-EB_STACK_MCP_READ_ROOTS=/path/to/easyconfigs:/path/to/modules eb-stack mcp --workspace work
+eb-stack mcp --workspace /tmp/eb-work --read-root examples/stacks --read-root fixtures/foreign_ingest
+EB_STACK_MCP_READ_ROOTS=examples/stacks:fixtures/foreign_ingest eb-stack mcp --workspace /tmp/eb-work
 #+end_src
 
 ~--read-root~ repeats and adds to ~EB_STACK_MCP_READ_ROOTS~, a list
@@ -317,8 +317,8 @@ the EasyBuild command of each target. ~eb_target_doctor~ and
 starts and a tool call does not supply one:
 
 #+begin_src bash
-eb-stack mcp --workspace . --config site/targets.toml --config site/local.toml
-EB_STACK_MCP_TARGET_CONFIGS=site/targets.toml:site/local.toml eb-stack mcp --workspace .
+eb-stack mcp --workspace . --config examples/targets/base.toml --config examples/targets/local-podman.toml
+EB_STACK_MCP_TARGET_CONFIGS=examples/targets/base.toml:examples/targets/local-podman.toml eb-stack mcp --workspace .
 #+end_src
 
 ~--config~ repeats for layers, in order, and sets
