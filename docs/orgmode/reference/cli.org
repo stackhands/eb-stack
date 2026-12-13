@@ -81,7 +81,7 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~ledger ingest-bot~ | Ingest an EESSI bot build tarball or directory into canonical ~install~ records |
 | ~ledger ingest-closure~ | Record a closure archive from its ~eb-local closure export --json~ receipt and write its inclusion proof |
 | ~ledger move~ | Record a module migration to a CVMFS repository with verified ~moved_from~ / ~moved_to~ links |
-| ~mcp [--workspace]~ | Serve each CLI workflow over stdio, including ~pr-overlap~, ~rebuild-set~, ~component-reach~, and ~easyblock-reach~, with recipe file tools rooted at ~--workspace~ |
+| ~mcp [--workspace] [--read-root] [--config]~ | Serve each CLI workflow over stdio, including ~pr-overlap~, ~rebuild-set~, ~component-reach~, and ~easyblock-reach~, with recipe file tools rooted at ~--workspace~ |
 | ~easyblock-reach~ | Report easyconfigs and installed modules reached by an easyblock or framework change |
 
 * Package commands
@@ -2596,12 +2596,24 @@ from the clone (~--repo~, or the first ~--easyblocks~ path). The report is
 * MCP
 
 #+begin_src bash
-eb-stack mcp [--workspace ROOT]
+eb-stack mcp [--workspace ROOT] [--read-root DIR]... [--config FILE]...
 #+end_src
 
 ~--workspace~ sets ~EB_STACK_WORKSPACE~ for the recipe file tools. When it is
 omitted, an existing ~EB_STACK_WORKSPACE~ is kept, and otherwise the server's
 current directory is the root.
+
+~--read-root~ names a directory a tool call may read besides the workspace;
+repeat it for more. It adds to ~EB_STACK_MCP_READ_ROOTS~, a list separated
+the way ~PATH~ is. Without a read root a tool call reads only inside the
+workspace, and it writes only inside the workspace in every case.
+
+~--config~ names a target configuration file for ~eb_target_list~,
+~eb_target_doctor~ and ~eb_campaign_run~; repeat it for layers. It sets
+~EB_STACK_MCP_TARGET_CONFIGS~, a list separated the way ~PATH~ is. When it
+is omitted, an existing ~EB_STACK_MCP_TARGET_CONFIGS~ is kept. A tool call
+reads these files and cannot name another one; see
+[[file:mcp.org][the MCP reference]].
 
 The stdio server exposes one MCP tool for each of these CLI workflows,
 plus sandboxed recipe and easyblock tools:
@@ -2614,7 +2626,8 @@ plus sandboxed recipe and easyblock tools:
 - ~eb_recipe_easyblock~, ~eb_recipe_templates~, ~eb_recipe_hierarchy~;
 - ~eb_recipe_check~, ~eb_recipe_lint~, ~eb_recipe_format~;
 - ~eb_module_lint~, ~eb_easyblock_dry_run~, ~eb_build_log~, ~eb_build_test~
-  (easyblocks; ~eb_build_test~ only with ~EB_STACK_ALLOW_BUILD=1~);
+  (easyblocks; ~eb_easyblock_dry_run~ and ~eb_build_test~ only with
+  ~EB_STACK_ALLOW_BUILD=1~);
 - ~eb_stack_solve~, ~eb_stack_sbom~, ~eb_stack_order~,
   ~eb_stack_easystack~, ~eb_stack_gap~, ~eb_stack_provided~,
   ~eb_stack_buildenv~, ~eb_stack_shadow~, ~eb_stack_batch~,

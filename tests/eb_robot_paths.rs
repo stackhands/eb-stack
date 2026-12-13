@@ -27,7 +27,8 @@ fn dry_run(arguments: serde_json::Value) -> serde_json::Value {
     .expect("tool response")
 }
 
-/// The tests set `EB_STACK_EB` and `EB_STACK_WORKSPACE` for the process.
+/// The tests set `EB_STACK_EB`, `EB_STACK_WORKSPACE` and the build switch
+/// `EB_STACK_ALLOW_BUILD` for the process.
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
@@ -53,6 +54,7 @@ fn a_dry_run_searches_its_robot_paths_then_the_configured_ones() {
     );
     std::env::set_var("EB_STACK_EB", &fake);
     std::env::set_var("EB_STACK_WORKSPACE", &workspace);
+    std::env::set_var("EB_STACK_ALLOW_BUILD", "1");
 
     let with_robot =
         dry_run(json!({"recipe": "demo.eb", "easyblocks": ["mod.py"], "robot": ["robot"]}));
@@ -62,6 +64,7 @@ fn a_dry_run_searches_its_robot_paths_then_the_configured_ones() {
     let logged_without = std::fs::read_to_string(&calls).expect("calls");
     std::env::remove_var("EB_STACK_EB");
     std::env::remove_var("EB_STACK_WORKSPACE");
+    std::env::remove_var("EB_STACK_ALLOW_BUILD");
 
     assert_eq!(with_robot["result"]["isError"], false, "{with_robot}");
     let lines: Vec<&str> = logged.lines().collect();
@@ -105,12 +108,14 @@ fn workspace(probe: &str, run: &str) -> (tempfile::TempDir, std::path::PathBuf) 
     );
     std::env::set_var("EB_STACK_EB", &fake);
     std::env::set_var("EB_STACK_WORKSPACE", &workspace);
+    std::env::set_var("EB_STACK_ALLOW_BUILD", "1");
     (temp, workspace)
 }
 
 fn reset() {
     std::env::remove_var("EB_STACK_EB");
     std::env::remove_var("EB_STACK_WORKSPACE");
+    std::env::remove_var("EB_STACK_ALLOW_BUILD");
 }
 
 fn child_gone(path: &Path) -> bool {

@@ -519,21 +519,24 @@ fn open_runner_rejects_a_base_ref_before_any_request() {
 fn mcp_open_rejects_a_repo_before_writing() {
     let temp = tempfile::tempdir().unwrap();
     let out = temp.path().join("out");
-    let response = eb_stack::mcp::handle_message(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "eb_pr_overlap",
-            "arguments": {
-                "kind": "easyconfigs",
-                "open": "nope",
-                "easyconfigs": [easyconfigs_tree()],
-                "generated_at": "2026-10-24T00:00:00Z",
-                "out_dir": out,
+    let response = eb_stack::mcp::handle_message_scoped(
+        &mcp_scope(),
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "eb_pr_overlap",
+                "arguments": {
+                    "kind": "easyconfigs",
+                    "open": "nope",
+                    "easyconfigs": [easyconfigs_tree()],
+                    "generated_at": "2026-10-24T00:00:00Z",
+                    "out_dir": out,
+                }
             }
-        }
-    }))
+        }),
+    )
     .expect("rpc");
     assert_eq!(response["result"]["isError"], true, "{response}");
     let text = response["result"]["content"][0]["text"]
@@ -803,4 +806,15 @@ fn software_layer_reader_keeps_easystack_text_and_skips_other_prs() {
     assert_eq!(prs[0].easystacks[0].base.as_deref(), Some(base_text));
     assert_eq!(prs[0].easystacks[0].head.as_deref(), Some(head_text));
     assert!(prs[0].easyconfigs.is_empty());
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
 }

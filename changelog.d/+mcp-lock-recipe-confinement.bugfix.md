@@ -1,0 +1,1 @@
+`eb_stack_sbom` checks the recipe at each `easyconfig_path` of the lock the way it checks a path argument, before it opens one: a lock that names a recipe outside the workspace root and the read roots is a tool error that names the package, and no SBOM is written. `stack sbom` on the command line is unchanged.

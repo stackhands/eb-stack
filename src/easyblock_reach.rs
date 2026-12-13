@@ -960,6 +960,8 @@ pub fn diff_sources(request: &DiffRequest) -> Result<Vec<(PathBuf, String)>, Rea
             &request.repo,
             &[
                 "fetch",
+                "--upload-pack=git-upload-pack",
+                "--no-recurse-submodules",
                 &request.remote,
                 &format!("{fetch_ref}:{fetch_ref}"),
             ],
@@ -979,12 +981,29 @@ pub fn diff_sources(request: &DiffRequest) -> Result<Vec<(PathBuf, String)>, Rea
     let (left, right) = split_range(&spec)?;
     let names = git(
         &request.repo,
-        &["diff", "--name-only", "--diff-filter=ACMRD", &spec],
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-only",
+            "--diff-filter=ACMRD",
+            &spec,
+        ],
     )?;
     let mut out = Vec::new();
     for name in names.lines().filter(|line| line.ends_with(".py")) {
-        let source = git(&request.repo, &["show", &format!("{right}:{name}")])
-            .or_else(|_| git(&request.repo, &["show", &format!("{left}:{name}")]))?;
+        let show = |side: &str| {
+            git(
+                &request.repo,
+                &[
+                    "show",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    &format!("{side}:{name}"),
+                ],
+            )
+        };
+        let source = show(right).or_else(|_| show(left))?;
         out.push((request.repo.join(name), source));
     }
     Ok(out)
@@ -999,9 +1018,7 @@ fn split_range(spec: &str) -> Result<(&str, &str), ReachError> {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, ReachError> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let output = crate::git_cmd::git(Some(repo))
         .args(args)
         .output()
         .map_err(|error| ReachError::Message(format!("git: {error}")))?;
@@ -1627,5 +1644,62 @@ mod tests {
         })
         .unwrap();
         assert!(deleted[0].1.contains("class CMakeMake"));
+    }
+
+    #[test]
+    fn a_pull_request_fetch_runs_no_program_the_repository_names() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        let repo = repo.as_path();
+        git_ok(repo, &["init", "-b", "develop"]);
+        let rel = "easybuild/easyblocks/generic/cmakemake.py";
+        write(repo, rel, "class CMakeMake:\n    pass\n");
+        git_ok(repo, &["add", rel]);
+        git_ok(repo, &["commit", "-m", "base"]);
+        write(
+            repo,
+            rel,
+            "class CMakeMake:\n    pass\nclass EB_X(CMakeMake):\n    pass\n",
+        );
+        git_ok(repo, &["add", rel]);
+        git_ok(repo, &["commit", "-m", "head"]);
+        git_ok(repo, &["update-ref", "refs/pull/7/head", "HEAD"]);
+        git_ok(repo, &["reset", "--hard", "HEAD~1"]);
+
+        let marker = root.path().join("marker");
+        let script = root.path().join("run.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script_text = script.display().to_string();
+        let here = repo.display().to_string();
+        git_ok(repo, &["config", "core.sshCommand", &script_text]);
+        git_ok(repo, &["config", "core.fsmonitor", &script_text]);
+        git_ok(repo, &["config", "diff.external", &script_text]);
+        git_ok(repo, &["config", "remote.other.url", &here]);
+        git_ok(repo, &["config", "remote.other.uploadpack", &script_text]);
+        let hook = repo.join(".git/hooks/reference-transaction");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::copy(&script, &hook).unwrap();
+        let _ = std::fs::remove_file(&marker);
+
+        let from_pr = diff_sources(&DiffRequest {
+            repo: repo.to_path_buf(),
+            range: None,
+            pr: Some(7),
+            remote: "other".into(),
+            base: "develop".into(),
+        })
+        .unwrap();
+        assert!(from_pr[0].1.contains("EB_X"));
+        assert!(
+            !marker.exists(),
+            "the fetch, the diff or the show ran a program from the repository configuration"
+        );
     }
 }

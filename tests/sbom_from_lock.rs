@@ -152,7 +152,10 @@ fn relative_easyconfig_paths_resolve_beside_the_lock_from_another_directory() {
     });
     let mut child = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
         .current_dir(elsewhere.path())
-        .arg("mcp")
+        // The lock and its recipes are outside the server's workspace, which
+        // is its current directory, so the operator names their directory.
+        .args(["mcp", "--read-root"])
+        .arg(lock.parent().expect("lock directory"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

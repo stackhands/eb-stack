@@ -585,26 +585,29 @@ fn the_mcp_tool_takes_the_same_sources_options() {
     std::fs::write(&installed, "").unwrap();
     let modules = f.root.join("modules/all");
     std::fs::create_dir_all(&modules).unwrap();
-    let response = eb_stack::mcp::handle_message(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "eb_stack_shard",
-            "arguments": {
-                "build_list": f.root.join("build.list").to_str().unwrap(),
-                "easyconfigs": [f.robot.to_str().unwrap()],
-                "easyconfigs_repo": f.bare.to_str().unwrap(),
-                "materialize": true,
-                "build_robot_path": [f.robot.to_str().unwrap()],
-                "installed": [installed.to_str().unwrap()],
-                "installed_modules_dir": [modules.to_str().unwrap()],
-                "shards": 4,
-                "generated_at": "2026-11-07T00:00:00Z",
-                "out_dir": mcp.to_str().unwrap(),
+    let response = eb_stack::mcp::handle_message_scoped(
+        &mcp_scope(),
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "eb_stack_shard",
+                "arguments": {
+                    "build_list": f.root.join("build.list").to_str().unwrap(),
+                    "easyconfigs": [f.robot.to_str().unwrap()],
+                    "easyconfigs_repo": f.bare.to_str().unwrap(),
+                    "materialize": true,
+                    "build_robot_path": [f.robot.to_str().unwrap()],
+                    "installed": [installed.to_str().unwrap()],
+                    "installed_modules_dir": [modules.to_str().unwrap()],
+                    "shards": 4,
+                    "generated_at": "2026-11-07T00:00:00Z",
+                    "out_dir": mcp.to_str().unwrap(),
+                }
             }
-        }
-    }))
+        }),
+    )
     .expect("response");
     assert_eq!(response["result"]["isError"], false, "{response}");
     assert_eq!(listing(&cli), listing(&mcp));
@@ -695,4 +698,15 @@ fn a_named_root_with_the_robot_paths_bytes_still_runs_from_the_commit_copy() {
         )
     );
     assert!(abs.join("Plain-1.0-GCCcore-15.2.0.eb").is_file());
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
 }

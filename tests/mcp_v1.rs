@@ -1,10 +1,52 @@
-use eb_stack::mcp::handle_message;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 static WORKSPACE_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
+}
+
+thread_local! {
+    /// True while the test on this thread serves from the process environment.
+    static SERVE_FROM_ENVIRONMENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct ServedFromEnvironment;
+
+impl Drop for ServedFromEnvironment {
+    fn drop(&mut self) {
+        SERVE_FROM_ENVIRONMENT.with(|flag| flag.set(false));
+    }
+}
+
+/// For a test that sets `EB_STACK_WORKSPACE` itself, under
+/// `WORKSPACE_ENV_LOCK`: until the guard drops, its calls are served the way
+/// `eb-stack mcp` serves them, from the environment.
+fn serve_from_environment() -> ServedFromEnvironment {
+    SERVE_FROM_ENVIRONMENT.with(|flag| flag.set(true));
+    ServedFromEnvironment
+}
+
+/// One message to the server: under `mcp_scope`, so tests that run at the
+/// same time do not share a workspace through the environment, unless the
+/// test asked for the environment with `serve_from_environment`.
+fn handle_message(message: &serde_json::Value) -> Option<serde_json::Value> {
+    if SERVE_FROM_ENVIRONMENT.with(|flag| flag.get()) {
+        eb_stack::mcp::handle_message(message)
+    } else {
+        eb_stack::mcp::handle_message_scoped(&mcp_scope(), message)
+    }
+}
 
 struct RestoreEbEnv {
     _lock: std::sync::MutexGuard<'static, ()>,
@@ -506,18 +548,26 @@ tmp_root = "/tmp"
 "#,
     )
     .expect("config");
-    let response = handle_message(&json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": "eb_target_doctor",
-            "arguments": {
-                "configs": [config],
-                "target": "local-doctor"
+    // The operator names the target configuration when starting the server.
+    let scope = eb_stack::mcp::ServerScope {
+        target_configs: vec![config.clone()],
+        ..mcp_scope()
+    };
+    let response = eb_stack::mcp::handle_message_scoped(
+        &scope,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "eb_target_doctor",
+                "arguments": {
+                    "configs": [config],
+                    "target": "local-doctor"
+                }
             }
-        }
-    }))
+        }),
+    )
     .expect("doctor response");
     assert_eq!(response["result"]["isError"], false, "{response}");
     let body = response["result"]["structuredContent"].clone();
@@ -767,6 +817,7 @@ fn call(id: u64, name: &str, arguments: serde_json::Value) -> serde_json::Value 
 fn mcp_recipe_edit_model_guard_reverts_arm3_field_clobbering() {
     let _guard = WORKSPACE_ENV_LOCK.lock().expect("workspace env lock");
     let previous = std::env::var_os("EB_STACK_WORKSPACE");
+    let _served = serve_from_environment();
     std::env::set_var("EB_STACK_WORKSPACE", env!("CARGO_MANIFEST_DIR"));
     struct Restore(Option<std::ffi::OsString>);
     impl Drop for Restore {
@@ -1354,6 +1405,7 @@ fn mcp_recipe_file_tools_stay_inside_the_workspace() {
     let previous = std::env::var_os("EB_STACK_WORKSPACE");
     let temp = tempfile::tempdir().expect("tempdir");
     let outside = tempfile::tempdir().expect("outside");
+    let _served = serve_from_environment();
     std::env::set_var("EB_STACK_WORKSPACE", temp.path());
     struct Restore(Option<std::ffi::OsString>);
     impl Drop for Restore {
@@ -1631,6 +1683,84 @@ fn mcp_stack_sbom_writes_cyclonedx_from_lock() {
     assert_eq!(sbom["bomFormat"], "CycloneDX");
 }
 
+/// The recipes a lock names are read, so they get the check a path argument
+/// gets: a lock inside the workspace cannot point the SBOM at a file outside.
+#[test]
+fn mcp_stack_sbom_refuses_a_lock_that_names_a_recipe_outside_the_roots() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let outside = temp.path().join("outside");
+    for dir in [&workspace, &outside] {
+        std::fs::create_dir_all(dir).expect("dir");
+        std::fs::write(
+            dir.join("zlib.eb"),
+            "name = 'zlib'\nversion = '1.3.1'\ntoolchain = SYSTEM\n",
+        )
+        .expect("recipe");
+    }
+    let scope = eb_stack::mcp::ServerScope {
+        workspace: Some(workspace.clone()),
+        read_roots: Vec::new(),
+        target_configs: Vec::new(),
+    };
+    let lock = |recipe: &std::path::Path| {
+        let path = workspace.join("stack.lock.json");
+        std::fs::write(
+            &path,
+            serde_json::to_string(&json!({
+                "schema_version": 1,
+                "toolchain": {"name": "system", "version": ""},
+                "packages": [{
+                    "name": "zlib",
+                    "version": "1.3.1",
+                    "toolchain": {"name": "system", "version": ""},
+                    "versionsuffix": null,
+                    "easyconfig_path": recipe,
+                }],
+                "solver": {
+                    "engine": "resolvo",
+                    "engine_version": "0",
+                    "timestamp": "2026-01-01T00:00:00Z"
+                }
+            }))
+            .expect("lock json"),
+        )
+        .expect("lock");
+        path
+    };
+    let call = |recipe: &std::path::Path, out: &str| {
+        eb_stack::mcp::handle_message_scoped(
+            &scope,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "eb_stack_sbom",
+                    "arguments": {"lock": lock(recipe), "out": workspace.join(out)}
+                }
+            }),
+        )
+        .expect("sbom response")
+    };
+
+    let refused = call(&outside.join("zlib.eb"), "outside.cdx.json");
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    let text = refused["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        text.starts_with("argument lock: path is outside the workspace root and the read roots")
+            && text.contains("easyconfig_path of zlib/1.3.1 in the lock"),
+        "{text}"
+    );
+    assert!(!workspace.join("outside.cdx.json").exists(), "{refused}");
+
+    let read = call(&workspace.join("zlib.eb"), "inside.cdx.json");
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    assert!(workspace.join("inside.cdx.json").is_file(), "{read}");
+}
+
 #[test]
 fn mcp_stack_sbom_reads_dependency_edges_from_the_lock_recipes() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -1801,7 +1931,7 @@ fn mcp_schemas_match_the_handlers_for_bump_lint_and_resolve() {
         "method": "tools/call",
         "params": {
             "name": "eb_package_bump",
-            "arguments": {"source": "x.eb", "easyconfigs": ["."], "out_dir": "/tmp"}
+            "arguments": {"source": "x.eb", "easyconfigs": ["."], "out_dir": std::env::temp_dir()}
         }
     }))
     .expect("bump");
@@ -1953,7 +2083,7 @@ fn mcp_toolchain_and_stack_policy_match_the_cli_names() {
         "method": "tools/call",
         "params": {
             "name": "eb_package_inspect",
-            "arguments": {"source": "recipe.yaml", "out_dir": "bundle", "toolchain": "foss"}
+            "arguments": {"source": "recipe.yaml", "out_dir": std::env::temp_dir().join("bundle"), "toolchain": "foss"}
         }
     }))
     .expect("inspect");
@@ -2021,7 +2151,7 @@ fn mcp_toolchain_and_stack_policy_match_the_cli_names() {
         "0.3.0 filled a missing toolchain_name with foss"
     );
 
-    let missing = "/no/such/stack-policy.toml";
+    let missing = "no-such/stack-policy.toml";
     let response = handle_message(&json!({
         "jsonrpc": "2.0",
         "id": 3,
@@ -2050,7 +2180,7 @@ fn mcp_toolchain_and_stack_policy_match_the_cli_names() {
 /// still reads the file; the tool does the same.
 #[test]
 fn mcp_policy_is_warned_like_the_cli_alias() {
-    let missing = "/nope-policy.json";
+    let missing = "nope-policy.json";
     let response = handle_message(&json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -2070,7 +2200,7 @@ fn mcp_policy_is_warned_like_the_cli_alias() {
         "{text}"
     );
     assert!(
-        text.contains("policy /nope-policy.json: not a file"),
+        text.contains("policy nope-policy.json: not a file"),
         "{text}"
     );
 
@@ -2110,7 +2240,7 @@ fn mcp_toolchain_fields_are_warned_like_the_cli_flags() {
             "name": "eb_package_inspect",
             "arguments": {
                 "source": "/nope.yaml",
-                "out_dir": "/tmp/out",
+                "out_dir": std::env::temp_dir().join("out"),
                 "toolchain_name": "foss",
                 "toolchain_version": "2024a"
             }
@@ -2142,7 +2272,7 @@ fn mcp_toolchain_fields_are_warned_like_the_cli_flags() {
             "name": "eb_package_inspect",
             "arguments": {
                 "source": "/nope.yaml",
-                "out_dir": "/tmp/out",
+                "out_dir": std::env::temp_dir().join("out"),
                 "toolchain": "foss/2024a"
             }
         }
@@ -2164,7 +2294,7 @@ fn mcp_rejected_toolchain_fields_are_not_called_accepted() {
             "eb_package_inspect",
             json!({
                 "source": "/nope.yaml",
-                "out_dir": "/tmp/out",
+                "out_dir": std::env::temp_dir().join("out"),
                 "toolchain": "foss/2024a",
                 "toolchain_name": "foss"
             }),
@@ -2173,9 +2303,9 @@ fn mcp_rejected_toolchain_fields_are_not_called_accepted() {
         (
             "eb_package_bump",
             json!({
-                "source": "/nope.eb",
-                "easyconfigs": ["/nope"],
-                "out_dir": "/tmp/out",
+                "source": "nope.eb",
+                "easyconfigs": ["nope"],
+                "out_dir": std::env::temp_dir().join("out"),
                 "toolchain_version": "2024a"
             }),
             "toolchain_name and toolchain_version are required",
@@ -2213,12 +2343,12 @@ fn mcp_package_tools_declare_and_name_the_required_toolchain() {
         (
             "eb_package_inspect",
             json!(["toolchain_version"]),
-            json!({"source": "/nope.yaml", "out_dir": "/tmp/out"}),
+            json!({"source": "/nope.yaml", "out_dir": std::env::temp_dir().join("out")}),
         ),
         (
             "eb_package_bump",
             json!(["toolchain_name", "toolchain_version"]),
-            json!({"source": "/nope.eb", "easyconfigs": ["/nope"], "out_dir": "/tmp/out"}),
+            json!({"source": "nope.eb", "easyconfigs": ["nope"], "out_dir": std::env::temp_dir().join("out")}),
         ),
     ];
     for (tool, split, arguments) in cases {
@@ -2331,6 +2461,8 @@ fn mcp_eb_tools_refuse_paths_outside_the_workspace() {
 
 #[test]
 fn mcp_build_test_is_refused_unless_builds_are_allowed() {
+    // Another test switches builds on for the process while it holds this lock.
+    let _guard = WORKSPACE_ENV_LOCK.lock().expect("workspace env lock");
     if std::env::var_os("EB_STACK_ALLOW_BUILD").is_some() {
         return;
     }
@@ -2348,6 +2480,228 @@ fn mcp_build_test_is_refused_unless_builds_are_allowed() {
     );
 }
 
+#[cfg(unix)]
+fn scoped_call(
+    scope: &eb_stack::mcp::ServerScope,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    eb_stack::mcp::handle_message_scoped(
+        scope,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}
+        }),
+    )
+    .expect("tool response")
+}
+
+#[cfg(unix)]
+fn refusal(response: &serde_json::Value) -> String {
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("error text")
+        .to_string()
+}
+
+/// A path argument is judged where it resolves, symlinks included: a read
+/// stays in the workspace or a read root, a write stays in the workspace.
+#[cfg(unix)]
+#[test]
+fn mcp_path_arguments_stay_inside_the_workspace_and_the_read_roots() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let read_root = temp.path().join("read-root");
+    let outside = temp.path().join("outside");
+    for dir in [&workspace, &read_root, &outside] {
+        std::fs::create_dir_all(dir).expect("dir");
+        std::fs::write(dir.join("state.json"), r#"{"status":"completed"}"#).expect("state");
+        std::fs::write(dir.join("demo.eb"), "name = 'demo'\n").expect("recipe");
+    }
+    std::os::unix::fs::symlink(&outside, workspace.join("link")).expect("symlink");
+    let scope = eb_stack::mcp::ServerScope {
+        workspace: Some(workspace.clone()),
+        read_roots: vec![read_root.clone()],
+        target_configs: Vec::new(),
+    };
+
+    for dir in [&workspace, &read_root] {
+        let response = scoped_call(
+            &scope,
+            "eb_campaign_status",
+            json!({"state": dir.join("state.json")}),
+        );
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert_eq!(
+            response["result"]["structuredContent"]["status"], "completed",
+            "{response}"
+        );
+    }
+    for state in [
+        outside.join("state.json"),
+        workspace.join("link/state.json"),
+        workspace.join("../outside/state.json"),
+    ] {
+        let text = refusal(&scoped_call(
+            &scope,
+            "eb_campaign_status",
+            json!({"state": state}),
+        ));
+        assert!(
+            text.starts_with(
+                "argument state: path is outside the workspace root and the read roots"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("completed"), "{text}");
+    }
+    // Without a read root the workspace is all a call reads.
+    let workspace_only = eb_stack::mcp::ServerScope {
+        read_roots: Vec::new(),
+        ..scope.clone()
+    };
+    let text = refusal(&scoped_call(
+        &workspace_only,
+        "eb_campaign_status",
+        json!({"state": read_root.join("state.json")}),
+    ));
+    assert!(
+        text.starts_with("argument state: path is outside"),
+        "{text}"
+    );
+
+    // A read root is not written to, and neither is a path that leaves the
+    // workspace through a symlink, whether or not it exists yet.
+    for state in [
+        read_root.join("state.json"),
+        outside.join("state.json"),
+        workspace.join("link/state.json"),
+        workspace.join("link/new/state.json"),
+        workspace.join("new/../../outside/state.json"),
+    ] {
+        let text = refusal(&scoped_call(
+            &scope,
+            "eb_campaign_finding_claim",
+            json!({"state": state, "id": "finding-1", "owner": "worker"}),
+        ));
+        assert!(text.starts_with("argument state: "), "{text}");
+        assert!(
+            text.contains("escapes the workspace root") || text.contains(".. component"),
+            "{text}"
+        );
+    }
+    let inside = scoped_call(
+        &scope,
+        "eb_campaign_finding_claim",
+        json!({"state": workspace.join("state.json"), "id": "finding-1", "owner": "worker"}),
+    );
+    assert!(
+        !inside.to_string().contains("argument state: "),
+        "a workspace path reaches the tool: {inside}"
+    );
+    let mut left_outside: Vec<_> = std::fs::read_dir(&outside)
+        .expect("outside")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    left_outside.sort();
+    assert_eq!(left_outside, ["demo.eb", "state.json"], "{left_outside:?}");
+
+    // Formatting in place rewrites the recipe; a dry run only reads it.
+    let in_place = refusal(&scoped_call(
+        &scope,
+        "eb_recipe_format",
+        json!({"recipe": read_root.join("demo.eb")}),
+    ));
+    assert!(
+        in_place.starts_with("argument recipe: path escapes the workspace root"),
+        "{in_place}"
+    );
+    let dry_run = scoped_call(
+        &scope,
+        "eb_recipe_format",
+        json!({"recipe": read_root.join("demo.eb"), "dry_run": true}),
+    );
+    assert_eq!(dry_run["result"]["isError"], false, "{dry_run}");
+
+    // The directory of a KEY=DIR value is a path argument too.
+    let keyed = refusal(&scoped_call(
+        &scope,
+        "eb_stack_files",
+        json!({
+            "easystack": [workspace.join("demo.eb")],
+            "commit_tree": [format!("abc123={}", outside.display())],
+        }),
+    ));
+    assert!(
+        keyed.starts_with("argument commit_tree: path is outside"),
+        "{keyed}"
+    );
+}
+
+/// A dry run and a campaign start EasyBuild, so both wait for the build
+/// switch: the refusal names it, and nothing is written to the workspace.
+#[test]
+fn mcp_dry_run_and_campaign_run_are_refused_unless_builds_are_allowed() {
+    let _guard = WORKSPACE_ENV_LOCK.lock().expect("workspace env lock");
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("demo.eb"), "name = 'demo'\n").expect("recipe");
+    std::fs::write(
+        temp.path().join("mod.py"),
+        "class EB_Demo(object):\n    pass\n",
+    )
+    .expect("module");
+    let previous_root = std::env::var_os("EB_STACK_WORKSPACE");
+    let previous_build = std::env::var_os("EB_STACK_ALLOW_BUILD");
+    let _served = serve_from_environment();
+    std::env::set_var("EB_STACK_WORKSPACE", temp.path());
+    std::env::remove_var("EB_STACK_ALLOW_BUILD");
+    let dry_run = call(
+        92,
+        "eb_easyblock_dry_run",
+        json!({"recipe": "demo.eb", "easyblocks": ["mod.py"]}),
+    );
+    let campaign = call(
+        93,
+        "eb_campaign_run",
+        json!({
+            "bundle": "bundle",
+            "configs": ["targets.toml"],
+            "target": "builder",
+            "state": "campaign.json",
+        }),
+    );
+    match previous_build {
+        Some(value) => std::env::set_var("EB_STACK_ALLOW_BUILD", value),
+        None => std::env::remove_var("EB_STACK_ALLOW_BUILD"),
+    }
+    match previous_root {
+        Some(value) => std::env::set_var("EB_STACK_WORKSPACE", value),
+        None => std::env::remove_var("EB_STACK_WORKSPACE"),
+    }
+    for (tool, response) in [
+        ("eb_easyblock_dry_run", &dry_run),
+        ("eb_campaign_run", &campaign),
+    ] {
+        assert_eq!(response["result"]["isError"], true, "{tool}: {response}");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("error text");
+        assert!(
+            text.contains("EB_STACK_ALLOW_BUILD=1 is not set"),
+            "{tool}: {text}"
+        );
+        assert!(text.contains(tool), "{text}");
+    }
+    assert!(
+        !temp.path().join(".eb-stack").exists(),
+        "a refused dry run made a run directory"
+    );
+    assert!(!temp.path().join("campaign.json").exists());
+}
+
 #[test]
 fn mcp_dry_run_without_easybuild_is_an_environment_failure() {
     let _guard = WORKSPACE_ENV_LOCK.lock().expect("workspace env lock");
@@ -2360,13 +2714,20 @@ fn mcp_dry_run_without_easybuild_is_an_environment_failure() {
     .expect("module");
     let previous_eb = std::env::var_os("EB_STACK_EB");
     let previous_root = std::env::var_os("EB_STACK_WORKSPACE");
+    let previous_build = std::env::var_os("EB_STACK_ALLOW_BUILD");
     std::env::set_var("EB_STACK_EB", temp.path().join("missing-eb"));
+    let _served = serve_from_environment();
     std::env::set_var("EB_STACK_WORKSPACE", temp.path());
+    std::env::set_var("EB_STACK_ALLOW_BUILD", "1");
     let response = call(
         91,
         "eb_easyblock_dry_run",
         json!({"recipe": "demo.eb", "easyblocks": ["mod.py"]}),
     );
+    match previous_build {
+        Some(value) => std::env::set_var("EB_STACK_ALLOW_BUILD", value),
+        None => std::env::remove_var("EB_STACK_ALLOW_BUILD"),
+    }
     match previous_eb {
         Some(value) => std::env::set_var("EB_STACK_EB", value),
         None => std::env::remove_var("EB_STACK_EB"),
@@ -3062,10 +3423,10 @@ fn mcp_component_reach_lists_osv_cache() {
             "name": "eb_component_reach",
             "arguments": {
                 "generation": "2026.1",
-                "easyconfigs": ["/nope-tree"],
+                "easyconfigs": ["nope-tree"],
                 "component": "curl",
                 "version": "8.17.0",
-                "osv_cache": "/nope-osv"
+                "osv_cache": "tests/nope-osv"
             }
         }
     }))
@@ -3147,8 +3508,8 @@ fn mcp_pr_overlap_rejects_a_scalar_merged_or_impact() {
         "params": {
             "name": "eb_pr_overlap",
             "arguments": {
-                "pr": ["/nope.json"],
-                "easyconfigs": ["/nope-tree"],
+                "pr": ["nope.json"],
+                "easyconfigs": ["nope-tree"],
                 "merged": 9,
                 "impact": 9
             }
@@ -3175,8 +3536,8 @@ fn mcp_pr_overlap_rejects_a_scalar_merged_or_impact() {
         "params": {
             "name": "eb_pr_overlap",
             "arguments": {
-                "pr": ["/nope.json"],
-                "easyconfigs": ["/nope-tree"],
+                "pr": ["nope.json"],
+                "easyconfigs": ["nope-tree"],
                 "kind": "easyconfigs",
                 "merged": [9]
             }
@@ -3201,8 +3562,8 @@ fn mcp_pr_overlap_rejects_a_scalar_merged_or_impact() {
         "params": {
             "name": "eb_pr_overlap",
             "arguments": {
-                "pr": ["/nope.json"],
-                "easyconfigs": ["/nope-tree"],
+                "pr": ["nope.json"],
+                "easyconfigs": ["nope-tree"],
                 "impact": 9
             }
         }
@@ -4325,6 +4686,32 @@ fn mcp_stack_admit_refuses_the_command_arguments() {
         assert!(
             !reservations.join("j1.json").exists(),
             "{name} wrote a reservation"
+        );
+    }
+}
+
+#[test]
+fn mcp_stack_admit_needs_a_quota_file_and_does_not_read_standard_input() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let reservations = temp.path().join("reservations");
+    std::fs::create_dir(&reservations).expect("reservations");
+    for (id, quota) in [(9111, None), (9112, Some("-"))] {
+        let mut arguments = json!({
+            "footprint": 1,
+            "job": "j1",
+            "reservations": reservations,
+        });
+        if let Some(quota) = quota {
+            arguments["quota_json"] = json!(quota);
+        }
+        let message = mcp_error_text(id, "eb_stack_admit", arguments);
+        assert_eq!(
+            message,
+            "quota_json is required over MCP and names a file; a tool call does not read standard input"
+        );
+        assert!(
+            !reservations.join("j1.json").exists(),
+            "a call without a quota file wrote a reservation"
         );
     }
 }

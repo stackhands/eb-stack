@@ -974,6 +974,67 @@ pub fn resolve_inside(root: &Path, requested: &Path) -> Result<(PathBuf, PathBuf
     Ok((root, current))
 }
 
+/// `path` as the operating system resolves it, for a path that may not
+/// exist yet: the canonical form of its deepest existing ancestor, every
+/// symlink followed, plus the components below that ancestor.
+///
+/// A relative path starts at the current directory. A `..` is resolved by
+/// the operating system where the path exists and is an error below the
+/// deepest existing ancestor, and a symlink whose target is missing is an
+/// error, so the result names the one place a later open or create reaches.
+pub fn resolve_through_links(path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty() {
+        return Err("path is empty".into());
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| format!("current directory: {error}"))?
+            .join(path)
+    };
+    let mut existing = absolute.as_path();
+    let mut below = Vec::new();
+    let mut resolved = loop {
+        if let Ok(found) = existing.canonicalize() {
+            break found;
+        }
+        if existing.symlink_metadata().is_ok() {
+            return Err(format!(
+                "{} cannot be resolved: {} is a symlink to a missing target, or cannot be read",
+                path.display(),
+                existing.display()
+            ));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                below.push(name);
+                existing = parent;
+            }
+            _ => {
+                return Err(format!(
+                    "{} has a .. component below a directory that does not exist",
+                    path.display()
+                ));
+            }
+        }
+    };
+    for name in below.iter().rev() {
+        resolved.push(name);
+    }
+    Ok(resolved)
+}
+
+/// True when `path`, resolved by [`resolve_through_links`], lies inside
+/// `root`, itself resolved through its symlinks. A root that does not exist
+/// contains nothing.
+pub fn resolves_inside(root: &Path, path: &Path) -> Result<bool, String> {
+    let resolved = resolve_through_links(path)?;
+    Ok(root
+        .canonicalize()
+        .is_ok_and(|root| resolved.starts_with(root)))
+}
+
 fn lexical_normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -1061,6 +1122,59 @@ mod tests {
         }
         let _restore = Restore(previous);
         body()
+    }
+
+    #[test]
+    fn resolve_through_links_keeps_components_that_do_not_exist_yet() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().canonicalize().expect("root");
+        fs::create_dir(root.join("dir")).expect("dir");
+        assert_eq!(
+            resolve_through_links(&root.join("dir/new/file.txt")).expect("new"),
+            root.join("dir/new/file.txt")
+        );
+        assert_eq!(
+            resolve_through_links(&root.join("dir/../dir/./file.txt")).expect("dots"),
+            root.join("dir/file.txt")
+        );
+        assert!(resolves_inside(&root, &root.join("dir/new/file.txt")).expect("inside"));
+        assert!(!resolves_inside(&root.join("dir"), &root.join("other")).expect("outside"));
+        assert!(!resolves_inside(&root.join("missing-root"), &root.join("dir")).expect("root"));
+        let error = resolve_through_links(&root.join("new/../../escape")).expect_err("dotdot");
+        assert!(error.contains(".. component"), "{error}");
+        assert!(resolve_through_links(Path::new("")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_through_links_follows_symlinks_before_the_new_part() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().canonicalize().expect("root");
+        let inside = root.join("inside");
+        let outside = root.join("outside");
+        fs::create_dir(&inside).expect("inside");
+        fs::create_dir(&outside).expect("outside");
+        std::os::unix::fs::symlink(&outside, inside.join("link")).expect("link");
+        std::os::unix::fs::symlink(outside.join("missing"), inside.join("dangling"))
+            .expect("dangling");
+        // An existing file and a file to create, both reached through the link.
+        fs::write(outside.join("secret"), "x").expect("secret");
+        assert_eq!(
+            resolve_through_links(&inside.join("link/secret")).expect("file"),
+            outside.join("secret")
+        );
+        assert_eq!(
+            resolve_through_links(&inside.join("link/new/out.json")).expect("create"),
+            outside.join("new/out.json")
+        );
+        assert!(!resolves_inside(&inside, &inside.join("link/new/out.json")).expect("escape"));
+        // `link/..` is the parent of the link's target, not of the link.
+        assert_eq!(
+            resolve_through_links(&inside.join("link/../inside/kept")).expect("dotdot"),
+            inside.join("kept")
+        );
+        let error = resolve_through_links(&inside.join("dangling")).expect_err("dangling");
+        assert!(error.contains("missing target"), "{error}");
     }
 
     #[test]

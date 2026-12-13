@@ -1,6 +1,5 @@
 //! `stack provided` fails when a build list names baseline software.
 
-use eb_stack::mcp::handle_message;
 use serde_json::json;
 use std::path::Path;
 use std::process::Command;
@@ -375,4 +374,19 @@ VASP-6.4.3-foss-2026.1.eb --include-systems=x86_64\n\
     );
     assert!(!yaml.contains("VASP"), "{yaml}");
     assert!(!yaml.contains("GROMACS"), "{yaml}");
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
+}
+
+fn handle_message(message: &serde_json::Value) -> Option<serde_json::Value> {
+    eb_stack::mcp::handle_message_scoped(&mcp_scope(), message)
 }

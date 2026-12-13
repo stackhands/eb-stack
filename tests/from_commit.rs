@@ -1,6 +1,5 @@
 //! `eb-stack stack from-commit` against a tiny easyconfigs and easyblocks checkout.
 
-use eb_stack::mcp::handle_message;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -378,4 +377,19 @@ fn mcp_from_commit_matches_the_cli() {
             .trim(),
         cli_message
     );
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
+}
+
+fn handle_message(message: &serde_json::Value) -> Option<serde_json::Value> {
+    eb_stack::mcp::handle_message_scoped(&mcp_scope(), message)
 }

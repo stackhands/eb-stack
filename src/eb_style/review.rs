@@ -85,7 +85,11 @@ pub fn lint_recipe_files_with(
     paths: &[&Path],
     eb: Option<&Path>,
 ) -> Result<RecipeLintReport, StyleError> {
-    lint_recipe_files_inner(paths, &vec![RecipeScope::default(); paths.len()], eb)
+    lint_recipe_files_inner(
+        paths,
+        &vec![RecipeScope::default(); paths.len()],
+        Contrib::Run(eb),
+    )
 }
 
 /// Like [`lint_recipe_files`], comparing each recipe against `base` (the
@@ -108,7 +112,7 @@ pub fn lint_recipe_files_against(
         review_lines: Vec::new(),
         file_scope: false,
     };
-    lint_recipe_files_inner(paths, &vec![scope; paths.len()], None)
+    lint_recipe_files_inner(paths, &vec![scope; paths.len()], Contrib::Run(None))
 }
 
 /// Per-recipe review scope for [`lint_recipe_files_scoped`].
@@ -129,13 +133,34 @@ pub fn lint_recipe_files_scoped(
     paths: &[&Path],
     scopes: &[RecipeScope],
 ) -> Result<RecipeLintReport, StyleError> {
-    lint_recipe_files_inner(paths, scopes, None)
+    lint_recipe_files_inner(paths, scopes, Contrib::Run(None))
+}
+
+/// Like [`lint_recipe_files_scoped`], without running `eb --check-contrib`.
+///
+/// EasyBuild evaluates a recipe to check it, so a caller that may not run
+/// EasyBuild uses this. `reason` is reported as the detail of the skipped
+/// check.
+pub fn lint_recipe_files_local(
+    paths: &[&Path],
+    scopes: &[RecipeScope],
+    reason: &str,
+) -> Result<RecipeLintReport, StyleError> {
+    lint_recipe_files_inner(paths, scopes, Contrib::Skip(reason))
+}
+
+/// Whether `eb --check-contrib` runs, and with which program.
+enum Contrib<'a> {
+    /// Run it with this program, or with the configured one.
+    Run(Option<&'a Path>),
+    /// Do not run it; the text says why.
+    Skip(&'a str),
 }
 
 fn lint_recipe_files_inner(
     paths: &[&Path],
     scopes: &[RecipeScope],
-    eb: Option<&Path>,
+    contrib: Contrib<'_>,
 ) -> Result<RecipeLintReport, StyleError> {
     let mut files = Vec::with_capacity(paths.len());
     for (index, path) in paths.iter().enumerate() {
@@ -155,7 +180,17 @@ fn lint_recipe_files_inner(
             findings: super::lint_style_with(&text, &options),
         });
     }
-    let (check_contrib, extra) = run_check_contrib(eb, paths);
+    let (check_contrib, extra) = match contrib {
+        Contrib::Run(eb) => run_check_contrib(eb, paths),
+        Contrib::Skip(reason) => (
+            CheckContribReport {
+                ran: false,
+                exit_code: None,
+                detail: reason.to_string(),
+            },
+            Vec::new(),
+        ),
+    };
     for file in &mut files {
         let matched = extra
             .iter()
