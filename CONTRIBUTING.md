@@ -104,15 +104,40 @@ Then sign the tag cog made and push it:
 ```bash
 git tag -s -f v0.14.1 -m "eb-stack 0.14.1" 'v0.14.1^{}'
 git push origin v0.14.1
-# .github/workflows/release.yml (cargo-dist) builds the installers
-# and publishes the GitHub Release.
+# .github/workflows/release.yml (cargo-dist) builds the installers and
+# archives, attests the build provenance of every asset and opens a DRAFT
+# GitHub Release. Check the assets and an attestation
+# (gh attestation verify FILE --repo stackhands/eb-stack), then publish the
+# draft; the installer URLs resolve once it is published.
 # .github/workflows/publish.yml publishes eb_stack to crates.io with Trusted
 # Publishing and then registers the MCP server (mcp_registry.yml). It skips a
 # version already on crates.io. Until crates.io lists stackhands/eb-stack as a
 # Trusted Publisher, publish by hand from the tagged checkout, then run the
-# mcp-registry workflow:
+# mcp-registry workflow from the tag (gh workflow run mcp_registry.yml
+# --ref v0.14.1); it does nothing on a branch:
 cargo publish --locked
 ```
+
+### What protects a release
+
+The ancestry check at the start of the `release` and `publish` workflows
+stops a tag pushed on the wrong commit by mistake. It does not stop a person with write access
+who tags a commit carrying its own edited workflow files: the workflow that
+runs is the one in the tagged commit, and that copy can drop the check.
+Repository settings cover that case:
+
+- a tag ruleset on `v*` that restricts who creates, moves or deletes release
+  tags.
+- the `release` environment, which every job holding `contents: write`,
+  `id-token: write` or `attestations: write` runs in: `host` in
+  `release.yml`, `crates` in `publish.yml` and `publish` in
+  `mcp_registry.yml`. The environment has a
+  required reviewer and a deployment rule that admits `v*` tags only, so no
+  workflow copy reaches those permissions without a second person approving
+  the run.
+
+Each of those jobs waits for an approval of its `release` deployment;
+approve it after checking the run is for the tag just pushed.
 
 Verify the binary surface:
 
