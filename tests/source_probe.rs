@@ -141,20 +141,23 @@ fn arch_probe(arches: &[&str], fixture: &tempfile::TempDir) -> std::process::Out
 }
 
 fn mcp_arch_probe(arches: &[&str], fixture: &tempfile::TempDir) -> serde_json::Value {
-    let response = eb_stack::mcp::handle_message(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "eb_stack_arch",
-            "arguments": {
-                "arch": arches,
-                "easystack": [fixture.path().join("kaleido.yml")],
-                "easyconfigs": [fixture.path().join("easyconfigs")],
-                "probe_sources": true
+    let response = eb_stack::mcp::handle_message_scoped(
+        &mcp_scope(),
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "eb_stack_arch",
+                "arguments": {
+                    "arch": arches,
+                    "easystack": [fixture.path().join("kaleido.yml")],
+                    "easyconfigs": [fixture.path().join("easyconfigs")],
+                    "probe_sources": true
+                }
             }
-        }
-    }))
+        }),
+    )
     .expect("tool response");
     response["result"].clone()
 }
@@ -401,4 +404,15 @@ fn stack_arch_reports_a_parse_failure_and_probes_the_other_architectures() {
         ),
         "{stdout}"
     );
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
 }

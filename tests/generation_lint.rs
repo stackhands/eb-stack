@@ -6,7 +6,6 @@
 //! to 2025.06 and 2026.06 in one pull request and was split on review. #1497
 //! added GROMACS 2026.2 to foss-2025b, next to GROMACS 2025.4.
 
-use eb_stack::mcp::handle_message;
 use serde_json::json;
 use std::path::PathBuf;
 use std::process::Command;
@@ -323,4 +322,19 @@ fn the_mcp_tool_refuses_the_same_plans() {
         allowed["result"]["structuredContent"]["filename"],
         json!([])
     );
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
+}
+
+fn handle_message(message: &serde_json::Value) -> Option<serde_json::Value> {
+    eb_stack::mcp::handle_message_scoped(&mcp_scope(), message)
 }

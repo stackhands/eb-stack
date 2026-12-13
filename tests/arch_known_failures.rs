@@ -7,7 +7,6 @@
 //! easystacks are the hunks those pull requests added, and the `-first`
 //! and `-unpinned` ones are the push before the remedy was pinned.
 
-use eb_stack::mcp::handle_message;
 use serde_json::json;
 use std::path::PathBuf;
 use std::process::Command;
@@ -567,4 +566,19 @@ fn the_mcp_tool_returns_a_tool_error_in_strict_mode() {
         message.contains("orjson-3.11.8-GCCcore-15.2.0.eb on aarch64/a64fx: known test failure"),
         "{message}"
     );
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
+}
+
+fn handle_message(message: &serde_json::Value) -> Option<serde_json::Value> {
+    eb_stack::mcp::handle_message_scoped(&mcp_scope(), message)
 }

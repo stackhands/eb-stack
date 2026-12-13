@@ -104,7 +104,7 @@ enum Command {
     /// Serve each CLI workflow over stdio, including pr-overlap, rebuild-set,
     /// component-reach, and easyblock-reach.
     #[command(
-        after_long_help = "Examples:\n  eb-stack mcp --workspace .\n\nThe server reads JSON-RPC on stdin and writes it on stdout. --workspace sets EB_STACK_WORKSPACE for the recipe file tools. When it is omitted, an existing EB_STACK_WORKSPACE is kept; otherwise the server uses its current directory."
+        after_long_help = "Examples:\n  eb-stack mcp --workspace .\n\nThe server reads JSON-RPC on stdin and writes it on stdout. --workspace sets EB_STACK_WORKSPACE for the recipe file tools. When it is omitted, an existing EB_STACK_WORKSPACE is kept; otherwise the server uses its current directory. --config names a target configuration file for the target and campaign tools and sets EB_STACK_MCP_TARGET_CONFIGS; a tool call cannot name another one. --read-root names a directory a tool call may read besides the workspace and adds it to EB_STACK_MCP_READ_ROOTS; a tool call writes only inside the workspace."
     )]
     Mcp {
         /// Workspace root for the recipe file tools.
@@ -113,6 +113,20 @@ enum Command {
         /// `EB_STACK_WORKSPACE` is kept; otherwise the server uses its current directory.
         #[arg(long)]
         workspace: Option<PathBuf>,
+        /// Target configuration file for the target and campaign tools; repeat
+        /// for layers.
+        ///
+        /// Sets `EB_STACK_MCP_TARGET_CONFIGS` for this process. A tool call
+        /// reads these files and cannot name another one.
+        #[arg(long = "config", value_name = "FILE")]
+        config: Vec<PathBuf>,
+        /// Directory a tool call may read besides the workspace; repeatable.
+        ///
+        /// Added to `EB_STACK_MCP_READ_ROOTS` for this process. Without a read
+        /// root a tool call reads only inside the workspace. A tool call
+        /// writes only inside the workspace, whatever the read roots are.
+        #[arg(long = "read-root", value_name = "DIR")]
+        read_root: Vec<PathBuf>,
     },
     /// Which easyconfigs an easyblock or framework change reaches.
     #[command(
@@ -1723,13 +1737,20 @@ struct AdmitArgs {
     #[arg(long)]
     quota_cmd: Option<String>,
     /// A lock file held from the quota observation to the reservation
-    /// write, shared by every controller of the same quota.
+    /// write, shared by every controller of the same quota. It is created
+    /// with mode 600, a symbolic link is not followed, and it must belong
+    /// to the account that runs the command unless `--shared-reservations`
+    /// is given.
     #[arg(long)]
     lock: Option<PathBuf>,
     /// The lock `--lock` takes: `flock`, or `posix` (an fcntl record lock,
     /// what Python's lockf takes). It must match the other holders.
     #[arg(long, default_value = "flock", value_parser = ["flock", "posix"])]
     lock_kind: String,
+    /// Seconds to wait for `--lock` before the job is refused with status
+    /// 78. 0 waits without limit.
+    #[arg(long, default_value_t = eb_stack::inode_budget::DEFAULT_LOCK_TIMEOUT_S)]
+    lock_timeout_s: u64,
     /// Inodes counted for each live job that has no reservation.
     #[arg(long, default_value_t = 0)]
     unknown_reserve: u64,
@@ -1743,9 +1764,17 @@ struct AdmitArgs {
     /// This job's id, the reservation's file name under `--reservations`.
     #[arg(long)]
     job: String,
-    /// Directory of reservations, one `<job>.json` per admitted job.
+    /// Directory of reservations, one `<job>.json` per admitted job. It
+    /// must belong to the account that runs the command and be writable by
+    /// no one else, unless `--shared-reservations` is given.
     #[arg(long)]
     reservations: PathBuf,
+    /// Accept a `--reservations` directory that belongs to another account
+    /// or is writable by its group or by others, for controllers that run
+    /// as several accounts. Every account that can write there decides
+    /// admission.
+    #[arg(long)]
+    shared_reservations: bool,
     /// Inodes kept free under the quota.
     #[arg(long, default_value_t = eb_stack::inode_budget::DEFAULT_MARGIN)]
     margin: u64,
@@ -2734,9 +2763,27 @@ fn dispatch() -> Result<()> {
         Command::Campaign { command } => run_campaign(command),
         Command::Repro { command } => run_repro(command),
         Command::Ledger { command } => run_ledger(*command),
-        Command::Mcp { workspace } => {
+        Command::Mcp {
+            workspace,
+            config,
+            read_root,
+        } => {
             if let Some(workspace) = workspace {
                 std::env::set_var("EB_STACK_WORKSPACE", &workspace);
+            }
+            if !config.is_empty() {
+                let joined = std::env::join_paths(&config)
+                    .context("--config: a path contains the list separator")?;
+                std::env::set_var(eb_stack::mcp::TARGET_CONFIGS_ENV, joined);
+            }
+            if !read_root.is_empty() {
+                let mut roots = std::env::var_os(eb_stack::mcp::READ_ROOTS_ENV)
+                    .map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                roots.extend(read_root);
+                let joined = std::env::join_paths(&roots)
+                    .context("--read-root: a path contains the list separator")?;
+                std::env::set_var(eb_stack::mcp::READ_ROOTS_ENV, joined);
             }
             let stdin = std::io::stdin();
             let stdout = std::io::stdout();
@@ -4524,11 +4571,13 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 quota_cmd,
                 lock,
                 lock_kind,
+                lock_timeout_s,
                 unknown_reserve,
                 drop_stale,
                 footprint,
                 job,
                 reservations,
+                shared_reservations,
                 margin,
                 live_jobs,
                 live_jobs_cmd,
@@ -4541,11 +4590,13 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     quota_cmd,
                     lock,
                     lock_kind,
+                    lock_timeout_s,
                     unknown_reserve,
                     drop_stale,
                     footprint,
                     job,
                     reservations,
+                    shared_reservations,
                     margin,
                     live_jobs,
                     live_jobs_cmd,

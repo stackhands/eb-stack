@@ -40,6 +40,18 @@ path. Package name and version must match, each run increments ~attempts~,
 history and findings remain available, and build/binary claims reset until the
 current attempt proves them.
 
+Each write of the state goes to a new file with a name of its own in the
+same directory and is renamed over the state path. The ~.lock~ and
+~.lock.guard~ files are opened without following a symbolic link. A
+symbolic link at the state path or at either lock path is an error, and
+the file it names is left as it is, so a state path in a directory that
+other accounts can write to does not let them overwrite another file.
+
+The ~eb_campaign_run~ tool takes ~bundle~ and ~state~ inside the server's
+workspace root and runs a verification command only when its program is
+listed in ~EB_STACK_MCP_VERIFY_PROGRAMS~; the
+[[file:mcp.org][MCP reference]] has the rules.
+
 ~campaign status~ prints the complete audit record. Typed failures retain their
 exact routed command, exit status, and compact evidence, including after their
 findings are resolved or superseded. For a compact operator view during a long

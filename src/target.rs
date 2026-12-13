@@ -343,6 +343,21 @@ pub fn resolve_target_layers(
         .collect()
 }
 
+/// True when ssh or rsync would read `host` as an option, not a destination.
+///
+/// The host is one argument of the ssh command line and the start of the
+/// rsync destination, so a value such as `-oProxyCommand=...` is an option
+/// that runs a command on the controlling machine. The user and the host of
+/// a `user@host` value are both checked, and so is a value with whitespace
+/// before the `-`.
+fn ssh_host_reads_as_option(host: &str) -> bool {
+    let host = host.trim_start();
+    host.starts_with('-')
+        || host
+            .rsplit_once('@')
+            .is_some_and(|(_, name)| name.trim_start().starts_with('-'))
+}
+
 /// A layer may name a field and leave it blank; the resolved target may not.
 fn validate_resolved_target(target: &BuildTarget) -> Result<(), TargetError> {
     if let TargetTransport::Ssh {
@@ -360,6 +375,13 @@ fn validate_resolved_target(target: &BuildTarget) -> Result<(), TargetError> {
             if value.trim().is_empty() {
                 return Err(TargetError::EmptyField(target.name.clone(), what));
             }
+        }
+        if ssh_host_reads_as_option(host) {
+            return Err(TargetError::OptionLikeField(
+                target.name.clone(),
+                "ssh host",
+                host.clone(),
+            ));
         }
     }
     for (value, what) in [
@@ -1050,6 +1072,9 @@ pub enum TargetError {
     #[error("target {0}: {1} is empty")]
     /// A resolved target names a layer field it leaves blank.
     EmptyField(String, &'static str),
+    #[error("target {0}: {1} {2:?} starts with '-' and would be read as an option")]
+    /// A resolved target names a host that a command line reads as an option.
+    OptionLikeField(String, &'static str, String),
     #[error("spawn target command {0}: {1}")]
     /// The command could not be started.
     Spawn(String, std::io::Error),

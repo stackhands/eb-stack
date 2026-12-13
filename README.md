@@ -11,7 +11,7 @@
 
 A plan is not a build. `package plan` and `package bump` can establish only **resolves**. `campaign run` owns **builds** and **binary-verified**.
 
-The GitHub release and the crates.io package are 0.14.1 and carry every command here except those the changelog lists as unreleased.
+The GitHub release and the crates.io package are 0.15.0 and carry every command here except those the changelog lists as unreleased.
 
 ## When EasyBuild alone is enough
 
@@ -85,10 +85,10 @@ stops while reading the crate index: the Cargo feature `edition2024` is
 not stabilized. `rustup toolchain install stable` and `rustup default
 stable` provide a new enough compiler.
 
-The GitHub release is 0.14.1, with installers and archives for Linux
+The GitHub release is 0.15.0, with installers and archives for Linux
 (x86-64, aarch64), macOS and Windows, and `eb-stack --version` prints
-`0.14.1` for it, as a build of this tree does. `cargo install eb_stack
---locked` builds the same 0.14.1 from crates.io.
+`0.15.0` for it, as a build of this tree does. `cargo install eb_stack
+--locked` builds the same 0.15.0 from crates.io.
 
 `cargo binstall` is not part of a Rust install. `cargo binstall
 eb_stack` fails with `no such command: binstall` until that program is
@@ -104,7 +104,7 @@ install -Dm755 target/release/eb-stack ~/.local/bin/eb-stack
 ```
 
 Add `~/.local/bin` to `PATH`. `eb-stack --version` then prints
-`eb-stack 0.14.1`. The test suite is `cargo test --locked`, in
+`eb-stack 0.15.0`. The test suite is `cargo test --locked`, in
 [Tests](#tests). It is not required before the first solve.
 
 The ledger commands `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` need a Unix system; on any other they exit with an error.
@@ -412,7 +412,12 @@ changed Python from a local clone (`refs/pull/N/head` for a pull request).
 `eb-stack mcp` exposes the version-one workflows as Model Context Protocol (MCP) tools over stdio, and one tool
 for `pr-overlap`, `rebuild-set`, `component-reach`, and `easyblock-reach`.
 `eb-stack mcp --workspace ROOT` (or `EB_STACK_WORKSPACE`) is the root for the
-recipe file tools.
+recipe file tools and the one directory a tool call writes in.
+`--read-root DIR` (or `EB_STACK_MCP_READ_ROOTS`) names a directory a tool
+call may also read; without one it reads only inside the workspace.
+`--config FILE` (or `EB_STACK_MCP_TARGET_CONFIGS`) names the target
+configuration the target and campaign tools read; a tool call cannot name
+another one.
 
 - `eb_package_inspect`, `eb_package_plan`, `eb_package_bump`,
   `eb_package_latest`;
@@ -422,7 +427,8 @@ recipe file tools.
 - `eb_recipe_easyblock`, `eb_recipe_templates`, `eb_recipe_hierarchy`;
 - `eb_recipe_check`, `eb_recipe_lint`, `eb_recipe_format`;
 - `eb_module_lint`, `eb_easyblock_dry_run`, `eb_build_log`, `eb_build_test`
-  (easyblocks; `eb_build_test` only with `EB_STACK_ALLOW_BUILD=1`);
+  (easyblocks; `eb_easyblock_dry_run` and `eb_build_test` only with
+  `EB_STACK_ALLOW_BUILD=1`);
 - `eb_stack_solve`, `eb_stack_sbom`, `eb_stack_order`,
   `eb_stack_easystack`, `eb_stack_gap`, `eb_stack_provided`,
   `eb_stack_buildenv`,

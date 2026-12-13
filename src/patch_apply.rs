@@ -6,7 +6,9 @@
 //! will produce at build time: whether `patch` accepts the file against the
 //! unpacked source. Each patch is tried in recipe order, the way
 //! `EasyBlock.patch_step` applies them, with EasyBuild's own command
-//! (`patch -p<level> -i <file>`, plus the entry's `opts`) and the level it
+//! (`patch -p<level> -i <file>`, plus the entry's `opts` when every option
+//! is one `allowed_patch_opts` passes; another option leaves the entry
+//! undecided and `patch` does not run) and the level it
 //! would guess from the files the patch names:
 //!
 //! * the patch applies: it is carried, and applied to the scratch tree so a
@@ -92,7 +94,8 @@ pub(crate) struct PatchEntry {
     pub name: String,
     /// `level` from a `(name, N)` tuple or a dict's `'level'`.
     pub level: Option<u32>,
-    /// A dict's `'opts'`, passed to `patch` after the file.
+    /// A dict's `'opts'`, passed to `patch` after the file once
+    /// `allowed_patch_opts` accepts every option in it.
     pub opts: Option<String>,
     /// A `(name, 'subdir')` tuple or a dict with `'copy'`: not applied.
     pub copy_only: bool,
@@ -233,12 +236,53 @@ pub(crate) fn guess_patch_level(files: &[(String, bool)], root: &Path) -> Option
     None
 }
 
+/// The options `allowed_patch_opts` accepts, as a refusal message lists them.
+const ALLOWED_PATCH_OPTS: &str = "-l, --ignore-whitespace, --binary, -E, --remove-empty-files, -R, --reverse, -N, --forward, -F<n>, --fuzz=<n>";
+
+/// The `patch` options a recipe's `'opts'` may carry, split into arguments.
+///
+/// `opts` comes from a recipe file, and `patch` takes options that leave the
+/// unpacked tree: `-d DIR` changes directory, `-o FILE` and `-r FILE` write
+/// a named file, `-i` and `-p` replace the patch file and the level this
+/// module sets. Only options that change how hunks match are passed on:
+/// `-l`/`--ignore-whitespace`, `--binary`, `-E`/`--remove-empty-files`,
+/// `-R`/`--reverse`, `-N`/`--forward`, and `-F<n>`/`--fuzz=<n>` with a
+/// decimal `n`. The error names the first option outside that list.
+pub(crate) fn allowed_patch_opts(opts: &str) -> Result<Vec<String>, String> {
+    const FLAGS: &[&str] = &[
+        "-l",
+        "--ignore-whitespace",
+        "--binary",
+        "-E",
+        "--remove-empty-files",
+        "-R",
+        "--reverse",
+        "-N",
+        "--forward",
+    ];
+    let is_number = |text: &str| {
+        !text.is_empty() && text.len() <= 4 && text.bytes().all(|b| b.is_ascii_digit())
+    };
+    let mut out = Vec::new();
+    for token in opts.split_whitespace() {
+        let fuzz = token
+            .strip_prefix("--fuzz=")
+            .or_else(|| token.strip_prefix("-F"));
+        if FLAGS.contains(&token) || fuzz.is_some_and(is_number) {
+            out.push(token.to_string());
+        } else {
+            return Err(token.to_string());
+        }
+    }
+    Ok(out)
+}
+
 fn run_patch(
     root: &Path,
     patch: &Path,
     level: u32,
     extra: &[&str],
-    opts: Option<&str>,
+    opts: &[String],
 ) -> (bool, String) {
     let mut command = Command::new("patch");
     command
@@ -247,9 +291,7 @@ fn run_patch(
         .arg(format!("-p{level}"))
         .arg("-i")
         .arg(patch);
-    if let Some(opts) = opts {
-        command.args(opts.split_whitespace());
-    }
+    command.args(opts);
     match command.output() {
         Ok(output) => (
             output.status.success(),
@@ -315,7 +357,16 @@ pub(crate) fn judge(entry: &PatchEntry, patch_path: &Path, root: &Path) -> Sourc
         }
         return SourceVerdict::Fails("no file the patch names exists at any strip level".into());
     };
-    let opts = entry.opts.as_deref();
+    let opts = match allowed_patch_opts(entry.opts.as_deref().unwrap_or("")) {
+        Ok(opts) => opts,
+        Err(option) => {
+            let name = &entry.name;
+            return SourceVerdict::Fails(format!(
+                "the recipe entry for {name} sets 'opts' with {option:?}, which is not passed to patch; allowed: {ALLOWED_PATCH_OPTS}"
+            ));
+        }
+    };
+    let opts = opts.as_slice();
     let (forward, forward_output) = run_patch(
         root,
         patch_path,
@@ -1589,6 +1640,79 @@ mod tests {
             judge(&entry, &gone, &root),
             SourceVerdict::TargetsGone(vec!["pkg/plugins/x.c".into()])
         );
+    }
+
+    #[test]
+    fn patch_opts_pass_only_the_matching_options() {
+        assert_eq!(allowed_patch_opts(""), Ok(Vec::new()));
+        assert_eq!(
+            allowed_patch_opts("-l --binary -E -R -N -F3 --fuzz=2"),
+            Ok(["-l", "--binary", "-E", "-R", "-N", "-F3", "--fuzz=2"]
+                .map(String::from)
+                .to_vec())
+        );
+        assert_eq!(
+            allowed_patch_opts("--ignore-whitespace --remove-empty-files --reverse --forward"),
+            Ok([
+                "--ignore-whitespace",
+                "--remove-empty-files",
+                "--reverse",
+                "--forward"
+            ]
+            .map(String::from)
+            .to_vec())
+        );
+        for (opts, refused) in [
+            ("-d /somewhere", "-d"),
+            ("-l -o /tmp/out", "-o"),
+            ("--directory=/somewhere", "--directory=/somewhere"),
+            ("--output=x", "--output=x"),
+            ("-r rej", "-r"),
+            ("-p0", "-p0"),
+            ("-i other.patch", "-i"),
+            ("-F", "-F"),
+            ("-Fx", "-Fx"),
+            ("--fuzz=", "--fuzz="),
+            ("--fuzz=1;x", "--fuzz=1;x"),
+            ("-lo/tmp/out", "-lo/tmp/out"),
+            ("x", "x"),
+        ] {
+            assert_eq!(allowed_patch_opts(opts), Err(refused.to_string()), "{opts}");
+        }
+    }
+
+    #[test]
+    fn a_patch_entry_with_a_refused_option_does_not_run_patch() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("pkg-2.0");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(outside.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        let patch = temp.path().join("fix.patch");
+        std::fs::write(
+            &patch,
+            "--- pkg.orig/a.txt\n+++ pkg/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n",
+        )
+        .unwrap();
+        let entry = PatchEntry {
+            name: "fix.patch".into(),
+            level: Some(1),
+            opts: Some(format!("-d {}", outside.display())),
+            copy_only: false,
+        };
+        let SourceVerdict::Fails(reason) = judge(&entry, &patch, &root) else {
+            panic!("a refused option must leave the patch undecided");
+        };
+        assert!(reason.contains("fix.patch"), "{reason}");
+        assert!(reason.contains("\"-d\""), "{reason}");
+        for dir in [&root, &outside] {
+            assert_eq!(
+                std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+                "one\ntwo\nthree\n"
+            );
+        }
     }
 
     fn plain_entry(level: Option<u32>) -> PatchEntry {

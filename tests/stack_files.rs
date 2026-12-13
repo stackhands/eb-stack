@@ -316,19 +316,22 @@ fn an_unreadable_absolute_path_is_unchecked() {
 #[test]
 fn the_mcp_tool_reports_the_same_missing_patch() {
     let call = |easystack: &str, tree: String| {
-        eb_stack::mcp::handle_message(&serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {
-                "name": "eb_stack_files",
-                "arguments": {
-                    "easystack": [arg(&fixture(easystack))],
-                    "easyconfigs": [arg(&fixture("pr1842/robot-5.4.1"))],
-                    "commit_tree": [tree],
+        eb_stack::mcp::handle_message_scoped(
+            &mcp_scope(),
+            &serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "eb_stack_files",
+                    "arguments": {
+                        "easystack": [arg(&fixture(easystack))],
+                        "easyconfigs": [arg(&fixture("pr1842/robot-5.4.1"))],
+                        "commit_tree": [tree],
+                    }
                 }
-            }
-        }))
+            }),
+        )
         .expect("tool response")
     };
     let failed = call(
@@ -346,4 +349,15 @@ fn the_mcp_tool_reports_the_same_missing_patch() {
     assert_eq!(body["missing"], serde_json::json!([]), "{clean}");
     assert_eq!(body["easyconfigs"], 1, "{clean}");
     assert_eq!(body["files"], 4, "{clean}");
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
 }

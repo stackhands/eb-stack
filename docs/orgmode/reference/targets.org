@@ -46,7 +46,11 @@ fails with a ~reason~.
 
 SSH transport stages a bundle at
 ~<work_root>/bundles/<local-bundle-name>~. Commands are shell-quoted before
-being passed to the remote host.
+being passed to the remote host. ~host~ is one argument of the ssh command
+line and the start of the rsync destination: a value that starts with ~-~,
+or whose part after ~@~ does, would be read as an option, and
+~target list~, ~target doctor~, ~campaign run~ and their tools refuse the
+configuration and name the target.
 
 * Executor
 

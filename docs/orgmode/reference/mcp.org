@@ -2,11 +2,15 @@
 #+OPTIONS: toc:t num:nil author:nil
 
 ~eb-stack mcp~ serves the version-one commands on stdin and stdout.
-One JSON-RPC object occupies one line. ~--workspace~ sets the root for
-the recipe file tools and exports ~EB_STACK_WORKSPACE~ for that process.
+One JSON-RPC object occupies one line. ~--workspace~ sets the workspace
+root, the one directory a tool call writes in and the root for the
+recipe file tools, and exports ~EB_STACK_WORKSPACE~ for that process.
 When the flag is omitted, an existing ~EB_STACK_WORKSPACE~ is kept.
-Otherwise the server uses its current directory. ~eb-stack mcp --help~
-prints those flags and exits 0.
+Otherwise the server uses its current directory. ~--read-root~ names a
+directory a tool call may also read, and ~--config~ a target
+configuration file; see
+[[*What a tool call cannot do][what a tool call cannot do]].
+~eb-stack mcp --help~ prints those flags and exits 0.
 
 The registry manifest is ~server.json~ at the repository root. The file
 uses the 2025-12-11 server schema
@@ -173,4 +177,271 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 | ~eb_build_log~ | Read an EasyBuild log by step |
 | ~eb_build_test~ | Run a build |
 
-~eb_build_test~ runs only when ~EB_STACK_ALLOW_BUILD=1~.
+~eb_build_test~, ~eb_easyblock_dry_run~ and ~eb_campaign_run~ run only
+when ~EB_STACK_ALLOW_BUILD=1~; see [[*The build switch][the build switch]].
+
+* What a tool call cannot do
+
+The client that drives the server is not the operator who started it, so
+some arguments of the CLI are closed to a tool call.
+
+~eb_stack_admit~ refuses ~quota_cmd~ and ~live_jobs_cmd~. Both are shell
+command lines on the CLI (~--quota-cmd~, ~--live-jobs-cmd~). A call that
+carries either one is a tool error that names the argument to pass
+instead, ~quota_json~ or ~live_jobs~, and it runs nothing and writes no
+reservation. The two names stay in the tool schema, which lists every
+flag of ~stack admit~.
+
+~eb_stack_admit~ also needs ~quota_json~, and the value names a file.
+~stack admit --quota-json -~ reads the quota from standard input; the
+standard input of the server carries the protocol, so a call without
+~quota_json~, or with ~-~, is a tool error and nothing is read or
+written.
+
+** Path arguments
+
+Every path a tool call names is resolved before the tool runs: symlinks
+are followed, and a path that does not exist yet is judged by its
+deepest existing directory plus the components still to be created. The
+resolved path has to lie
+
+- inside the workspace root, for a path the tool creates, writes, locks
+  or deletes;
+- inside the workspace root or a read root, for a path the tool reads.
+
+A file an input names is checked the same way when the tool opens it:
+~eb_stack_sbom~ reads the recipe at each ~easyconfig_path~ of the lock,
+and a lock that names a recipe outside the workspace root and the read
+roots is a tool error that names the package, before anything is
+written. An easystack entry is cut to its file name and looked up only
+under the ~easyconfigs~ directories of the call, so a path written in an
+easystack is never opened.
+
+A read root is a directory the operator names when starting the server.
+There is none by default, so a call reads only inside the workspace:
+
+#+begin_src bash
+eb-stack mcp --workspace /tmp/eb-work --read-root examples/stacks --read-root fixtures/foreign_ingest
+EB_STACK_MCP_READ_ROOTS=examples/stacks:fixtures/foreign_ingest eb-stack mcp --workspace /tmp/eb-work
+#+end_src
+
+~--read-root~ repeats and adds to ~EB_STACK_MCP_READ_ROOTS~, a list
+separated the way ~PATH~ is. A tool call cannot add a read root, and no
+read root is ever written to. A path outside is a tool error that starts
+with ~argument NAME:~, and the tool does not run. A ~..~ below a
+directory that does not exist and a symlink to a missing target are
+errors too.
+
+A relative path in these arguments starts at the server's current
+directory, as it does for the command, so a server whose current
+directory is not the workspace or a read root takes absolute paths. An
+output argument left out (~lock_out~, ~out~ or ~out_dir~ where the
+command has a default name) is written under the workspace root.
+
+The check covers these arguments. An array is checked element by
+element.
+
+| Tool | Read | Written |
+|-
+| ~eb_package_inspect~ | ~source~ (when it names a file), ~package_configs~ | ~out_dir~ |
+| ~eb_package_plan~ | ~source~ (when it names a file), ~easyconfigs~, ~stack_policy~, ~policy~, ~package_configs~, ~package_index~, ~package_catalogs~, ~package_sources~, ~easybuild_sources~, ~conda_sources~, ~spack_sources~, ~cargo_sources~ | ~out_dir~ |
+| ~eb_package_bump~ | ~source~, ~easyconfigs~, ~stack_policy~, ~policy~, ~package_configs~, ~hierarchy_fixture~, ~foreign~, ~overrides~ | ~out_dir~ |
+| ~eb_package_latest~ | ~source~ (when it names a file), ~overrides~ | - |
+| ~eb_recipe_diff~ | ~recipes~, ~recipe~ | - |
+| ~eb_recipe_check~ | ~recipe~, ~easyconfigs~, ~source_tree~, ~easyblocks~ | - |
+| ~eb_recipe_lint~ | ~recipes~, ~recipe~, ~base~ | - |
+| ~eb_dep_versions~ | ~easyconfigs~ | - |
+| ~eb_recipe_format~ | ~recipe~ | ~recipe~ when formatted in place, ~out~ |
+| ~eb_module_lint~ | ~modules~, ~base~ | - |
+| ~eb_stack_solve~ | ~easyconfigs~, ~stack_policy~, ~policy~, ~roots_from_build_list~, ~baseline_easyconfigs~, ~baseline_easystack~, ~baseline_commits_from~, ~jenkins_flags_from~ | ~lock_out~, ~sbom_out~, ~build_list_out~, ~jenkins_build_list_out~, ~stack_diff_out~, ~dot_out~ |
+| ~eb_stack_sbom~ | ~lock~, ~osv_cache~, ~reachability~ | ~out~, ~backport_list~ |
+| ~eb_stack_order~ | ~easyconfigs~, ~installed~ | ~out~, ~easystack_out~, ~hashes_out~ |
+| ~eb_stack_easystack~ | ~lock~, ~build_list~, ~licensed_file~ | ~out~, ~out_dir~ |
+| ~eb_stack_sections~ | ~list~, ~from~ | ~out~ |
+| ~eb_stack_from_commit~ | ~easystack~, ~easyconfigs_repo~, ~easyblocks_repo~ | ~easystack~ with ~rewrite~ |
+| ~eb_stack_gap~ | ~installed~, ~site~, ~older~, ~easyconfigs~, ~exclude_file~, ~open_layer~, ~open_easyconfigs~ | ~out_dir~ |
+| ~eb_stack_provided~ | ~build_list~, ~installed~, ~baseline_lock~, ~family_lock~, ~licensed_file~, ~ledger~ | - |
+| ~eb_stack_buildenv~ | ~build_list~, ~installed~ | - |
+| ~eb_stack_shadow~ | ~easyconfigs~, ~base~ | - |
+| ~eb_stack_batch~ | ~roots_file~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~installed~, ~installed_modulerc~, ~open_prs~, ~easyconfigs_repo~, ~unsupported~, ~known_failures~, ~oom_profile~, ~oom_resources~ | ~out_dir~ |
+| ~eb_stack_shard~ | ~build_list~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~pr_tree~ (after ~KEY=~), ~installed~, ~installed_modules_dir~, ~weights~, ~inode_footprints~, ~easyconfigs_repo~, ~storage_policy~ | ~commit_cache~, ~out_dir~ |
+| ~eb_stack_capacity~ | ~snapshot~ | - |
+| ~eb_stack_footprints~ | ~ledger~, ~table~ | ~out~ |
+| ~eb_stack_admit~ | ~quota_json~ | ~lock~, ~reservations~ |
+| ~eb_stack_arch~ | ~easystack~, ~easyconfigs~, ~installed~ (after ~KEY=~), ~additional_arch~ (after ~KEY=~), ~unsupported~ | - |
+| ~eb_stack_files~ | ~easystack~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~easyconfigs_repo~, ~sourcepath~, ~path_map~ (after ~KEY=~) | - |
+| ~eb_stack_generation~ | ~easystack~, ~pr~, ~deployed~, ~generations~ | - |
+| ~eb_stack_cuda_cc~ | ~easystack~, ~easyconfigs~, ~cuda_table~, ~accelerator_targets~, ~easyblock_map~ | - |
+| ~eb_stack_known_failures~ | ~easystack~, ~easyconfigs~, ~installed~, ~known_failures~ | - |
+| ~eb_stack_oom~ | ~easystack~, ~easyconfigs~, ~installed~, ~profile~, ~resources~, ~job_memory~, ~hooks~ | - |
+| ~eb_stack_bot_classify~ | ~files~ | - |
+| ~eb_campaign_status~ | ~state~ | - |
+| ~eb_campaign_finding_claim~ | - | ~state~ |
+| ~eb_campaign_finding_resolve~ | - | ~state~ |
+| ~eb_pr_overlap~ | ~pr~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~installed~, ~installed_modulerc~, ~easyblocks~, ~arch_installed~ (after ~KEY=~) | ~out_dir~ |
+| ~eb_rebuild_set~ | ~changed~ (when it names a file), ~easystack~, ~findings~, ~reachability~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~installed~, ~installed_modulerc~, ~easyblocks~, ~prefix~, ~bindings~ | ~out_dir~ |
+| ~eb_component_reach~ | ~easyconfigs~, ~installed~, ~easystack~, ~compat_layer~, ~bindings~, ~osv_cache~ | ~out_dir~ |
+| ~eb_easyblock_reach~ | ~easyblocks~, ~framework~, ~easyconfigs~, ~file~, ~remote~ (when it names a file), ~repo~, ~installed~ | ~out_dir~, ~repo~, or the first ~easyblocks~ path, with ~pr~ |
+| ~eb_repro_summary~ | ~scores~, ~ratchet~ | - |
+| ~eb_ledger_append~ | ~record~, ~expect_head~, ~key~ | ~log~, ~tiles~, ~head_out~ |
+| ~eb_ledger_head~ | ~key~ | ~log~, ~tiles~, ~out~ |
+| ~eb_ledger_tiles~ | - | ~log~, ~tiles~ |
+| ~eb_ledger_find~ | ~public_key~ | ~log~, ~tiles~ |
+| ~eb_ledger_show~ | - | ~log~ |
+| ~eb_ledger_verify~ | ~public_key~, ~head~, ~from~, ~to~ | ~log~, ~tiles~ |
+| ~eb_ledger_prove~ | ~head~, ~public_key~ | ~log~, ~out~ |
+| ~eb_ledger_backfill~ | ~key~, ~public_key~, ~manifest~ | ~log~, ~head~ |
+| ~eb_ledger_anchor~ | ~key~, ~public_key~ | ~log~, ~anchors~ |
+| ~eb_ledger_verify_anchors~ | ~anchors~, ~public_key~ | ~log~ |
+| ~eb_ledger_project~ | ~head~, ~public_key~ | ~log~, ~out~ |
+| ~eb_ledger_ingest_bot~ | ~tarball~, ~meta~, ~expect_head~, ~key~ | ~log~, ~tiles~, ~head_out~ |
+| ~eb_ledger_ingest_closure~ | ~export~, ~expect_head~, ~key~, ~public_key~ | ~log~, ~tiles~, ~head_out~, ~proof_out~ |
+| ~eb_ledger_move~ | ~expect_head~, ~key~ | ~log~, ~tiles~, ~head_out~ |
+
+Every ledger tool takes ~log~ and ~tiles~ as written paths, because the
+tile store and the writer lock sit beside the log. A value of the form
+~KEY=PATH~ (~commit_tree~, ~pr_tree~, ~arch_installed~, ~path_map~, and
+~installed~ and ~additional_arch~ of ~eb_stack_arch~) is checked on the
+part after the first ~=~. ~source~ of the package tools, ~changed~ of
+~eb_rebuild_set~ and ~remote~ of ~eb_easyblock_reach~ are checked when
+the value names an existing file or directory; otherwise the value is a
+registry name, a file name or a git remote and nothing is opened for it.
+
+These tools resolve their paths inside the workspace root themselves,
+relative to that root:
+
+| Tool | Read | Written |
+|-
+| ~eb_recipe_read~, ~eb_recipe_list~, ~eb_recipe_grep~ | ~path~ | - |
+| ~eb_recipe_edit~, ~eb_recipe_apply_suggestion~, ~eb_recipe_write~ | - | ~path~ |
+| ~eb_build_log~ | ~path~ | - |
+| ~eb_easyblock_dry_run~, ~eb_build_test~ | ~recipe~, ~easyblocks~, ~robot~ | run directory under ~.eb-stack/~ |
+| ~eb_campaign_run~ | ~bundle~ | ~state~ |
+
+The check is on the arguments of a call. A file a tool reads can name
+further files (a stack lock lists easyconfig paths, an easystack lists
+recipes), and those are opened as the command opens them; keep such
+inputs under the operator's control or inside the workspace.
+
+** Target configuration
+
+A target configuration names programs: the transport, the runtime and
+the EasyBuild command of each target. ~eb_target_doctor~ and
+~eb_campaign_run~ start them, so the files are fixed when the server
+starts and a tool call does not supply one:
+
+#+begin_src bash
+eb-stack mcp --workspace . --config examples/targets/base.toml --config examples/targets/local-podman.toml
+EB_STACK_MCP_TARGET_CONFIGS=examples/targets/base.toml:examples/targets/local-podman.toml eb-stack mcp --workspace .
+#+end_src
+
+~--config~ repeats for layers, in order, and sets
+~EB_STACK_MCP_TARGET_CONFIGS~ for the process; the variable is a list
+separated the way ~PATH~ is. ~eb_target_list~, ~eb_target_doctor~ and
+~eb_campaign_run~ load every start-time file, whatever the call says.
+~configs~ stays in the three schemas as an optional argument. A call may
+leave it out, or repeat start-time files in it; a path that is not one
+of them, compared after symlinks are resolved, is a tool error that
+starts with ~argument configs:~. On a server started without a target
+configuration the three tools are tool errors that say so.
+
+** The build switch
+
+Three tools start EasyBuild or a verification program, and each one is a
+tool error unless the server process has ~EB_STACK_ALLOW_BUILD=1~ in its
+environment. Any other value, or none, leaves builds off.
+
+| Tool | What it starts |
+|-
+| ~eb_build_test~ | ~eb~ on one recipe: a build with ~--rebuild~ |
+| ~eb_easyblock_dry_run~ | ~eb -x~ and, with ~robot~, ~eb --show-config~ |
+| ~eb_campaign_run~ | the target's EasyBuild command and the bundle's verification programs |
+
+#+begin_src bash
+EB_STACK_ALLOW_BUILD=1 eb-stack mcp --workspace .
+#+end_src
+
+The error names the tool and the variable. ~eb_build_test~ and
+~eb_campaign_run~ refuse before they read an argument;
+~eb_easyblock_dry_run~ refuses after it has checked ~try_amend~ and
+before it resolves a path, creates its run directory or starts ~eb~. A
+dry run compiles and installs nothing, but EasyBuild evaluates the recipe
+and imports the easyblock modules passed in ~easyblocks~, which are
+Python files a client can write, so it waits for the same switch as a
+build.
+
+~eb_recipe_lint~ does not refuse without the switch. It runs its own
+checks and leaves ~eb --check-contrib~ out, because EasyBuild evaluates
+the recipe to check it; ~check_contrib.ran~ is false and
+~check_contrib.detail~ names the variable.
+
+~eb_target_doctor~ starts the transport, executor, runtime and EasyBuild
+commands of a target with a fixed probe argument (~true~, ~--version~
+or ~--help~). It runs without the switch; the commands come from the
+start-time target configuration, not from the call.
+
+** Campaign paths and verification programs
+
+~eb_campaign_run~ resolves ~bundle~ and ~state~ inside the workspace
+root, the way the recipe file tools resolve a path: a ~..~ component, an
+absolute path outside the root and a symlink that leaves it are tool
+errors. ~package.plan.json~ in the bundle states each verification
+command as a program and its arguments, and a client can write that
+file. The tool therefore runs a verification program only when it is a
+bare name (letters, digits, ~.~, ~_~, ~+~ and ~-~; no path) that the
+operator listed when starting the server:
+
+#+begin_src bash
+EB_STACK_MCP_VERIFY_PROGRAMS=eb,module eb-stack mcp --workspace .
+#+end_src
+
+The list is comma-separated. With the variable unset or empty, a bundle
+that has any verification command is refused before the state file is
+written and before a recipe builds, and the error names the program, the
+profile and the variable. A listed program runs with the arguments the
+bundle gives it, so a shell or an interpreter on the list runs whatever
+the bundle says. ~campaign run~ on the command line reads no such list.
+
+~eb_easyblock_dry_run~ and ~eb_build_test~ pass each ~try_amend~ value
+to ~eb --try-amend~. A value that names a parameter EasyBuild runs as a
+command, splices into one, or writes into the module file is a tool
+error: ~preconfigopts~, ~configopts~, ~prebuildopts~, ~buildopts~,
+~preinstallopts~, ~installopts~, ~postinstallcmds~, ~pretestopts~,
+~testopts~, ~runtest~, ~sanity_check_commands~, ~modluafooter~,
+~modtclfooter~, ~exts_list~ and ~components~. Those are set in the
+recipe file, where ~eb_recipe_diff~ shows the change.
+
+A server whose client may not run code as the serving account leaves
+~EB_STACK_ALLOW_BUILD~ unset. With the switch set, ~EB_STACK_EB=none~
+still keeps ~eb~ from running: the dry run then reports an environment
+failure.
+
+** Git repositories
+
+A repository a call names can carry its own configuration, and git runs
+the programs that file names. Every ~git~ this server and the command
+line start gets the same overrides on its command line, where they win
+over the repository file:
+
+| Setting | Effect |
+|---------+--------|
+| ~core.sshCommand=ssh~ | an SSH remote runs ~ssh~ from ~PATH~ |
+| ~core.fsmonitor=false~ | no file system monitor program |
+| ~core.hooksPath=/dev/null~ | no hook, ~reference-transaction~ on a fetch included |
+| ~protocol.ext.allow=never~ | an ~ext::~ remote is refused |
+| ~core.pager=cat~ | no pager program |
+| ~credential.helper=~, ~core.askPass=~ | no credential helper and no prompt program |
+| ~core.alternateRefsCommand=true~ | no configured command lists the refs of an alternate |
+| ~log.showSignature=false~ | ~git log~ starts no signature verifier |
+
+The environment of that ~git~ has ~GIT_TERMINAL_PROMPT=0~, an empty
+~GIT_PROXY_COMMAND~ (which keeps ~core.gitProxy~ of the repository from
+running) and neither ~GIT_SSH_COMMAND~ nor ~GIT_EXTERNAL_DIFF~. A
+~diff~ and a ~show~ pass ~--no-ext-diff --no-textconv~, and the pull
+request fetch of ~eb_easyblock_reach~ passes
+~--upload-pack=git-upload-pack~ and ~--no-recurse-submodules~, so
+~diff.external~, a textconv driver and ~remote.NAME.uploadpack~ start
+nothing. ~uploadpack.packObjectsHook~ is read by git only from the
+system and user configuration, and no command here checks files out, so
+a filter driver does not run. A fetch over HTTPS that needs a credential
+fails instead of asking a helper; fetch such a ref before the call.
