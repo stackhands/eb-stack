@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.15.1 - 2026-12-13
+
+### Changed
+
+- The `Release` workflow installs dist on the Windows runner, whose shell has no `unzip`: the installer script extracts the checked archive with the system `tar` or PowerShell there. Release 0.15.0 has no GitHub release assets for that reason; its crate is on crates.io.
+
+
 ## 0.15.0 - 2026-12-13
 
 ### Fixed
