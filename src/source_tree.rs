@@ -63,7 +63,7 @@ fn descend_into_sdist_root(tree: &Path) -> std::path::PathBuf {
     let mut directories = entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir());
+        .filter(|path| crate::workspace_fs::link_stays_in_roots(path) && path.is_dir());
     let Some(only) = directories.next() else {
         return tree.to_path_buf();
     };
@@ -227,6 +227,9 @@ fn scan_python_imports(recipe: &mut ForeignRecipe, tree: &Path) {
         let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
         paths.sort();
         for path in paths {
+            if !crate::workspace_fs::link_stays_in_roots(&path) {
+                continue;
+            }
             let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };

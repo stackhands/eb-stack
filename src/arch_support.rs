@@ -472,6 +472,9 @@ fn easystack_files(path: &Path) -> Result<Vec<PathBuf>> {
         for entry in read {
             let entry = entry.with_context(|| format!("read {}", dir.display()))?;
             let child = entry.path();
+            if !crate::workspace_fs::link_stays_in_roots(&child) {
+                continue;
+            }
             if child.is_dir() {
                 stack.push(child);
                 continue;

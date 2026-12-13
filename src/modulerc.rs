@@ -106,6 +106,9 @@ fn collect_modulercs(dir: &Path, files: &mut Vec<std::path::PathBuf>) -> std::io
         .collect::<Result<Vec<_>, _>>()?;
     entries.sort();
     for path in entries {
+        if !crate::workspace_fs::link_stays_in_roots(&path) {
+            continue;
+        }
         if path.is_dir() {
             collect_modulercs(&path, files)?;
         } else if path.file_name().and_then(|name| name.to_str()) == Some(".modulerc.lua") {
