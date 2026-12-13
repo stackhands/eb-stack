@@ -9358,11 +9358,13 @@ eb_ledger_move
 That is 69 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
-`eb_stack_sbom` reads the Cbc lock:
+`eb_stack_sbom` reads the Cbc lock. The server writes only inside its
+workspace, which holds the lock and the output, and `--read-root .` lets
+it read the recipes the lock names in this checkout:
 
 ```bash
 printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"eb_stack_sbom","arguments":{"lock":"/tmp/sbom-demo/stack.lock.json","out":"/tmp/sbom-demo/mcp-stack.cdx.json"}}}' \
-  | eb-stack mcp
+  | eb-stack mcp --workspace /tmp/sbom-demo --read-root .
 ```
 
 ```text
