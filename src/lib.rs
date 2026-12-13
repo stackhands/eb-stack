@@ -43,6 +43,7 @@ pub mod findings;
 pub mod fix_cost;
 pub mod gap;
 pub mod generation_lint;
+mod git_cmd;
 pub use crate::ecosystem::parse_package_index;
 mod foreign;
 pub mod from_commit;
@@ -669,9 +670,7 @@ fn overlay_from_commits(
     entries: &[easystack::EasystackEntry],
 ) -> Result<Vec<(String, Candidate)>> {
     let git = |args: &[&str]| -> Result<String> {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo)
+        let out = git_cmd::git(Some(repo))
             .args(args)
             .output()
             .with_context(|| format!("running git in {}", repo.display()))?;
@@ -711,7 +710,12 @@ fn overlay_from_commits(
                 let Some(path) = listing.lines().find(|p| p.ends_with(&format!("/{file}"))) else {
                     continue;
                 };
-                let text = git(&["show", &format!("{commit}:{path}")])?;
+                let text = git(&[
+                    "show",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    &format!("{commit}:{path}"),
+                ])?;
                 let dst = root.join(path);
                 std::fs::create_dir_all(dst.parent().expect("a file has a parent"))?;
                 std::fs::write(&dst, text)?;

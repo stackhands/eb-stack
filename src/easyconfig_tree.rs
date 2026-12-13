@@ -11,7 +11,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The directories a walk over a tree on disk has entered, by canonical path.
 ///
@@ -152,7 +152,7 @@ impl Tree {
             }
             TreeKind::Git { repo, commit, .. } => {
                 let spec = format!("{commit}:easybuild/easyconfigs/{rel}");
-                git_output(repo, &["show", &spec])?
+                git_output(repo, &["show", "--no-ext-diff", "--no-textconv", &spec])?
                     .ok_or_else(|| anyhow::anyhow!("git show {spec} in {}", repo.display()))
             }
         }
@@ -310,9 +310,7 @@ impl Tree {
 /// Run git in `repo`; `None` when git exits non-zero. Stdout loses its
 /// trailing whitespace.
 pub(crate) fn git_output(repo: &Path, args: &[&str]) -> Result<Option<String>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let output = crate::git_cmd::git(Some(repo))
         .args(args)
         .output()
         .with_context(|| format!("run git in {}", repo.display()))?;
@@ -332,9 +330,7 @@ fn cat_file_batch(repo: &Path, ids: &[String]) -> Result<Vec<Vec<u8>>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let mut child = crate::git_cmd::git(Some(repo))
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -464,6 +460,7 @@ pub(crate) fn locate_in<'t>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
         let status = Command::new("git")

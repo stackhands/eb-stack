@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// One release tag: the version a recipe can pin, and the commit it points at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -413,11 +413,7 @@ fn read_tag_cache(path: &Path) -> Option<Vec<ReleaseTag>> {
 }
 
 fn git(dir: Option<&Path>, args: &[&str]) -> Result<Output, String> {
-    let mut cmd = Command::new("git");
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    if let Some(dir) = dir {
-        cmd.arg("-C").arg(dir);
-    }
+    let mut cmd = crate::git_cmd::git(dir);
     cmd.args(args);
     cmd.output()
         .map_err(|error| format!("git {}: {error}", args.join(" ")))
@@ -439,6 +435,7 @@ fn git_ok(dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::process::Command;
 
     #[test]
     fn ls_remote_peels_annotated_tags_and_drops_non_releases() {

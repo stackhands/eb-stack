@@ -2048,9 +2048,7 @@ pub fn run_stack_batch(args: &StackBatchRequest) -> Result<StackBatchRun> {
 /// already carries its file, else the last commit on `HEAD` that touched it.
 fn release_pin(repo: &Path, easybuild_version: &str, file: &str) -> Result<Option<String>> {
     let git = |args: &[&str]| -> Result<String> {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo)
+        let out = crate::git_cmd::git(Some(repo))
             .args(args)
             .output()
             .with_context(|| format!("git in {}", repo.display()))?;
@@ -2083,9 +2081,7 @@ fn release_pin(repo: &Path, easybuild_version: &str, file: &str) -> Result<Optio
         &format!("{tag}^{{commit}}"),
     ])
     .with_context(|| format!("--easyconfigs-repo has no tag {tag}; fetch the tags first"))?;
-    let in_release = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let in_release = crate::git_cmd::git(Some(repo))
         .args(["cat-file", "-e", &format!("{tag}:{path}")])
         .stderr(std::process::Stdio::null())
         .status()

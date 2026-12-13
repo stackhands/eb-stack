@@ -12873,6 +12873,36 @@ A server whose client may not run code as the serving account leaves
 still keeps `eb` from running: the dry run then reports an environment
 failure.
 
+## Git repositories
+
+A repository a call names can carry its own configuration, and git runs
+the programs that file names. Every `git` this server and the command
+line start gets the same overrides on its command line, where they win
+over the repository file:
+
+| Setting | Effect |
+| --- | --- |
+| `core.sshCommand=ssh` | an SSH remote runs `ssh` from `PATH` |
+| `core.fsmonitor=false` | no file system monitor program |
+| `core.hooksPath=/dev/null` | no hook, `reference-transaction` on a fetch included |
+| `protocol.ext.allow=never` | an `ext::` remote is refused |
+| `core.pager=cat` | no pager program |
+| `credential.helper=`, `core.askPass=` | no credential helper and no prompt program |
+| `core.alternateRefsCommand=true` | no configured command lists the refs of an alternate |
+| `log.showSignature=false` | `git log` starts no signature verifier |
+
+The environment of that `git` has `GIT_TERMINAL_PROMPT=0`, an empty
+`GIT_PROXY_COMMAND` (which keeps `core.gitProxy` of the repository from
+running) and neither `GIT_SSH_COMMAND` nor `GIT_EXTERNAL_DIFF`. A
+`diff` and a `show` pass `--no-ext-diff --no-textconv`, and the pull
+request fetch of `eb_easyblock_reach` passes
+`--upload-pack=git-upload-pack` and `--no-recurse-submodules`, so
+`diff.external`, a textconv driver and `remote.NAME.uploadpack` start
+nothing. `uploadpack.packObjectsHook` is read by git only from the
+system and user configuration, and no command here checks files out, so
+a filter driver does not run. A fetch over HTTPS that needs a credential
+fails instead of asking a helper; fetch such a ref before the call.
+
 # Package bundle reference
 
 `package inspect`, `package plan`, and `package bump` write a version-one

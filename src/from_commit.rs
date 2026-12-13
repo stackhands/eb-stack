@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// Arguments for `stack from-commit`.
 pub struct FromCommitRequest {
@@ -539,9 +539,7 @@ fn is_ancestor(repo: &Path, pin: &str, tag: &str) -> Result<bool> {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<Output> {
-    Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    crate::git_cmd::git(Some(repo))
         .args(args)
         .output()
         .with_context(|| format!("running git {} in {}", args.join(" "), repo.display()))
