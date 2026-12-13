@@ -62,7 +62,17 @@ dest="$HOME/.cargo/bin"
 mkdir -p "$dest"
 case "$asset" in
   *.zip)
-    unzip -q -o "$work/$asset" dist.exe -d "$dest"
+    # The Windows runner's Git Bash has no unzip, and its tar is GNU tar,
+    # which does not read zip; the system tar (bsdtar) and PowerShell do.
+    if command -v unzip > /dev/null 2>&1; then
+      unzip -q -o "$work/$asset" dist.exe -d "$dest"
+    elif [ -x "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" ]; then
+      "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -xf "$(cygpath -w "$work/$asset")" -C "$(cygpath -w "$dest")" dist.exe
+    else
+      powershell.exe -NoProfile -Command "Expand-Archive -Force -LiteralPath '$(cygpath -w "$work/$asset")' -DestinationPath '$(cygpath -w "$work/unzipped")'"
+      cp "$work/unzipped/dist.exe" "$dest/dist.exe"
+    fi
+    [ -f "$dest/dist.exe" ] || { echo "install-dist: dist.exe was not extracted from ${asset}" >&2; exit 1; }
     ;;
   *)
     tar -xf "$work/$asset" -C "$work"
