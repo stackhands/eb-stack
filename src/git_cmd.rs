@@ -74,9 +74,22 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    /// The environment of a test command: no system or user configuration
+    /// of the host, a home directory beside the repository, and an identity
+    /// for the commit.
+    fn hermetic(command: &mut Command, repo: &Path) {
+        command
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("HOME", repo.parent().unwrap_or(repo))
+            .env_remove("XDG_CONFIG_HOME");
+    }
+
     /// Plain git, the way a shell runs it: the control for each case.
     fn plain(repo: &Path) -> Command {
         let mut command = Command::new("git");
+        hermetic(&mut command, repo);
         command
             .arg("-C")
             .arg(repo)
@@ -144,10 +157,57 @@ mod tests {
             std::fs::remove_file(&marker).unwrap();
             run(plain(&repo), &["update-ref", "-d", "refs/heads/other"]);
             let _ = std::fs::remove_file(&marker);
-            run(git(Some(&repo)), case);
+            let mut hardened = git(Some(&repo));
+            hermetic(&mut hardened, &repo);
+            run(hardened, case);
             assert!(
                 !marker.exists(),
                 "git {case:?} ran a program the repository configuration names"
+            );
+        }
+    }
+
+    /// The overrides win over the user's configuration file as they win
+    /// over the repository's: the same three programs, named globally.
+    #[test]
+    fn user_configuration_does_not_choose_a_program() {
+        for case in CASES {
+            let root = tempfile::tempdir().unwrap();
+            let (repo, marker) = hostile_repository(root.path());
+            let script = root.path().join("run.sh").display().to_string();
+            for key in ["core.sshCommand", "core.fsmonitor"] {
+                run(plain(&repo), &["config", "--unset", key]);
+            }
+            let hooks = root.path().join("hooks");
+            std::fs::rename(repo.join(".git/hooks"), &hooks).unwrap();
+            let global = root.path().join("gitconfig");
+            std::fs::write(
+                &global,
+                format!(
+                    "[core]\n\tsshCommand = {script}\n\tfsmonitor = {script}\n\thooksPath = {}\n",
+                    hooks.display()
+                ),
+            )
+            .unwrap();
+
+            let mut control = plain(&repo);
+            control.env("GIT_CONFIG_GLOBAL", &global);
+            run(control, case);
+            assert!(
+                marker.exists(),
+                "control: plain git {case:?} runs the program the user configuration names"
+            );
+            std::fs::remove_file(&marker).unwrap();
+            run(plain(&repo), &["update-ref", "-d", "refs/heads/other"]);
+            let _ = std::fs::remove_file(&marker);
+
+            let mut hardened = git(Some(&repo));
+            hermetic(&mut hardened, &repo);
+            hardened.env("GIT_CONFIG_GLOBAL", &global);
+            run(hardened, case);
+            assert!(
+                !marker.exists(),
+                "git {case:?} ran a program the user configuration names"
             );
         }
     }
