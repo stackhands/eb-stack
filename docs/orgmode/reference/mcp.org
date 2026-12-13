@@ -209,6 +209,14 @@ resolved path has to lie
   or deletes;
 - inside the workspace root or a read root, for a path the tool reads.
 
+A file an input names is checked the same way when the tool opens it:
+~eb_stack_sbom~ reads the recipe at each ~easyconfig_path~ of the lock,
+and a lock that names a recipe outside the workspace root and the read
+roots is a tool error that names the package, before anything is
+written. An easystack entry is cut to its file name and looked up only
+under the ~easyconfigs~ directories of the call, so a path written in an
+easystack is never opened.
+
 A read root is a directory the operator names when starting the server.
 There is none by default, so a call reads only inside the workspace:
 

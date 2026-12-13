@@ -652,6 +652,30 @@ fn confine_write(name: &str, path: &Path) -> Result<(), String> {
     ))
 }
 
+/// Refuse a lock whose `easyconfig_path` of any package resolves outside the
+/// workspace root and the read roots. The SBOM opens each of those recipes,
+/// and whoever wrote the lock chose the paths, so they get the check a path
+/// argument gets, on the path [`crate::sbom::resolve_lock_easyconfig`] opens.
+fn confine_lock_recipes(lock: &StackLock, lock_path: &Path) -> Result<(), String> {
+    let lock_dir = match lock_path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    for package in &lock.packages {
+        if package.easyconfig_path.is_empty() {
+            continue;
+        }
+        let recipe = crate::sbom::resolve_lock_easyconfig(lock_dir, &package.easyconfig_path);
+        confine_read("lock", &recipe).map_err(|error| {
+            format!(
+                "{error} (easyconfig_path of {}/{} in the lock)",
+                package.name, package.version
+            )
+        })?;
+    }
+    Ok(())
+}
+
 /// The output path argument `name`, or `default` under the workspace root
 /// when the call leaves it out, so a default output never lands outside the
 /// workspace, whatever the server's current directory is.
@@ -3920,6 +3944,7 @@ fn stack_sbom(arguments: &Value) -> Result<Value, String> {
         return Err("backport_list needs cve or osv_cache".into());
     }
     let lock: StackLock = load_json_file(&lock_path).map_err(|error| error.to_string())?;
+    confine_lock_recipes(&lock, &lock_path)?;
     let (sbom, stats) = lock_to_cyclonedx_from_recipes(&lock, &lock_path);
     write_json_pretty(&out, &sbom).map_err(|error| error.to_string())?;
     let components = sbom

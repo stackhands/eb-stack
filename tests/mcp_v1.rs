@@ -1683,6 +1683,84 @@ fn mcp_stack_sbom_writes_cyclonedx_from_lock() {
     assert_eq!(sbom["bomFormat"], "CycloneDX");
 }
 
+/// The recipes a lock names are read, so they get the check a path argument
+/// gets: a lock inside the workspace cannot point the SBOM at a file outside.
+#[test]
+fn mcp_stack_sbom_refuses_a_lock_that_names_a_recipe_outside_the_roots() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("workspace");
+    let outside = temp.path().join("outside");
+    for dir in [&workspace, &outside] {
+        std::fs::create_dir_all(dir).expect("dir");
+        std::fs::write(
+            dir.join("zlib.eb"),
+            "name = 'zlib'\nversion = '1.3.1'\ntoolchain = SYSTEM\n",
+        )
+        .expect("recipe");
+    }
+    let scope = eb_stack::mcp::ServerScope {
+        workspace: Some(workspace.clone()),
+        read_roots: Vec::new(),
+        target_configs: Vec::new(),
+    };
+    let lock = |recipe: &std::path::Path| {
+        let path = workspace.join("stack.lock.json");
+        std::fs::write(
+            &path,
+            serde_json::to_string(&json!({
+                "schema_version": 1,
+                "toolchain": {"name": "system", "version": ""},
+                "packages": [{
+                    "name": "zlib",
+                    "version": "1.3.1",
+                    "toolchain": {"name": "system", "version": ""},
+                    "versionsuffix": null,
+                    "easyconfig_path": recipe,
+                }],
+                "solver": {
+                    "engine": "resolvo",
+                    "engine_version": "0",
+                    "timestamp": "2026-01-01T00:00:00Z"
+                }
+            }))
+            .expect("lock json"),
+        )
+        .expect("lock");
+        path
+    };
+    let call = |recipe: &std::path::Path, out: &str| {
+        eb_stack::mcp::handle_message_scoped(
+            &scope,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "eb_stack_sbom",
+                    "arguments": {"lock": lock(recipe), "out": workspace.join(out)}
+                }
+            }),
+        )
+        .expect("sbom response")
+    };
+
+    let refused = call(&outside.join("zlib.eb"), "outside.cdx.json");
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    let text = refused["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        text.starts_with("argument lock: path is outside the workspace root and the read roots")
+            && text.contains("easyconfig_path of zlib/1.3.1 in the lock"),
+        "{text}"
+    );
+    assert!(!workspace.join("outside.cdx.json").exists(), "{refused}");
+
+    let read = call(&workspace.join("zlib.eb"), "inside.cdx.json");
+    assert_eq!(read["result"]["isError"], false, "{read}");
+    assert!(workspace.join("inside.cdx.json").is_file(), "{read}");
+}
+
 #[test]
 fn mcp_stack_sbom_reads_dependency_edges_from_the_lock_recipes() {
     let temp = tempfile::tempdir().expect("tempdir");
