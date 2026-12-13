@@ -1,1 +1,0 @@
-A target whose ssh `host` starts with `-`, or whose part after `@` does, is refused when the configuration is resolved: ssh and rsync would read `-oProxyCommand=...` as an option and run a command on the controlling machine. `target list`, `target doctor`, `campaign run` and their MCP tools report the target and the value.

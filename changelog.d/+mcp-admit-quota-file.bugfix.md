@@ -1,1 +1,0 @@
-`eb_stack_admit` is a tool error without `quota_json`, and with `quota_json` set to `-`, which `stack admit` reads as standard input. The standard input of the MCP server carries the protocol, so a call names a quota file. `stack admit` on the command line is unchanged.

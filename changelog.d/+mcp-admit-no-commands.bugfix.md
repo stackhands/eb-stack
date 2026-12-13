@@ -1,1 +1,0 @@
-The `eb_stack_admit` tool refuses `quota_cmd` and `live_jobs_cmd`, which run a shell command line: a call that carries either is a tool error that names `quota_json` or `live_jobs`, and nothing runs. `stack admit --quota-cmd` and `--live-jobs-cmd` on the command line are unchanged.
