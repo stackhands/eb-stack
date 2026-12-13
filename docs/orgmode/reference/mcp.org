@@ -192,6 +192,12 @@ instead, ~quota_json~ or ~live_jobs~, and it runs nothing and writes no
 reservation. The two names stay in the tool schema, which lists every
 flag of ~stack admit~.
 
+~eb_stack_admit~ also needs ~quota_json~, and the value names a file.
+~stack admit --quota-json -~ reads the quota from standard input; the
+standard input of the server carries the protocol, so a call without
+~quota_json~, or with ~-~, is a tool error and nothing is read or
+written.
+
 ** Path arguments
 
 Every path a tool call names is resolved before the tool runs: symlinks

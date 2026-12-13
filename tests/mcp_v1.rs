@@ -4613,6 +4613,32 @@ fn mcp_stack_admit_refuses_the_command_arguments() {
 }
 
 #[test]
+fn mcp_stack_admit_needs_a_quota_file_and_does_not_read_standard_input() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let reservations = temp.path().join("reservations");
+    std::fs::create_dir(&reservations).expect("reservations");
+    for (id, quota) in [(9111, None), (9112, Some("-"))] {
+        let mut arguments = json!({
+            "footprint": 1,
+            "job": "j1",
+            "reservations": reservations,
+        });
+        if let Some(quota) = quota {
+            arguments["quota_json"] = json!(quota);
+        }
+        let message = mcp_error_text(id, "eb_stack_admit", arguments);
+        assert_eq!(
+            message,
+            "quota_json is required over MCP and names a file; a tool call does not read standard input"
+        );
+        assert!(
+            !reservations.join("j1.json").exists(),
+            "a call without a quota file wrote a reservation"
+        );
+    }
+}
+
+#[test]
 fn mcp_eb_tools_refuse_a_try_amend_of_a_command_parameter() {
     for (index, parameter) in [
         "preconfigopts",

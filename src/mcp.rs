@@ -1152,7 +1152,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_admit",
-            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is a file with inodes_available, or inodes_soft and inodes_used. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error. quota_cmd and live_jobs_cmd are command lines of the CLI and a call that carries either is a tool error: pass quota_json and live_jobs.",
+            "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is required and is a file with inodes_available, or inodes_soft and inodes_used; `-` is not read as standard input. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error. quota_cmd and live_jobs_cmd are command lines of the CLI and a call that carries either is a tool error: pass quota_json and live_jobs.",
             &[
                 ("footprint", "integer"),
                 ("job", "string"),
@@ -4306,8 +4306,19 @@ fn stack_admit_tool(arguments: &Value) -> Result<Value, String> {
         None | Some(Value::Null) => None,
         Some(_) => Some(string_array(arguments, "live_jobs")?),
     };
+    // `stack admit` reads the quota from standard input for `-`. The
+    // standard input of the server carries the protocol, so a call names a file.
+    let quota_json = match optional_path(arguments, "quota_json") {
+        Some(path) if path != Path::new("-") => path,
+        _ => {
+            return Err(
+                "quota_json is required over MCP and names a file; a tool call does not read standard input"
+                    .to_string(),
+            );
+        }
+    };
     let request = crate::inode_budget::AdmitRequest {
-        quota_json: optional_path(arguments, "quota_json"),
+        quota_json: Some(quota_json),
         quota_cmd: None,
         lock: optional_path(arguments, "lock"),
         lock_kind: match optional_string(arguments, "lock_kind") {
