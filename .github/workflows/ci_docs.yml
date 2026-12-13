@@ -89,6 +89,8 @@ jobs:
           grep -q 'Sitemap: https://eb-stack.rgoswami.me/sitemap.xml' docs/build/robots.txt
           grep -q 'name="description"' docs/build/index.html
           grep -q 'rel="describedby"' docs/build/index.html
+          grep -q 'https://antics-api.turtletech.us/antics.js' docs/build/index.html
+          grep -q 'https://antics.turtletech.us/' docs/build/index.html
           grep -q 'rel="alternate" type="text/markdown"' docs/build/tutorial.html
           test -f docs/build/llms.txt
           test -f docs/build/llms-full.txt
