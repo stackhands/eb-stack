@@ -219,7 +219,9 @@ pub fn read_case_scores(dir: &Path) -> Result<Vec<ReproCaseScore>, ReproReportEr
                 source,
             })?
             .path();
-        if path.extension().and_then(|value| value.to_str()) != Some("json") {
+        if path.extension().and_then(|value| value.to_str()) != Some("json")
+            || !crate::workspace_fs::link_stays_in_roots(&path)
+        {
             continue;
         }
         let text = std::fs::read_to_string(&path).map_err(|source| ReproReportError::Io {

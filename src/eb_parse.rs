@@ -4573,6 +4573,9 @@ pub fn parse_easyconfig_tree_for_arch(
         for ent in rd {
             let ent = ent.map_err(|e| ParseError::Io(dir.display().to_string(), e))?;
             let p = ent.path();
+            if !crate::workspace_fs::link_stays_in_roots(&p) {
+                continue;
+            }
             if p.is_dir() {
                 if visits.first(&p) {
                     stack.push(p);

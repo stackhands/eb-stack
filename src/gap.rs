@@ -564,6 +564,9 @@ fn walk_module_tree(dir: &Path, inventory: &mut ModuleInventory) -> std::io::Res
             continue;
         }
         let path = entry.path();
+        if !crate::workspace_fs::link_stays_in_roots(&path) {
+            continue;
+        }
         let file_type = entry.file_type().map_err(|error| io_at(&path, error))?;
         if file_type.is_symlink() {
             match std::fs::metadata(&path) {

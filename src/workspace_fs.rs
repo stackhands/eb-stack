@@ -1035,6 +1035,100 @@ pub fn resolves_inside(root: &Path, path: &Path) -> Result<bool, String> {
         .is_ok_and(|root| resolved.starts_with(root)))
 }
 
+/// The roots a tree walk stays in while a [`TreeLinkGuard`] is alive on this
+/// thread, and the links it left alone.
+struct TreeLinks {
+    roots: Vec<PathBuf>,
+    refused: Vec<String>,
+}
+
+thread_local! {
+    static TREE_LINKS: std::cell::RefCell<Option<TreeLinks>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// While this lives, [`link_stays_in_roots`] on the same thread refuses a
+/// symbolic link that resolves outside `roots`. The MCP server holds one for
+/// the length of a tool call; the command line holds none, so its walks
+/// follow every link.
+pub struct TreeLinkGuard {
+    previous: Option<TreeLinks>,
+}
+
+impl TreeLinkGuard {
+    /// Start refusing links that leave `roots`. A root that does not exist
+    /// contains nothing.
+    pub fn enter(roots: &[PathBuf]) -> Self {
+        let links = TreeLinks {
+            roots: roots
+                .iter()
+                .filter_map(|root| root.canonicalize().ok())
+                .collect(),
+            refused: Vec::new(),
+        };
+        let previous = TREE_LINKS.with(|active| active.borrow_mut().replace(links));
+        Self { previous }
+    }
+
+    /// The links refused so far under this guard, each with its reason, in
+    /// the order the walks met them and without repeats.
+    pub fn refused(&self) -> Vec<String> {
+        TREE_LINKS.with(|active| {
+            active
+                .borrow()
+                .as_ref()
+                .map(|links| links.refused.clone())
+                .unwrap_or_default()
+        })
+    }
+}
+
+impl Drop for TreeLinkGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        TREE_LINKS.with(|active| *active.borrow_mut() = previous);
+    }
+}
+
+/// Whether a walk may descend into or open `path`, an entry it found under a
+/// directory it was given.
+///
+/// With no [`TreeLinkGuard`] on this thread the answer is yes. With one, a
+/// symbolic link whose target resolves outside the guard's roots is refused
+/// and recorded, so a link planted in a tree cannot lead a read out of the
+/// directories the operator allowed. A link that stays inside the roots, a
+/// plain file and a plain directory pass; so does a link whose target is
+/// missing, which no open can read.
+pub fn link_stays_in_roots(path: &Path) -> bool {
+    TREE_LINKS.with(|active| {
+        let mut active = active.borrow_mut();
+        let Some(links) = active.as_mut() else {
+            return true;
+        };
+        let is_link = path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink());
+        if !is_link {
+            return true;
+        }
+        let Ok(target) = path.canonicalize() else {
+            return true;
+        };
+        if links.roots.iter().any(|root| target.starts_with(root)) {
+            return true;
+        }
+        let reason = format!(
+            "{}: symbolic link to {}, outside the workspace root and the read roots",
+            path.display(),
+            target.display()
+        );
+        if !links.refused.contains(&reason) {
+            links.refused.push(reason);
+        }
+        false
+    })
+}
+
 fn lexical_normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -1143,6 +1237,61 @@ mod tests {
         let error = resolve_through_links(&root.join("new/../../escape")).expect_err("dotdot");
         assert!(error.contains(".. component"), "{error}");
         assert!(resolve_through_links(Path::new("")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tree_walk_under_a_guard_leaves_a_link_that_exits_the_roots() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = temp.path().canonicalize().expect("base");
+        let tree = base.join("workspace/tree");
+        let read_root = base.join("read-root");
+        let outside = base.join("outside");
+        for dir in [&tree, &read_root, &outside] {
+            fs::create_dir_all(dir).expect("dir");
+        }
+        let recipe = |name: &str| format!("name = '{name}'\nversion = '1.0'\ntoolchain = SYSTEM\n");
+        fs::write(tree.join("Plain-1.0.eb"), recipe("Plain")).expect("plain");
+        fs::write(read_root.join("Inner-1.0.eb"), recipe("Inner")).expect("inner");
+        fs::write(outside.join("Leak-1.0.eb"), recipe("Leak")).expect("leak");
+        fs::create_dir(outside.join("more")).expect("more");
+        fs::write(outside.join("more/Deep-1.0.eb"), recipe("Deep")).expect("deep");
+        use std::os::unix::fs::symlink;
+        symlink(read_root.join("Inner-1.0.eb"), tree.join("Inner-1.0.eb")).expect("inner link");
+        symlink(outside.join("Leak-1.0.eb"), tree.join("Leak-1.0.eb")).expect("leak link");
+        symlink(outside.join("more"), tree.join("more")).expect("dir link");
+        symlink(outside.join("missing"), tree.join("dangling")).expect("dangling");
+
+        let names = |tree: &Path| {
+            let mut names: Vec<String> = crate::eb_parse::parse_easyconfig_tree(tree)
+                .expect("tree")
+                .candidates
+                .into_iter()
+                .map(|candidate| candidate.name)
+                .collect();
+            names.sort();
+            names
+        };
+        // No guard: the command line follows every link.
+        assert_eq!(names(&tree), ["Deep", "Inner", "Leak", "Plain"]);
+        assert!(link_stays_in_roots(&tree.join("Leak-1.0.eb")));
+
+        let guard = TreeLinkGuard::enter(&[base.join("workspace"), read_root.clone()]);
+        assert_eq!(names(&tree), ["Inner", "Plain"]);
+        assert!(link_stays_in_roots(&tree.join("dangling")));
+        let refused = guard.refused();
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert!(
+            refused.iter().any(|line| line.contains("Leak-1.0.eb")
+                && line.contains("outside the workspace root and the read roots")),
+            "{refused:?}"
+        );
+        assert!(
+            refused.iter().any(|line| line.contains("more")),
+            "{refused:?}"
+        );
+        drop(guard);
+        assert_eq!(names(&tree), ["Deep", "Inner", "Leak", "Plain"]);
     }
 
     #[cfg(unix)]

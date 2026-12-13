@@ -300,6 +300,9 @@ fn collect_python_files(
         .collect::<Result<Vec<_>, _>>()?;
     entries.sort();
     for path in entries {
+        if !crate::workspace_fs::link_stays_in_roots(&path) {
+            continue;
+        }
         if path.is_dir() {
             if path.file_name().is_some_and(|name| name == "__pycache__") {
                 continue;

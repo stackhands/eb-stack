@@ -2388,6 +2388,9 @@ fn modules_under(root: &Path) -> Result<std::collections::BTreeSet<String>> {
                 continue;
             }
             let path = entry.path();
+            if !crate::workspace_fs::link_stays_in_roots(&path) {
+                continue;
+            }
             let rel = if prefix.is_empty() {
                 name.clone()
             } else {
@@ -2485,6 +2488,9 @@ fn file_on_robot(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
             };
             for entry in entries.flatten() {
                 let path = entry.path();
+                if !crate::workspace_fs::link_stays_in_roots(&path) {
+                    continue;
+                }
                 let Ok(kind) = entry.file_type() else {
                     continue;
                 };

@@ -430,6 +430,9 @@ fn files_named(root: &Path, file_name: &str, ignored: &BTreeSet<&str>) -> Vec<Pa
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            if !crate::workspace_fs::link_stays_in_roots(&path) {
+                continue;
+            }
             let name = entry.file_name().to_string_lossy().into_owned();
             if path.is_dir() {
                 if !ignored.contains(name.as_str()) {

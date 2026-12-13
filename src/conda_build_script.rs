@@ -498,7 +498,7 @@ fn local_source_tree(recipe: &ForeignRecipe, recipe_dir: &Path) -> Option<PathBu
         let mut matches = entries
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
+            .filter(|path| crate::workspace_fs::link_stays_in_roots(path) && path.is_dir())
             .filter(|path| {
                 path.file_name()
                     .and_then(|name| name.to_str())
@@ -515,7 +515,9 @@ fn local_source_tree(recipe: &ForeignRecipe, recipe_dir: &Path) -> Option<PathBu
                     entries
                         .flatten()
                         .map(|entry| entry.path())
-                        .filter(|path| path.is_dir())
+                        .filter(|path| {
+                            crate::workspace_fs::link_stays_in_roots(path) && path.is_dir()
+                        })
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
