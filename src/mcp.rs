@@ -20,9 +20,10 @@ use crate::eb_run::{
     threaded_findings_text, threaded_note, threaded_pairs, EbInvocation, EbRun, ALLOW_BUILD_ENV,
 };
 use crate::eb_style::{
-    format_style, format_style_file, hunks, is_formatting_code, lint_recipe_files_scoped,
-    lint_style, python_syntax_error, review_item_findings, review_item_status,
-    valid_easyconfig_parameters, RecipeScope, ReviewItem, ReviewItemStatus, Severity,
+    format_style, format_style_file, hunks, is_formatting_code, lint_recipe_files_local,
+    lint_recipe_files_scoped, lint_style, python_syntax_error, review_item_findings,
+    review_item_status, valid_easyconfig_parameters, RecipeScope, ReviewItem, ReviewItemStatus,
+    Severity,
 };
 use crate::foreign::ForeignFormat;
 use crate::package::{StackPolicy, STACK_POLICY_SCHEMA_VERSION};
@@ -275,7 +276,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_recipe_lint",
-            "Report what upstream checks on an easyconfig, without rewriting it: E999 (not valid Python), the easyconfigs CI lint (F541, W605, W291), the eb --check-contrib pycodestyle codes (E501, E2xx), the easyconfigs test-suite checks, and review conventions (EB_FMT_PERCENT for '...' % x, EB_FMT_CONCAT for '...' + SHLIB_EXT, EB_SHLIB_HARDCODED, ...). clean is false while any error or any in-scope EB_FMT_* finding remains; a review fix is not done while clean is false. f'lib/%(name)s.{SHLIB_EXT}' is correct and not flagged. Scope: a finding with info: true is outside the review scope and does not count. review_lines (1-based lines the review comment is anchored to) are always in scope, and EB_SHLIB_HARDCODED on them counts too; with several recipes pass review_lines_by_recipe ({recipe: [lines]}) instead. EB_SHLIB_HARDCODED also counts on every line under review_scope \"file\" and on any line you edited. With base (the file before your edit) lines unchanged from base are out of scope unless review_scope is \"file\"; pass review_scope \"file\" when a PR-level comment asks for a style everywhere (\"use f-strings\"). Without base, only untouched '%%(...)s' % X entries are out of scope. Diff-mode errors (EB_SANITY_ENTRY_REMOVED, EB_EASYBLOCK_CHANGED, EB_FMT_TEMPLATE_REMOVED) compare against base, or else against the file as this server first saw it; rebaseline true resets that only when no diff-mode error is outstanding off the review lines. An error the file already had before your edits, on a line the review does not cover, is reported as info (pre-existing) and does not block clean. With review lines, EB_DIFF_OUTSIDE_REVIEW warns about a change far from every review line that is not the reviewed change repeated, and EB_DIFF_SOURCES_CHANGED (blocks clean) about sources, crates, patches or checksums changed when no comment is about them. EB_DEP_EMPTY_VERSION is an error: look the version up with eb_dep_versions. When eb is on PATH, eb --check-contrib findings are merged. review_items lists every review comment ({id, recipe, line_start, line_end, suggestion, comment}; lines as the review showed them; suggestion null for a prose comment and \"\" for an empty suggestion): each one is reported as answered (a change touches its lines, its suggestion is in the file, or its lines are deleted) or open, and EB_REVIEW_ITEM_OPEN blocks clean while any is open. Put an id in no_change_needed when that comment needs no change (a question already answered, or the file already does it) and say why in the final answer.",
+            "Report what upstream checks on an easyconfig, without rewriting it: E999 (not valid Python), the easyconfigs CI lint (F541, W605, W291), the eb --check-contrib pycodestyle codes (E501, E2xx), the easyconfigs test-suite checks, and review conventions (EB_FMT_PERCENT for '...' % x, EB_FMT_CONCAT for '...' + SHLIB_EXT, EB_SHLIB_HARDCODED, ...). clean is false while any error or any in-scope EB_FMT_* finding remains; a review fix is not done while clean is false. f'lib/%(name)s.{SHLIB_EXT}' is correct and not flagged. Scope: a finding with info: true is outside the review scope and does not count. review_lines (1-based lines the review comment is anchored to) are always in scope, and EB_SHLIB_HARDCODED on them counts too; with several recipes pass review_lines_by_recipe ({recipe: [lines]}) instead. EB_SHLIB_HARDCODED also counts on every line under review_scope \"file\" and on any line you edited. With base (the file before your edit) lines unchanged from base are out of scope unless review_scope is \"file\"; pass review_scope \"file\" when a PR-level comment asks for a style everywhere (\"use f-strings\"). Without base, only untouched '%%(...)s' % X entries are out of scope. Diff-mode errors (EB_SANITY_ENTRY_REMOVED, EB_EASYBLOCK_CHANGED, EB_FMT_TEMPLATE_REMOVED) compare against base, or else against the file as this server first saw it; rebaseline true resets that only when no diff-mode error is outstanding off the review lines. An error the file already had before your edits, on a line the review does not cover, is reported as info (pre-existing) and does not block clean. With review lines, EB_DIFF_OUTSIDE_REVIEW warns about a change far from every review line that is not the reviewed change repeated, and EB_DIFF_SOURCES_CHANGED (blocks clean) about sources, crates, patches or checksums changed when no comment is about them. EB_DEP_EMPTY_VERSION is an error: look the version up with eb_dep_versions. When eb is on PATH and the server was started with EB_STACK_ALLOW_BUILD=1, eb --check-contrib findings are merged. review_items lists every review comment ({id, recipe, line_start, line_end, suggestion, comment}; lines as the review showed them; suggestion null for a prose comment and \"\" for an empty suggestion): each one is reported as answered (a change touches its lines, its suggestion is in the file, or its lines are deleted) or open, and EB_REVIEW_ITEM_OPEN blocks clean while any is open. Put an id in no_change_needed when that comment needs no change (a question already answered, or the file already does it) and say why in the final answer.",
             &[("recipes", "array")],
             &[("base", "string"), ("review_lines", "array_int"), ("review_lines_by_recipe", "object_int_arrays"), ("review_scope", "string"), ("rebaseline", "boolean"), ("review_items", "array_review_items"), ("no_change_needed", "array")],
         ),
@@ -299,7 +300,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_easyblock_dry_run",
-            "Run eb -x (extended dry run: nothing is downloaded or compiled) on a recipe with your easyblock modules passed through --include-easyblocks, and return the commands the easyblock generates, grouped by step (configure, build, test, install, ...), with the error lines. Use it after every easyblock edit to see the configure options, make targets and test command your code produces for each recipe and toolchain you were asked about; a recipe with toolchainopts such as openmp is a separate call. environment lists the build environment the dry run reports (what the toolchain and dependencies define, in the form the easyblock reads it); env_filter keeps only names containing that text. toolchain_options is the recipe's toolchainopts as written, and threaded_pairs lists the variables that have a threaded variant (an MT part in the name) with a different value; notes says when the recipe turns a threaded option on, since the plain and threaded variables are both defined either way. recipe and easyblocks are workspace paths; robot adds easyconfig directories searched before the robot paths EasyBuild is configured with (EASYBUILD_ROBOT_PATHS, a configuration file, or its built-in default, as eb --show-config reports them); try_amend takes name=value easyconfig overrides, except the parameters EasyBuild runs as commands or writes into the module file (preconfigopts, configopts, prebuildopts, buildopts, preinstallopts, installopts, postinstallcmds, pretestopts, testopts, runtest, sanity_check_commands, modluafooter, modtclfooter, exts_list, components), which are set in the recipe file. The full output is saved under .eb-stack/dry-run/ for eb_build_log. When the run fails, failure_kind is setup (EasyBuild never started because a module failed to load; errors has the module system's message), environment (the recipe's toolchain or dependencies cannot be set up here; no easyblock code ran) or easyblock (a Python error in a module), and warnings holds the WARNING lines EasyBuild printed about errors it ignored. next says what to do after a dry run on this server: build with eb_build_test when builds are on, since a dry run never links or runs the tests.",
+            "Runs only on a server started with EB_STACK_ALLOW_BUILD=1, because EasyBuild evaluates the recipe and imports the easyblock modules to print their commands; without the switch the call is refused. Run eb -x (extended dry run: nothing is downloaded or compiled) on a recipe with your easyblock modules passed through --include-easyblocks, and return the commands the easyblock generates, grouped by step (configure, build, test, install, ...), with the error lines. Use it after every easyblock edit to see the configure options, make targets and test command your code produces for each recipe and toolchain you were asked about; a recipe with toolchainopts such as openmp is a separate call. environment lists the build environment the dry run reports (what the toolchain and dependencies define, in the form the easyblock reads it); env_filter keeps only names containing that text. toolchain_options is the recipe's toolchainopts as written, and threaded_pairs lists the variables that have a threaded variant (an MT part in the name) with a different value; notes says when the recipe turns a threaded option on, since the plain and threaded variables are both defined either way. recipe and easyblocks are workspace paths; robot adds easyconfig directories searched before the robot paths EasyBuild is configured with (EASYBUILD_ROBOT_PATHS, a configuration file, or its built-in default, as eb --show-config reports them); try_amend takes name=value easyconfig overrides, except the parameters EasyBuild runs as commands or writes into the module file (preconfigopts, configopts, prebuildopts, buildopts, preinstallopts, installopts, postinstallcmds, pretestopts, testopts, runtest, sanity_check_commands, modluafooter, modtclfooter, exts_list, components), which are set in the recipe file. The full output is saved under .eb-stack/dry-run/ for eb_build_log. When the run fails, failure_kind is setup (EasyBuild never started because a module failed to load; errors has the module system's message), environment (the recipe's toolchain or dependencies cannot be set up here; no easyblock code ran) or easyblock (a Python error in a module), and warnings holds the WARNING lines EasyBuild printed about errors it ignored. next says what to do after a dry run on this server: build with eb_build_test when builds are on, since a dry run never links or runs the tests.",
             &[("recipe", "string"), ("easyblocks", "array_min1")],
             &[("robot", "array"), ("try_amend", "array"), ("timeout_s", "integer"), ("env_filter", "string")],
         ),
@@ -685,7 +686,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool(
             "eb_campaign_run",
-            "Start or resume a persisted build campaign on a named target. bundle and state are paths inside the workspace root. A bundle whose package.plan.json has a verification command is refused before anything builds unless the command's program is a bare name that the operator listed in EB_STACK_MCP_VERIFY_PROGRAMS (comma-separated) when starting the server; with that variable unset no verification program runs.",
+            "Start or resume a persisted build campaign on a named target. Runs only on a server started with EB_STACK_ALLOW_BUILD=1; without it the call is refused before anything is read or written. bundle and state are paths inside the workspace root. A bundle whose package.plan.json has a verification command is refused before anything builds unless the command's program is a bare name that the operator listed in EB_STACK_MCP_VERIFY_PROGRAMS (comma-separated) when starting the server; with that variable unset no verification program runs.",
             &[
                 ("bundle", "string"),
                 ("configs", "array"),
@@ -2170,7 +2171,43 @@ fn module_lint(arguments: &Value) -> Result<Value, String> {
     }))
 }
 
-/// The recipe, easyblocks, robot paths and overrides of an eb tool call.
+/// Refuse `tool` unless the operator switched builds on for this server.
+///
+/// Every tool that runs EasyBuild or a campaign's verification program calls
+/// this before it starts a process or writes a file: `eb_build_test`,
+/// `eb_easyblock_dry_run` (EasyBuild evaluates the recipe and imports the
+/// easyblock modules to print their commands) and `eb_campaign_run`.
+/// `eb_recipe_lint` does not refuse; it leaves `eb --check-contrib` out.
+fn require_builds(tool: &str) -> Result<(), String> {
+    if builds_allowed() {
+        return Ok(());
+    }
+    Err(format!(
+        "builds are off on this server ({ALLOW_BUILD_ENV}=1 is not set), so {tool} does not run EasyBuild here. The operator sets {ALLOW_BUILD_ENV}=1 when starting the server; say which runs are still owed."
+    ))
+}
+
+/// `lint_recipe_files_scoped` for a server that may run EasyBuild; the local
+/// rules alone, with `eb --check-contrib` reported as skipped, for one that
+/// may not.
+fn lint_recipes(
+    paths: &[&Path],
+    scopes: &[RecipeScope],
+) -> Result<crate::eb_style::RecipeLintReport, String> {
+    let report = if builds_allowed() {
+        lint_recipe_files_scoped(paths, scopes)
+    } else {
+        lint_recipe_files_local(
+            paths,
+            scopes,
+            &format!(
+                "{ALLOW_BUILD_ENV}=1 is not set: eb --check-contrib skipped; local easyconfig style checks still ran"
+            ),
+        )
+    };
+    report.map_err(|error| error.to_string())
+}
+
 /// Easyconfig parameters that `try_amend` does not set over MCP.
 ///
 /// EasyBuild runs the value of each as a shell command, splices it into
@@ -2209,6 +2246,7 @@ fn refuse_command_amends(values: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The recipe, easyblocks, robot paths and overrides of an eb tool call.
 fn eb_invocation(arguments: &Value) -> Result<EbInvocation, String> {
     let try_amend = string_array(arguments, "try_amend")?;
     refuse_command_amends(&try_amend)?;
@@ -2283,7 +2321,9 @@ fn run_eb_or_absent_with(
 /// `eb_easyblock_dry_run`: the commands an easyblock generates, from `eb -x`.
 fn easyblock_dry_run(arguments: &Value) -> Result<Value, String> {
     let root = configured_workspace_root()?;
-    let invocation = eb_invocation(arguments)?.resolved(&root)?;
+    let invocation = eb_invocation(arguments)?;
+    require_builds("eb_easyblock_dry_run")?;
+    let invocation = invocation.resolved(&root)?;
     for path in &invocation.easyblocks {
         remember_first_seen(path);
     }
@@ -2475,11 +2515,7 @@ fn build_log(arguments: &Value) -> Result<Value, String> {
 /// `eb_build_test`: one real build with workspace easyblocks, refused unless
 /// [`ALLOW_BUILD_ENV`] is `1`.
 fn build_test(arguments: &Value) -> Result<Value, String> {
-    if !builds_allowed() {
-        return Err(format!(
-            "builds are off on this server ({ALLOW_BUILD_ENV}=1 is not set). Use eb_easyblock_dry_run to check the commands your easyblock generates; the build runs where builds are allowed."
-        ));
-    }
+    require_builds("eb_build_test")?;
     let root = configured_workspace_root()?;
     let invocation = eb_invocation(arguments)?.resolved(&root)?;
     for path in &invocation.easyblocks {
@@ -2672,7 +2708,7 @@ fn recipe_lint(arguments: &Value) -> Result<Value, String> {
                             review_lines: lines_for(path.as_path()),
                             file_scope: false,
                         };
-                        lint_recipe_files_scoped(&[path.as_path()], &[scope]).ok()
+                        lint_recipes(&[path.as_path()], &[scope]).ok()
                     })
                     .map(|report| {
                         report
@@ -2713,7 +2749,7 @@ fn recipe_lint(arguments: &Value) -> Result<Value, String> {
             }
         })
         .collect::<Vec<_>>();
-    let mut report = lint_recipe_files_scoped(&refs, &scopes).map_err(|error| error.to_string())?;
+    let mut report = lint_recipes(&refs, &scopes)?;
     // Diff scope against the file as first seen (never rebaselined): hunks
     // far from every review line that are not the reviewed change repeated.
     if !file_scope {
@@ -4593,6 +4629,7 @@ fn workspace_path(arguments: &Value, name: &str) -> Result<PathBuf, String> {
 }
 
 fn campaign_run(arguments: &Value) -> Result<Value, String> {
+    require_builds("eb_campaign_run")?;
     let name = required_string(arguments, "target")?;
     let target = load_targets(arguments)?
         .into_iter()

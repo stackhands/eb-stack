@@ -2331,6 +2331,8 @@ fn mcp_eb_tools_refuse_paths_outside_the_workspace() {
 
 #[test]
 fn mcp_build_test_is_refused_unless_builds_are_allowed() {
+    // Another test switches builds on for the process while it holds this lock.
+    let _guard = WORKSPACE_ENV_LOCK.lock().expect("workspace env lock");
     if std::env::var_os("EB_STACK_ALLOW_BUILD").is_some() {
         return;
     }
@@ -2348,6 +2350,66 @@ fn mcp_build_test_is_refused_unless_builds_are_allowed() {
     );
 }
 
+/// A dry run and a campaign start EasyBuild, so both wait for the build
+/// switch: the refusal names it, and nothing is written to the workspace.
+#[test]
+fn mcp_dry_run_and_campaign_run_are_refused_unless_builds_are_allowed() {
+    let _guard = WORKSPACE_ENV_LOCK.lock().expect("workspace env lock");
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("demo.eb"), "name = 'demo'\n").expect("recipe");
+    std::fs::write(
+        temp.path().join("mod.py"),
+        "class EB_Demo(object):\n    pass\n",
+    )
+    .expect("module");
+    let previous_root = std::env::var_os("EB_STACK_WORKSPACE");
+    let previous_build = std::env::var_os("EB_STACK_ALLOW_BUILD");
+    std::env::set_var("EB_STACK_WORKSPACE", temp.path());
+    std::env::remove_var("EB_STACK_ALLOW_BUILD");
+    let dry_run = call(
+        92,
+        "eb_easyblock_dry_run",
+        json!({"recipe": "demo.eb", "easyblocks": ["mod.py"]}),
+    );
+    let campaign = call(
+        93,
+        "eb_campaign_run",
+        json!({
+            "bundle": "bundle",
+            "configs": ["targets.toml"],
+            "target": "builder",
+            "state": "campaign.json",
+        }),
+    );
+    match previous_build {
+        Some(value) => std::env::set_var("EB_STACK_ALLOW_BUILD", value),
+        None => std::env::remove_var("EB_STACK_ALLOW_BUILD"),
+    }
+    match previous_root {
+        Some(value) => std::env::set_var("EB_STACK_WORKSPACE", value),
+        None => std::env::remove_var("EB_STACK_WORKSPACE"),
+    }
+    for (tool, response) in [
+        ("eb_easyblock_dry_run", &dry_run),
+        ("eb_campaign_run", &campaign),
+    ] {
+        assert_eq!(response["result"]["isError"], true, "{tool}: {response}");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("error text");
+        assert!(
+            text.contains("EB_STACK_ALLOW_BUILD=1 is not set"),
+            "{tool}: {text}"
+        );
+        assert!(text.contains(tool), "{text}");
+    }
+    assert!(
+        !temp.path().join(".eb-stack").exists(),
+        "a refused dry run made a run directory"
+    );
+    assert!(!temp.path().join("campaign.json").exists());
+}
+
 #[test]
 fn mcp_dry_run_without_easybuild_is_an_environment_failure() {
     let _guard = WORKSPACE_ENV_LOCK.lock().expect("workspace env lock");
@@ -2360,13 +2422,19 @@ fn mcp_dry_run_without_easybuild_is_an_environment_failure() {
     .expect("module");
     let previous_eb = std::env::var_os("EB_STACK_EB");
     let previous_root = std::env::var_os("EB_STACK_WORKSPACE");
+    let previous_build = std::env::var_os("EB_STACK_ALLOW_BUILD");
     std::env::set_var("EB_STACK_EB", temp.path().join("missing-eb"));
     std::env::set_var("EB_STACK_WORKSPACE", temp.path());
+    std::env::set_var("EB_STACK_ALLOW_BUILD", "1");
     let response = call(
         91,
         "eb_easyblock_dry_run",
         json!({"recipe": "demo.eb", "easyblocks": ["mod.py"]}),
     );
+    match previous_build {
+        Some(value) => std::env::set_var("EB_STACK_ALLOW_BUILD", value),
+        None => std::env::remove_var("EB_STACK_ALLOW_BUILD"),
+    }
     match previous_eb {
         Some(value) => std::env::set_var("EB_STACK_EB", value),
         None => std::env::remove_var("EB_STACK_EB"),

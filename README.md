@@ -422,7 +422,8 @@ recipe file tools.
 - `eb_recipe_easyblock`, `eb_recipe_templates`, `eb_recipe_hierarchy`;
 - `eb_recipe_check`, `eb_recipe_lint`, `eb_recipe_format`;
 - `eb_module_lint`, `eb_easyblock_dry_run`, `eb_build_log`, `eb_build_test`
-  (easyblocks; `eb_build_test` only with `EB_STACK_ALLOW_BUILD=1`);
+  (easyblocks; `eb_easyblock_dry_run` and `eb_build_test` only with
+  `EB_STACK_ALLOW_BUILD=1`);
 - `eb_stack_solve`, `eb_stack_sbom`, `eb_stack_order`,
   `eb_stack_easystack`, `eb_stack_gap`, `eb_stack_provided`,
   `eb_stack_buildenv`,

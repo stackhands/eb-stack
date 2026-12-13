@@ -5,7 +5,7 @@
 //! and test steps of a real build. These helpers start `eb` with
 //! `--include-easyblocks` on workspace files and turn its output into the
 //! parts an agent needs: the commands per step, the test step's output, and
-//! the error lines. Real builds are refused unless `EB_STACK_ALLOW_BUILD=1`,
+//! the error lines. The dry run and real builds are refused unless `EB_STACK_ALLOW_BUILD=1`,
 //! so a server on a machine that must not build never starts one.
 
 use crate::workspace_fs::resolve_inside;

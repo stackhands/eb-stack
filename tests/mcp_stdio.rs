@@ -25,7 +25,21 @@ impl McpClient {
 
     /// A server whose environment carries `env` on top of the test's own.
     fn spawn_with_env(workspace: &Path, env: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        Self::spawn_command(workspace, env, false)
+    }
+
+    /// Like `spawn_with_env`, with an inherited `EB_STACK_ALLOW_BUILD`
+    /// removed before `env` is applied.
+    fn spawn_without_build_switch(workspace: &Path, env: &[(&str, &str)]) -> Self {
+        Self::spawn_command(workspace, env, true)
+    }
+
+    fn spawn_command(workspace: &Path, env: &[(&str, &str)], drop_build_switch: bool) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_eb-stack"));
+        if drop_build_switch {
+            command.env_remove("EB_STACK_ALLOW_BUILD");
+        }
+        let mut child = command
             .args(["mcp", "--workspace"])
             .arg(workspace)
             .env_remove("EASYBUILD_FILTER_DEPS")
@@ -721,7 +735,7 @@ tmp_root = "/tmp"
     let cli_body: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("cli state json");
 
-    let mut client = McpClient::spawn(temp.path());
+    let mut client = McpClient::spawn_with_env(temp.path(), &[("EB_STACK_ALLOW_BUILD", "1")]);
     client.handshake();
     let response = client.call(
         "eb_campaign_run",
@@ -817,7 +831,13 @@ fn mcp_stdio_campaign_run_refuses_an_unlisted_verification_program() {
     let script = format!("touch '{}'", marker.display());
     let (bundle, config) = verification_bundle(temp.path(), "sh", &["-c", script.as_str()]);
     let state = temp.path().join("campaign.json");
-    let environments: [&[(&str, &str)]; 2] = [&[], &[("EB_STACK_MCP_VERIFY_PROGRAMS", "true, eb")]];
+    let environments: [&[(&str, &str)]; 2] = [
+        &[("EB_STACK_ALLOW_BUILD", "1")],
+        &[
+            ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_VERIFY_PROGRAMS", "true, eb"),
+        ],
+    ];
     for env in environments {
         let mut client = McpClient::spawn_with_env(temp.path(), env);
         client.handshake();
@@ -850,7 +870,10 @@ fn mcp_stdio_campaign_run_refuses_a_verification_program_that_is_a_path() {
     let (bundle, config) = verification_bundle(temp.path(), "/bin/true", &[]);
     let mut client = McpClient::spawn_with_env(
         temp.path(),
-        &[("EB_STACK_MCP_VERIFY_PROGRAMS", "/bin/true")],
+        &[
+            ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_VERIFY_PROGRAMS", "/bin/true"),
+        ],
     );
     client.handshake();
     let response = client.call(
@@ -869,12 +892,53 @@ fn mcp_stdio_campaign_run_refuses_a_verification_program_that_is_a_path() {
     );
 }
 
+/// Without the build switch the campaign does not start, even when the
+/// operator listed the bundle's verification program.
+#[test]
+fn mcp_stdio_campaign_run_is_refused_without_the_build_switch() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (bundle, config) = verification_bundle(temp.path(), "true", &[]);
+    let state = temp.path().join("campaign.json");
+    let mut command_env = vec![("EB_STACK_MCP_VERIFY_PROGRAMS", "true")];
+    for switch in [None, Some("0"), Some("true")] {
+        command_env.truncate(1);
+        if let Some(value) = switch {
+            command_env.push(("EB_STACK_ALLOW_BUILD", value));
+        }
+        let mut client = McpClient::spawn_without_build_switch(temp.path(), &command_env);
+        client.handshake();
+        let response = client.call(
+            "eb_campaign_run",
+            json!({
+                "bundle": bundle,
+                "configs": [config],
+                "target": "test-builder",
+                "state": state,
+            }),
+        );
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        let text = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("error text");
+        assert!(
+            text.contains("EB_STACK_ALLOW_BUILD=1 is not set"),
+            "{switch:?}: {text}"
+        );
+        assert!(!state.exists(), "a refused campaign wrote its state");
+    }
+}
+
 #[test]
 fn mcp_stdio_campaign_run_runs_a_listed_verification_program() {
     let temp = tempfile::tempdir().expect("tempdir");
     let (bundle, config) = verification_bundle(temp.path(), "true", &[]);
-    let mut client =
-        McpClient::spawn_with_env(temp.path(), &[("EB_STACK_MCP_VERIFY_PROGRAMS", "true")]);
+    let mut client = McpClient::spawn_with_env(
+        temp.path(),
+        &[
+            ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_VERIFY_PROGRAMS", "true"),
+        ],
+    );
     client.handshake();
     let response = client.call(
         "eb_campaign_run",
@@ -900,8 +964,13 @@ fn mcp_stdio_campaign_run_keeps_bundle_and_state_inside_the_workspace() {
     std::fs::create_dir_all(&outside).unwrap();
     let (inside_bundle, config) = verification_bundle(&workspace, "true", &[]);
     let (outside_bundle, _) = verification_bundle(&outside, "true", &[]);
-    let mut client =
-        McpClient::spawn_with_env(&workspace, &[("EB_STACK_MCP_VERIFY_PROGRAMS", "true")]);
+    let mut client = McpClient::spawn_with_env(
+        &workspace,
+        &[
+            ("EB_STACK_ALLOW_BUILD", "1"),
+            ("EB_STACK_MCP_VERIFY_PROGRAMS", "true"),
+        ],
+    );
     client.handshake();
     for (bundle, state, argument) in [
         (&outside_bundle, workspace.join("campaign.json"), "bundle"),

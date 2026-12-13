@@ -40,8 +40,9 @@ pub use diffscope::{
     ReviewItemStatus,
 };
 pub use review::{
-    lint_recipe_files, lint_recipe_files_against, lint_recipe_files_scoped, lint_recipe_files_with,
-    CheckContribReport, RecipeLintFile, RecipeLintReport, RecipeScope,
+    lint_recipe_files, lint_recipe_files_against, lint_recipe_files_local,
+    lint_recipe_files_scoped, lint_recipe_files_with, CheckContribReport, RecipeLintFile,
+    RecipeLintReport, RecipeScope,
 };
 pub use rules::{python_syntax_error, LintOptions};
 

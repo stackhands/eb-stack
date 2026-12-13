@@ -91,8 +91,9 @@ repro summary, and the ledger commands, with `eb_`-prefixed tools. Recipe file t
 (`eb_recipe_read`, `eb_recipe_list`, `eb_recipe_edit`,
 `eb_recipe_apply_suggestion`, `eb_recipe_diff`, `eb_recipe_write`,
 `eb_recipe_grep`, and `eb_dep_versions`), easyblock dry-run, module
-lint, build log, and build test are MCP-only. `eb_build_test` runs
-only when `EB_STACK_ALLOW_BUILD=1`.
+lint, build log, and build test are MCP-only. `eb_build_test`,
+`eb_easyblock_dry_run`, and `eb_campaign_run` run only when the server
+was started with `EB_STACK_ALLOW_BUILD=1`.
 
 ## Build, test, lint, and docs
 

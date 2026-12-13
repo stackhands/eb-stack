@@ -173,7 +173,8 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 | ~eb_build_log~ | Read an EasyBuild log by step |
 | ~eb_build_test~ | Run a build |
 
-~eb_build_test~ runs only when ~EB_STACK_ALLOW_BUILD=1~.
+~eb_build_test~, ~eb_easyblock_dry_run~ and ~eb_campaign_run~ run only
+when ~EB_STACK_ALLOW_BUILD=1~; see [[*The build switch][the build switch]].
 
 * What a tool call cannot do
 
@@ -186,6 +187,43 @@ carries either one is a tool error that names the argument to pass
 instead, ~quota_json~ or ~live_jobs~, and it runs nothing and writes no
 reservation. The two names stay in the tool schema, which lists every
 flag of ~stack admit~.
+
+** The build switch
+
+Three tools start EasyBuild or a verification program, and each one is a
+tool error unless the server process has ~EB_STACK_ALLOW_BUILD=1~ in its
+environment. Any other value, or none, leaves builds off.
+
+| Tool | What it starts |
+|-
+| ~eb_build_test~ | ~eb~ on one recipe: a build with ~--rebuild~ |
+| ~eb_easyblock_dry_run~ | ~eb -x~ and, with ~robot~, ~eb --show-config~ |
+| ~eb_campaign_run~ | the target's EasyBuild command and the bundle's verification programs |
+
+#+begin_src bash
+EB_STACK_ALLOW_BUILD=1 eb-stack mcp --workspace .
+#+end_src
+
+The error names the tool and the variable. ~eb_build_test~ and
+~eb_campaign_run~ refuse before they read an argument;
+~eb_easyblock_dry_run~ refuses after it has checked ~try_amend~ and
+before it resolves a path, creates its run directory or starts ~eb~. A
+dry run compiles and installs nothing, but EasyBuild evaluates the recipe
+and imports the easyblock modules passed in ~easyblocks~, which are
+Python files a client can write, so it waits for the same switch as a
+build.
+
+~eb_recipe_lint~ does not refuse without the switch. It runs its own
+checks and leaves ~eb --check-contrib~ out, because EasyBuild evaluates
+the recipe to check it; ~check_contrib.ran~ is false and
+~check_contrib.detail~ names the variable.
+
+~eb_target_doctor~ starts the transport, executor, runtime and EasyBuild
+commands of a target with a fixed probe argument (~true~, ~--version~
+or ~--help~). It runs without the switch; the commands come from the
+target configuration, not from the call.
+
+** Campaign paths and verification programs
 
 ~eb_campaign_run~ resolves ~bundle~ and ~state~ inside the workspace
 root, the way the recipe file tools resolve a path: a ~..~ component, an
@@ -216,9 +254,7 @@ error: ~preconfigopts~, ~configopts~, ~prebuildopts~, ~buildopts~,
 ~modtclfooter~, ~exts_list~ and ~components~. Those are set in the
 recipe file, where ~eb_recipe_diff~ shows the change.
 
-~eb_easyblock_dry_run~ runs without ~EB_STACK_ALLOW_BUILD~. ~eb -x~
-compiles and installs nothing, but it imports the easyblock modules
-passed in ~easyblocks~, which are Python files in the workspace. A
-server whose client may not run code as the serving account sets
-~EB_STACK_EB=none~, with which no ~eb~ runs and the dry run reports an
-environment failure, or serves an ~eb~ that is confined by other means.
+A server whose client may not run code as the serving account leaves
+~EB_STACK_ALLOW_BUILD~ unset. With the switch set, ~EB_STACK_EB=none~
+still keeps ~eb~ from running: the dry run then reports an environment
+failure.
