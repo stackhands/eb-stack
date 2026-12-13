@@ -6,7 +6,6 @@
 //! batch of the same run, is a second version in one generation: a warning in
 //! `pr-body.md` and `batch.json`, accepted with `--allow-versions`.
 
-use eb_stack::mcp::handle_message;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Command;
@@ -285,4 +284,19 @@ fn the_mcp_tool_runs_the_same_second_version_check() {
     assert_eq!(allowed["result"]["isError"], false, "{allowed}");
     let allowed_record = read_json(&only_batch(&allowed_out).join("batch.json"));
     assert_eq!(allowed_record["versions"]["count"], 0, "{allowed_record}");
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
+}
+
+fn handle_message(message: &serde_json::Value) -> Option<serde_json::Value> {
+    eb_stack::mcp::handle_message_scoped(&mcp_scope(), message)
 }

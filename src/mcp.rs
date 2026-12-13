@@ -37,8 +37,8 @@ use crate::package_workflow::{
 };
 use crate::target::{doctor_target, resolve_target_layers, BuildTarget, TargetConfigLayer};
 use crate::workspace_fs::{
-    apply_suggestion_workspace, configured_workspace_root, edit_workspace_checked, grep_workspace,
-    list_workspace, read_workspace, resolve_inside, write_workspace,
+    apply_suggestion_workspace, edit_workspace_checked, grep_workspace, list_workspace,
+    read_workspace, resolve_inside, resolves_inside, write_workspace,
 };
 use crate::{
     load_json_file, lock_to_cyclonedx_from_recipes, solve_with_baseline_source, write_json_pretty,
@@ -55,6 +55,11 @@ use std::time::Duration;
 /// sets it before serving.
 pub const TARGET_CONFIGS_ENV: &str = "EB_STACK_MCP_TARGET_CONFIGS";
 
+/// Environment variable that lists directories a tool call may read besides
+/// the workspace, separated the way `PATH` is (`:` on Unix). `eb-stack mcp
+/// --read-root` adds to it before serving.
+pub const READ_ROOTS_ENV: &str = "EB_STACK_MCP_READ_ROOTS";
+
 /// What the operator who started a server lets its tool calls use.
 ///
 /// The client that sends tool calls is not the operator, so nothing here is
@@ -63,6 +68,12 @@ pub const TARGET_CONFIGS_ENV: &str = "EB_STACK_MCP_TARGET_CONFIGS";
 /// one to [`handle_message_scoped`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerScope {
+    /// Workspace root: the one directory a tool call writes in, and the root
+    /// of the recipe file tools. `None` is `EB_STACK_WORKSPACE`, else the
+    /// current directory.
+    pub workspace: Option<PathBuf>,
+    /// Directories a tool call may read besides the workspace.
+    pub read_roots: Vec<PathBuf>,
     /// Target configuration files, in layer order. `eb_target_list`,
     /// `eb_target_doctor` and `eb_campaign_run` read these and no other.
     pub target_configs: Vec<PathBuf>,
@@ -72,6 +83,8 @@ impl ServerScope {
     /// The scope the environment of this process states.
     pub fn from_env() -> Self {
         Self {
+            workspace: None,
+            read_roots: env_paths(READ_ROOTS_ENV),
             target_configs: env_paths(TARGET_CONFIGS_ENV),
         }
     }
@@ -101,6 +114,552 @@ fn server_scope() -> ServerScope {
     ACTIVE_SCOPE
         .with(|active| active.borrow().clone())
         .unwrap_or_else(ServerScope::from_env)
+}
+
+/// The workspace root of the current tool call.
+fn configured_workspace_root() -> Result<PathBuf, String> {
+    let scoped = ACTIVE_SCOPE.with(|active| {
+        active
+            .borrow()
+            .as_ref()
+            .and_then(|scope| scope.workspace.clone())
+    });
+    match scoped {
+        Some(root) => Ok(root),
+        None => crate::workspace_fs::configured_workspace_root(),
+    }
+}
+
+/// How a tool uses a path argument, which decides where the path may lie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    /// Read: inside the workspace root or a read root.
+    Read,
+    /// Created, written, locked or deleted: inside the workspace root.
+    Write,
+    /// Read the way the recipe tools find a file: as given when it exists,
+    /// else under the workspace root.
+    RecipeRead,
+    /// `KEY=PATH`, or a bare path: the path is read.
+    KeyedRead,
+    /// A file to read when the value names one, else a registry name, a
+    /// remote or a file name that no file is opened for.
+    NamedRead,
+}
+
+const R: Access = Access::Read;
+const W: Access = Access::Write;
+const C: Access = Access::RecipeRead;
+const K: Access = Access::KeyedRead;
+const N: Access = Access::NamedRead;
+
+/// Every path argument of every tool that [`confine_arguments`] checks
+/// before the tool runs, with how the tool uses it.
+///
+/// Not listed, because the tool resolves them inside the workspace root
+/// itself: `path` of the recipe file tools and `eb_build_log`, `out` of
+/// `eb_recipe_format`, `recipe`, `easyblocks` and `robot` of
+/// `eb_easyblock_dry_run` and `eb_build_test`, and `bundle` and `state` of
+/// `eb_campaign_run`. `configs` of the target tools is matched against the
+/// start-time list in `load_targets`. A tool checks a path it writes only on
+/// some calls with [`confine_write`] at that point, and takes a default output
+/// path from [`output_path`].
+const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
+    (
+        "eb_package_inspect",
+        &[("source", N), ("package_configs", R), ("out_dir", W)],
+    ),
+    (
+        "eb_package_plan",
+        &[
+            ("source", N),
+            ("easyconfigs", R),
+            ("stack_policy", R),
+            ("policy", R),
+            ("package_configs", R),
+            ("package_index", R),
+            ("package_catalogs", R),
+            ("package_sources", R),
+            ("easybuild_sources", R),
+            ("conda_sources", R),
+            ("spack_sources", R),
+            ("cargo_sources", R),
+            ("out_dir", W),
+        ],
+    ),
+    (
+        "eb_package_bump",
+        &[
+            ("source", R),
+            ("easyconfigs", R),
+            ("stack_policy", R),
+            ("policy", R),
+            ("package_configs", R),
+            ("hierarchy_fixture", R),
+            ("foreign", R),
+            ("overrides", R),
+            ("out_dir", W),
+        ],
+    ),
+    ("eb_package_latest", &[("source", N), ("overrides", R)]),
+    ("eb_recipe_diff", &[("recipes", C), ("recipe", C)]),
+    (
+        "eb_recipe_check",
+        &[
+            ("recipe", R),
+            ("easyconfigs", R),
+            ("source_tree", R),
+            ("easyblocks", R),
+        ],
+    ),
+    (
+        "eb_recipe_lint",
+        &[("recipes", C), ("recipe", C), ("base", R)],
+    ),
+    ("eb_dep_versions", &[("easyconfigs", R)]),
+    ("eb_recipe_format", &[("recipe", R)]),
+    ("eb_module_lint", &[("modules", C), ("base", R)]),
+    (
+        "eb_stack_solve",
+        &[
+            ("easyconfigs", R),
+            ("stack_policy", R),
+            ("policy", R),
+            ("roots_from_build_list", R),
+            ("baseline_easyconfigs", R),
+            ("baseline_easystack", R),
+            ("baseline_commits_from", R),
+            ("jenkins_flags_from", R),
+            ("lock_out", W),
+            ("sbom_out", W),
+            ("build_list_out", W),
+            ("jenkins_build_list_out", W),
+            ("stack_diff_out", W),
+            ("dot_out", W),
+        ],
+    ),
+    (
+        "eb_stack_sbom",
+        &[
+            ("lock", R),
+            ("osv_cache", R),
+            ("reachability", R),
+            ("out", W),
+            ("backport_list", W),
+        ],
+    ),
+    (
+        "eb_stack_order",
+        &[
+            ("easyconfigs", R),
+            ("installed", R),
+            ("out", W),
+            ("easystack_out", W),
+            ("hashes_out", W),
+        ],
+    ),
+    (
+        "eb_stack_easystack",
+        &[
+            ("lock", R),
+            ("build_list", R),
+            ("licensed_file", R),
+            ("out", W),
+            ("out_dir", W),
+        ],
+    ),
+    ("eb_stack_sections", &[("list", R), ("from", R), ("out", W)]),
+    (
+        "eb_stack_from_commit",
+        &[
+            ("easystack", R),
+            ("easyconfigs_repo", R),
+            ("easyblocks_repo", R),
+        ],
+    ),
+    (
+        "eb_stack_gap",
+        &[
+            ("installed", R),
+            ("site", R),
+            ("older", R),
+            ("easyconfigs", R),
+            ("exclude_file", R),
+            ("open_layer", R),
+            ("open_easyconfigs", R),
+            ("out_dir", W),
+        ],
+    ),
+    (
+        "eb_stack_provided",
+        &[
+            ("build_list", R),
+            ("installed", R),
+            ("baseline_lock", R),
+            ("family_lock", R),
+            ("licensed_file", R),
+            ("ledger", R),
+        ],
+    ),
+    ("eb_stack_buildenv", &[("build_list", R), ("installed", R)]),
+    ("eb_stack_shadow", &[("easyconfigs", R), ("base", R)]),
+    (
+        "eb_stack_batch",
+        &[
+            ("roots_file", R),
+            ("easyconfigs", R),
+            ("commit_tree", K),
+            ("installed", R),
+            ("installed_modulerc", R),
+            ("open_prs", R),
+            ("easyconfigs_repo", R),
+            ("unsupported", R),
+            ("known_failures", R),
+            ("oom_profile", R),
+            ("oom_resources", R),
+            ("out_dir", W),
+        ],
+    ),
+    (
+        "eb_stack_shard",
+        &[
+            ("build_list", R),
+            ("easyconfigs", R),
+            ("commit_tree", K),
+            ("pr_tree", K),
+            ("installed", R),
+            ("installed_modules_dir", R),
+            ("weights", R),
+            ("inode_footprints", R),
+            ("easyconfigs_repo", R),
+            ("storage_policy", R),
+            ("commit_cache", W),
+            ("out_dir", W),
+        ],
+    ),
+    ("eb_stack_capacity", &[("snapshot", R)]),
+    (
+        "eb_stack_footprints",
+        &[("ledger", R), ("table", R), ("out", W)],
+    ),
+    (
+        "eb_stack_admit",
+        &[("quota_json", R), ("lock", W), ("reservations", W)],
+    ),
+    (
+        "eb_stack_arch",
+        &[
+            ("easystack", R),
+            ("easyconfigs", R),
+            ("installed", K),
+            ("additional_arch", K),
+            ("unsupported", R),
+        ],
+    ),
+    (
+        "eb_stack_files",
+        &[
+            ("easystack", R),
+            ("easyconfigs", R),
+            ("commit_tree", K),
+            ("easyconfigs_repo", R),
+            ("sourcepath", R),
+            ("path_map", K),
+        ],
+    ),
+    (
+        "eb_stack_generation",
+        &[
+            ("easystack", R),
+            ("pr", R),
+            ("deployed", R),
+            ("generations", R),
+        ],
+    ),
+    (
+        "eb_stack_cuda_cc",
+        &[
+            ("easystack", R),
+            ("easyconfigs", R),
+            ("cuda_table", R),
+            ("accelerator_targets", R),
+            ("easyblock_map", R),
+        ],
+    ),
+    (
+        "eb_stack_known_failures",
+        &[
+            ("easystack", R),
+            ("easyconfigs", R),
+            ("installed", R),
+            ("known_failures", R),
+        ],
+    ),
+    (
+        "eb_stack_oom",
+        &[
+            ("easystack", R),
+            ("easyconfigs", R),
+            ("installed", R),
+            ("profile", R),
+            ("resources", R),
+            ("job_memory", R),
+            ("hooks", R),
+        ],
+    ),
+    ("eb_stack_bot_classify", &[("files", R)]),
+    ("eb_campaign_status", &[("state", R)]),
+    ("eb_campaign_finding_claim", &[("state", W)]),
+    ("eb_campaign_finding_resolve", &[("state", W)]),
+    (
+        "eb_pr_overlap",
+        &[
+            ("pr", R),
+            ("easyconfigs", R),
+            ("commit_tree", K),
+            ("installed", R),
+            ("installed_modulerc", R),
+            ("easyblocks", R),
+            ("arch_installed", K),
+            ("out_dir", W),
+        ],
+    ),
+    (
+        "eb_rebuild_set",
+        &[
+            ("changed", N),
+            ("easystack", R),
+            ("findings", R),
+            ("reachability", R),
+            ("easyconfigs", R),
+            ("commit_tree", K),
+            ("installed", R),
+            ("installed_modulerc", R),
+            ("easyblocks", R),
+            ("prefix", R),
+            ("bindings", R),
+            ("out_dir", W),
+        ],
+    ),
+    (
+        "eb_component_reach",
+        &[
+            ("easyconfigs", R),
+            ("installed", R),
+            ("easystack", R),
+            ("compat_layer", R),
+            ("bindings", R),
+            ("osv_cache", R),
+            ("out_dir", W),
+        ],
+    ),
+    (
+        "eb_easyblock_reach",
+        &[
+            ("easyblocks", R),
+            ("framework", R),
+            ("easyconfigs", R),
+            ("file", R),
+            ("remote", N),
+            ("repo", R),
+            ("installed", R),
+            ("out_dir", W),
+        ],
+    ),
+    ("eb_repro_summary", &[("scores", R), ("ratchet", R)]),
+    (
+        "eb_ledger_append",
+        &[
+            ("log", W),
+            ("tiles", W),
+            ("head_out", W),
+            ("record", R),
+            ("expect_head", R),
+            ("key", R),
+        ],
+    ),
+    (
+        "eb_ledger_head",
+        &[("log", W), ("tiles", W), ("out", W), ("key", R)],
+    ),
+    ("eb_ledger_tiles", &[("log", W), ("tiles", W)]),
+    (
+        "eb_ledger_find",
+        &[("log", W), ("tiles", W), ("public_key", R)],
+    ),
+    ("eb_ledger_show", &[("log", W)]),
+    (
+        "eb_ledger_verify",
+        &[
+            ("log", W),
+            ("tiles", W),
+            ("public_key", R),
+            ("head", R),
+            ("from", R),
+            ("to", R),
+        ],
+    ),
+    (
+        "eb_ledger_prove",
+        &[("log", W), ("out", W), ("head", R), ("public_key", R)],
+    ),
+    (
+        "eb_ledger_backfill",
+        &[
+            ("log", W),
+            ("head", W),
+            ("key", R),
+            ("public_key", R),
+            ("manifest", R),
+        ],
+    ),
+    (
+        "eb_ledger_anchor",
+        &[("log", W), ("anchors", W), ("key", R), ("public_key", R)],
+    ),
+    (
+        "eb_ledger_verify_anchors",
+        &[("log", W), ("anchors", R), ("public_key", R)],
+    ),
+    (
+        "eb_ledger_project",
+        &[("log", W), ("out", W), ("head", R), ("public_key", R)],
+    ),
+    (
+        "eb_ledger_ingest_bot",
+        &[
+            ("log", W),
+            ("tiles", W),
+            ("head_out", W),
+            ("tarball", R),
+            ("meta", R),
+            ("expect_head", R),
+            ("key", R),
+        ],
+    ),
+    (
+        "eb_ledger_ingest_closure",
+        &[
+            ("log", W),
+            ("tiles", W),
+            ("head_out", W),
+            ("proof_out", W),
+            ("export", R),
+            ("expect_head", R),
+            ("key", R),
+            ("public_key", R),
+        ],
+    ),
+    (
+        "eb_ledger_move",
+        &[
+            ("log", W),
+            ("tiles", W),
+            ("head_out", W),
+            ("expect_head", R),
+            ("key", R),
+        ],
+    ),
+];
+
+/// Check every path argument [`PATH_ARGUMENTS`] lists for `tool`.
+///
+/// A value of another JSON type than a string or an array of strings is
+/// left to the tool, which reports it. An empty string names no path.
+fn confine_arguments(tool: &str, arguments: &Value) -> Result<(), String> {
+    let Some((_, entries)) = PATH_ARGUMENTS.iter().find(|(name, _)| *name == tool) else {
+        return Ok(());
+    };
+    for (name, access) in entries.iter() {
+        let values: Vec<&str> = match arguments.get(*name) {
+            Some(Value::String(value)) => vec![value.as_str()],
+            Some(Value::Array(values)) => values.iter().filter_map(Value::as_str).collect(),
+            _ => continue,
+        };
+        for value in values {
+            confine_value(name, *access, value)?;
+        }
+    }
+    Ok(())
+}
+
+fn confine_value(name: &str, access: Access, value: &str) -> Result<(), String> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    let path = Path::new(value);
+    match access {
+        Access::Read => confine_read(name, path),
+        Access::Write => confine_write(name, path),
+        Access::RecipeRead => confine_read(name, &resolve_recipe_path(path)),
+        Access::KeyedRead => {
+            // Whichever way the tool splits the value, what it opens is
+            // checked: the part after the first `=`, and the whole value
+            // when that names a file.
+            let keyed = value.split_once('=').map(|(_, keyed)| keyed);
+            match keyed {
+                Some(keyed) => {
+                    if !keyed.is_empty() {
+                        confine_read(name, Path::new(keyed))?;
+                    }
+                    if path.symlink_metadata().is_ok() {
+                        confine_read(name, path)?;
+                    }
+                    Ok(())
+                }
+                None => confine_read(name, path),
+            }
+        }
+        Access::NamedRead => {
+            if path.symlink_metadata().is_ok() {
+                confine_read(name, path)
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Refuse `path` unless it resolves, symlinks included, inside the
+/// workspace root or a read root of this server. A relative path starts at
+/// the server's current directory, where the tools open it.
+fn confine_read(name: &str, path: &Path) -> Result<(), String> {
+    let mut roots = vec![configured_workspace_root()?];
+    roots.extend(server_scope().read_roots);
+    for root in &roots {
+        if resolves_inside(root, path).map_err(|error| format!("argument {name}: {error}"))? {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "argument {name}: path is outside the workspace root and the read roots of this server: {}. The operator adds a read root with `eb-stack mcp --read-root DIR` or {READ_ROOTS_ENV}; a tool call cannot",
+        path.display()
+    ))
+}
+
+/// Refuse `path` unless it resolves, symlinks included, inside the
+/// workspace root. A path that does not exist yet is judged by its deepest
+/// existing ancestor.
+fn confine_write(name: &str, path: &Path) -> Result<(), String> {
+    let root = configured_workspace_root()?;
+    if resolves_inside(&root, path).map_err(|error| format!("argument {name}: {error}"))? {
+        return Ok(());
+    }
+    Err(format!(
+        "argument {name}: path escapes the workspace root: {}. A tool call writes only inside the workspace root ({})",
+        path.display(),
+        root.display()
+    ))
+}
+
+/// The output path argument `name`, or `default` under the workspace root
+/// when the call leaves it out, so a default output never lands outside the
+/// workspace, whatever the server's current directory is.
+fn output_path(arguments: &Value, name: &str, default: &str) -> Result<PathBuf, String> {
+    match optional_path(arguments, name) {
+        Some(path) => Ok(path),
+        None => Ok(configured_workspace_root()?.join(default)),
+    }
 }
 
 /// Answer one JSON-RPC message under `scope` instead of the scope the
@@ -1136,6 +1695,7 @@ fn tool_with_optional(
 }
 
 fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
+    confine_arguments(name, arguments)?;
     match name {
         "eb_package_inspect" => package_inspect(arguments),
         "eb_package_plan" => package_plan(arguments),
@@ -3123,6 +3683,8 @@ fn recipe_format(arguments: &Value) -> Result<Value, String> {
         }));
     }
     let Some(out) = optional_path(arguments, "out") else {
+        // In place: the recipe is rewritten, so a read root is not enough.
+        confine_write("recipe", &recipe)?;
         let result = format_style_file(&recipe, None).map_err(|error| error.to_string())?;
         return Ok(json!({
             "recipe": recipe,
@@ -3305,8 +3867,7 @@ fn stack_solve(arguments: &Value) -> Result<Value, String> {
         } else {
             None
         };
-        let lock_out = optional_path(arguments, "lock_out")
-            .unwrap_or_else(|| PathBuf::from("stack.lock.json"));
+        let lock_out = output_path(arguments, "lock_out", "stack.lock.json")?;
         let root_refs = easyconfigs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
         let lock = solve_with_baseline_source(
             &root_refs,
@@ -3346,7 +3907,7 @@ fn stack_solve(arguments: &Value) -> Result<Value, String> {
 
 fn stack_sbom(arguments: &Value) -> Result<Value, String> {
     let lock_path = required_path(arguments, "lock")?;
-    let out = optional_path(arguments, "out").unwrap_or_else(|| PathBuf::from("stack.cdx.json"));
+    let out = output_path(arguments, "out", "stack.cdx.json")?;
     let backport_list = optional_path(arguments, "backport_list");
     let cve = string_array(arguments, "cve")?;
     let osv_cache = optional_path(arguments, "osv_cache");
@@ -3440,8 +4001,7 @@ fn stack_order_tool(arguments: &Value) -> Result<Value, String> {
     let report = crate::workflows::stack_order(&crate::workflows::StackOrderRequest {
         easyconfigs: path_array(arguments, "easyconfigs")?,
         roots,
-        out: optional_path(arguments, "out")
-            .unwrap_or_else(|| PathBuf::from(crate::workflows::STACK_ORDER_OUT)),
+        out: output_path(arguments, "out", crate::workflows::STACK_ORDER_OUT)?,
         oldest: optional_bool(arguments, "oldest"),
         easystack_out: optional_path(arguments, "easystack_out"),
         hashes_out: optional_path(arguments, "hashes_out"),
@@ -4091,8 +4651,7 @@ fn stack_easystack_tool(arguments: &Value) -> Result<Value, String> {
         None => crate::workflows::stack_easystack(&crate::workflows::StackEasystackRequest {
             lock,
             build_lists,
-            out: optional_path(arguments, "out")
-                .unwrap_or_else(|| PathBuf::from(crate::workflows::STACK_EASYSTACK_OUT)),
+            out: output_path(arguments, "out", crate::workflows::STACK_EASYSTACK_OUT)?,
             options,
             route,
             exclude_site_only,
@@ -4110,6 +4669,12 @@ fn stack_easystack_tool(arguments: &Value) -> Result<Value, String> {
 }
 
 fn stack_from_commit_tool(arguments: &Value) -> Result<Value, String> {
+    if optional_bool(arguments, "rewrite") {
+        // `rewrite` edits each easystack in place.
+        for path in optional_paths(arguments, "easystack")? {
+            confine_write("easystack", &path)?;
+        }
+    }
     let report = crate::from_commit::check(&crate::from_commit::FromCommitRequest {
         easystacks: path_array(arguments, "easystack")?,
         easyconfigs_repo: optional_path(arguments, "easyconfigs_repo"),
@@ -4532,7 +5097,7 @@ fn pr_overlap(arguments: &Value) -> Result<Value, String> {
         merged: u64_array(arguments, "merged")?,
         impact: u64_array(arguments, "impact")?,
         repo_url: optional_string(arguments, "repo_url"),
-        out_dir: optional_path(arguments, "out_dir").unwrap_or_else(|| PathBuf::from("pr-overlap")),
+        out_dir: output_path(arguments, "out_dir", "pr-overlap")?,
         open_repo,
         base_ref: optional_string(arguments, "base_ref"),
         bot_build_set: optional_bool(arguments, "bot_build_set"),
@@ -4572,8 +5137,7 @@ fn rebuild_set_tool(arguments: &Value) -> Result<Value, String> {
         prefix: optional_path(arguments, "prefix"),
         check_static: optional_bool(arguments, "check_static"),
         bindings: optional_paths(arguments, "bindings")?,
-        out_dir: optional_path(arguments, "out_dir")
-            .unwrap_or_else(|| PathBuf::from("rebuild-set")),
+        out_dir: output_path(arguments, "out_dir", "rebuild-set")?,
     })
     .map_err(|error| error.to_string())?;
     let mut body = json!({
@@ -4611,8 +5175,7 @@ fn component_reach_tool(arguments: &Value) -> Result<Value, String> {
             filter_deps: filter_dep_specs(arguments)?,
             bindings: optional_paths(arguments, "bindings")?,
             generated_at: optional_string(arguments, "generated_at"),
-            out_dir: optional_path(arguments, "out_dir")
-                .unwrap_or_else(|| PathBuf::from("component-reach")),
+            out_dir: output_path(arguments, "out_dir", "component-reach")?,
             osv_cache: optional_path(arguments, "osv_cache"),
         })
         .map_err(|error| error.to_string())?;
@@ -4627,6 +5190,18 @@ fn component_reach_tool(arguments: &Value) -> Result<Value, String> {
 }
 
 fn easyblock_reach_tool(arguments: &Value) -> Result<Value, String> {
+    if !matches!(arguments.get("pr"), None | Some(Value::Null)) {
+        // `pr` fetches the pull request head into the clone git reads:
+        // `repo`, or the first `easyblocks` path.
+        match optional_path(arguments, "repo") {
+            Some(repo) => confine_write("repo", &repo)?,
+            None => {
+                if let Some(first) = optional_paths(arguments, "easyblocks")?.first() {
+                    confine_write("easyblocks", first)?;
+                }
+            }
+        }
+    }
     let report =
         crate::site_commands::run_easyblock_reach(&crate::site_commands::EasyblockReachRequest {
             easyblocks: optional_paths(arguments, "easyblocks")?,
@@ -4641,8 +5216,7 @@ fn easyblock_reach_tool(arguments: &Value) -> Result<Value, String> {
             installed: optional_path(arguments, "installed"),
             reverse: optional_bool(arguments, "reverse"),
             generated_at: optional_string(arguments, "generated_at"),
-            out_dir: optional_path(arguments, "out_dir")
-                .unwrap_or_else(|| PathBuf::from("easyblock-reach")),
+            out_dir: output_path(arguments, "out_dir", "easyblock-reach")?,
         })
         .map_err(|error| error.to_string())?;
     Ok(json!({

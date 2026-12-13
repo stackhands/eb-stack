@@ -412,7 +412,9 @@ changed Python from a local clone (`refs/pull/N/head` for a pull request).
 `eb-stack mcp` exposes the version-one workflows as Model Context Protocol (MCP) tools over stdio, and one tool
 for `pr-overlap`, `rebuild-set`, `component-reach`, and `easyblock-reach`.
 `eb-stack mcp --workspace ROOT` (or `EB_STACK_WORKSPACE`) is the root for the
-recipe file tools.
+recipe file tools and the one directory a tool call writes in.
+`--read-root DIR` (or `EB_STACK_MCP_READ_ROOTS`) names a directory a tool
+call may also read; without one it reads only inside the workspace.
 `--config FILE` (or `EB_STACK_MCP_TARGET_CONFIGS`) names the target
 configuration the target and campaign tools read; a tool call cannot name
 another one.

@@ -341,23 +341,26 @@ fn the_mcp_tool_writes_the_same_files_as_the_command() {
         .status
         .success());
     let mcp = tmp.path().join("mcp");
-    let response = eb_stack::mcp::handle_message(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "eb_stack_shard",
-            "arguments": {
-                "build_list": fixture("wave1.list"),
-                "easyconfigs": [fixture("easyconfigs")],
-                "installed": [fixture("installed.txt")],
-                "installed_modules_dir": [fixture("modules/all")],
-                "shards": 4,
-                "generated_at": "2026-11-03T00:00:00Z",
-                "out_dir": mcp.to_str().unwrap(),
+    let response = eb_stack::mcp::handle_message_scoped(
+        &mcp_scope(),
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "eb_stack_shard",
+                "arguments": {
+                    "build_list": fixture("wave1.list"),
+                    "easyconfigs": [fixture("easyconfigs")],
+                    "installed": [fixture("installed.txt")],
+                    "installed_modules_dir": [fixture("modules/all")],
+                    "shards": 4,
+                    "generated_at": "2026-11-03T00:00:00Z",
+                    "out_dir": mcp.to_str().unwrap(),
+                }
             }
-        }
-    }))
+        }),
+    )
     .expect("response");
     assert_eq!(response["result"]["isError"], false, "{response}");
     assert_eq!(listing(&cli), listing(&mcp));
@@ -711,4 +714,15 @@ fn an_inode_quota_caps_the_concurrent_shards_without_changing_the_lists() {
         &["--shards", "4", "--inode-quota", "100000"],
     );
     assert_eq!(run.status.code(), Some(2));
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
 }

@@ -5,11 +5,14 @@ description: Serve the eb-stack commands over stdio as a Model Context Protocol 
 
 # Serve the command over stdio
 
-Start the server from the repository root. `--workspace` is the root for the recipe file tools. The process speaks newline-delimited JSON-RPC on stdin and stdout.
+Start the server from the repository root. `--workspace` is the root for the recipe file tools and the one directory a tool call writes in. `--read-root` names a directory a tool call may also read; repeat it for more. The process speaks newline-delimited JSON-RPC on stdin and stdout.
 
 ```sh
-eb-stack mcp --workspace .
+mkdir -p /tmp/eon-mcp
+eb-stack mcp --workspace /tmp/eon-mcp --read-root .
 ```
+
+Every path argument is resolved, symlinks included, before the tool runs. A path the tool writes has to lie in the workspace, and a path it reads in the workspace or a read root; anything else is a tool error that starts with `argument NAME:`. A relative path starts at the server's current directory.
 
 A client sends `initialize`, then `notifications/initialized`, then `tools/list` or `tools/call`. This session, driven from the repository root, inspects the conda-forge eOn recipe. It is the same work as `eb-stack package inspect`.
 
@@ -19,7 +22,7 @@ import json
 import subprocess
 
 proc = subprocess.Popen(
-    ["eb-stack", "mcp", "--workspace", "."],
+    ["eb-stack", "mcp", "--workspace", "/tmp/eon-mcp", "--read-root", "."],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     text=True,
@@ -60,7 +63,7 @@ result = call({
                 "examples/packages/common.toml",
                 "examples/packages/eon.toml",
             ],
-            "out_dir": "/tmp/eon-inspect-mcp",
+            "out_dir": "/tmp/eon-mcp/inspect",
         },
     },
 })

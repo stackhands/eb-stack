@@ -3,7 +3,6 @@
 //! zlib is the same software version as the base module. FFTW is another
 //! version of a base name. OnlyName is a bare base name. VASP is site-only.
 
-use eb_stack::mcp::handle_message;
 use serde_json::json;
 use std::path::PathBuf;
 use std::process::Command;
@@ -171,4 +170,19 @@ fn the_mcp_tool_returns_the_same_report() {
         text.contains("3 site-layer recipes shadow a module the EESSI base stack provides"),
         "{text}"
     );
+}
+
+/// The scope of the MCP server these tests call: it writes under the system
+/// temporary directory, where each test keeps its files, and may read the
+/// checkout for the fixtures.
+fn mcp_scope() -> eb_stack::mcp::ServerScope {
+    eb_stack::mcp::ServerScope {
+        workspace: Some(std::env::temp_dir()),
+        read_roots: vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))],
+        target_configs: Vec::new(),
+    }
+}
+
+fn handle_message(message: &serde_json::Value) -> Option<serde_json::Value> {
+    eb_stack::mcp::handle_message_scoped(&mcp_scope(), message)
 }

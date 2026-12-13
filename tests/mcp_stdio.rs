@@ -69,6 +69,8 @@ impl McpClient {
             .arg(workspace)
             .args(args)
             .env_remove("EASYBUILD_FILTER_DEPS")
+            // The fixtures are in the checkout, outside each test's workspace.
+            .env("EB_STACK_MCP_READ_ROOTS", env!("CARGO_MANIFEST_DIR"))
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1002,6 +1004,59 @@ fn mcp_stdio_target_tools_read_only_the_start_time_configuration() {
             "{response}"
         );
     }
+}
+
+/// `--read-root` and `EB_STACK_MCP_READ_ROOTS` both add a directory a call
+/// may read; any other directory outside the workspace stays closed.
+#[test]
+fn mcp_stdio_read_roots_come_from_the_flag_and_the_environment() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dirs = ["workspace", "flagged", "named", "other"].map(|name| temp.path().join(name));
+    for dir in &dirs {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("state.json"), r#"{"status":"completed"}"#).unwrap();
+    }
+    let [workspace, flagged, named, other] = &dirs;
+    let mut client = McpClient::spawn_full(
+        workspace,
+        &["--read-root", flagged.to_str().unwrap()],
+        &[("EB_STACK_MCP_READ_ROOTS", named.to_str().unwrap())],
+        false,
+    );
+    client.handshake();
+    for (dir, readable) in [
+        (workspace, true),
+        (flagged, true),
+        (named, true),
+        (other, false),
+    ] {
+        let response = client.call(
+            "eb_campaign_status",
+            json!({"state": dir.join("state.json")}),
+        );
+        assert_eq!(response["result"]["isError"], !readable, "{response}");
+        if !readable {
+            let text = response["result"]["content"][0]["text"]
+                .as_str()
+                .expect("error text");
+            assert!(
+                text.starts_with("argument state: path is outside"),
+                "{text}"
+            );
+            assert!(text.contains("--read-root"), "{text}");
+        }
+    }
+    let written = client.call(
+        "eb_campaign_finding_claim",
+        json!({"state": flagged.join("state.json"), "id": "finding-1", "owner": "worker"}),
+    );
+    assert_eq!(written["result"]["isError"], true, "{written}");
+    assert!(
+        written
+            .to_string()
+            .contains("argument state: path escapes the workspace root"),
+        "{written}"
+    );
 }
 
 /// Without the build switch the campaign does not start, even when the
