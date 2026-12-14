@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.16.0 - 2026-12-14
+
+### Removed
+
+- `stack admit` runs no shell. `--quota-cmd` and `--live-jobs-cmd`, which ran `sh -c`, are removed and are usage errors (status 2) that name the replacements. `--quota-gpfs FILESYSTEM --quota-user USER --mmlsquota PATH` runs `PATH -u USER -Y FILESYSTEM` as an argument vector under `--lock` and reads the inode counts of the user record by column name (used is `filesUsage` plus `filesInDoubt`). `--live-jobs-user USER --squeue PATH`, with repeatable `--live-jobs-skip PREFIX`, runs `PATH --all -h -t RUNNING -u USER -o %i:%j` inside the lock and leaves out jobs whose name starts with a skip prefix. No program path is assumed. A failed read refuses the job as the commands did. The JSON line drops `live_jobs_cmd` and carries `quota_gpfs`, `quota_user`, `live_jobs_user` and `live_jobs_skip`. The `eb_stack_admit` MCP tool refuses the new arguments, as it refused the command lines.
+
+
 ## 0.15.2 - 2026-12-13
 
 ### Fixed
