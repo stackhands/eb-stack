@@ -4736,9 +4736,16 @@ fn mcp_stack_admit_refuses_the_command_arguments() {
     std::fs::write(&quota, r#"{"inodes_available": 1000000}"#).expect("quota");
     let marker = temp.path().join("ran");
     let command = format!("touch '{}'", marker.display());
-    for (id, name, instead) in [
-        (9101, "quota_cmd", "quota_json"),
-        (9102, "live_jobs_cmd", "live_jobs"),
+    let program = json!(marker);
+    for (id, name, instead, value) in [
+        (9101, "quota_cmd", "quota_json", json!(command)),
+        (9102, "live_jobs_cmd", "live_jobs", json!(command)),
+        (9103, "quota_gpfs", "quota_json", json!("scratch")),
+        (9104, "quota_user", "quota_json", json!("builder")),
+        (9105, "mmlsquota", "quota_json", program.clone()),
+        (9106, "live_jobs_user", "live_jobs", json!("builder")),
+        (9107, "live_jobs_skip", "live_jobs", json!(["test-"])),
+        (9108, "squeue", "live_jobs", program),
     ] {
         let mut arguments = json!({
             "footprint": 1,
@@ -4746,7 +4753,7 @@ fn mcp_stack_admit_refuses_the_command_arguments() {
             "reservations": reservations,
             "quota_json": quota,
         });
-        arguments[name] = json!(command);
+        arguments[name] = value;
         let message = mcp_error_text(id, "eb_stack_admit", arguments);
         assert_eq!(
             message,

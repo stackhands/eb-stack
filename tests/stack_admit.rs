@@ -268,3 +268,361 @@ fn footprints_take_the_ledger_peak_then_the_table_then_the_classes() {
     assert_eq!(document["sources"]["LAMMPS"]["from"], "class");
     assert!(document["footprints"].get("HDF5").is_none());
 }
+
+include!("support/write_executable.rs");
+
+const MMLSQUOTA_HEADER: &str = "mmlsquota:user:HEADER:version:reserved:reserved:filesystemName:quotaType:id:name:blockUsage:blockQuota:blockLimit:blockInDoubt:blockGrace:filesUsage:filesQuota:filesLimit:filesInDoubt:filesGrace:remarks:quota:defQuota:fid:filesetname:";
+
+/// A stand-in program `name` in `dir` that records its arguments, one per
+/// line, in `<name>.args` and then runs `body`.
+fn stub(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    let args = dir.join(format!("{name}.args"));
+    write_executable(
+        &path,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{body}",
+            args.display()
+        ),
+    )
+    .unwrap();
+    path
+}
+
+/// `stack admit` reading the quota with `mmlsquota` and the running jobs
+/// with `squeue`, both stand-ins in `dir`.
+fn admit_observed(dir: &Path, reservations: &Path, extra: &[&str]) -> std::process::Output {
+    let mut args = vec![
+        "stack".to_string(),
+        "admit".into(),
+        "--quota-gpfs".into(),
+        "scratch".into(),
+        "--quota-user".into(),
+        "builder".into(),
+        "--mmlsquota".into(),
+        dir.join("mmlsquota").display().to_string(),
+        "--live-jobs-user".into(),
+        "builder".into(),
+        "--squeue".into(),
+        dir.join("squeue").display().to_string(),
+        "--footprint".into(),
+        "200000".into(),
+        "--job".into(),
+        "4403".into(),
+        "--reservations".into(),
+        reservations.display().to_string(),
+        "--lock".into(),
+        dir.join("admission.lock").display().to_string(),
+        "--ts".into(),
+        "2026-11-07T12:00:00Z".into(),
+    ];
+    args.extend(extra.iter().map(|arg| (*arg).to_string()));
+    Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .args(&args)
+        .output()
+        .expect("run eb-stack")
+}
+
+fn report(run: &std::process::Output) -> Value {
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|error| panic!("{error}: {stdout}{}", String::from_utf8_lossy(&run.stderr)))
+}
+
+#[test]
+fn the_quota_and_the_running_jobs_are_read_from_mmlsquota_and_squeue_without_a_shell() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let reservations = dir.join("reservations");
+    std::fs::create_dir(&reservations).unwrap();
+    for (job, footprint) in [("4401", 300_000), ("4399", 300_000), ("4410", 300_000)] {
+        std::fs::write(
+            reservations.join(format!("{job}.json")),
+            format!(r#"{{"job":"{job}","footprint":{footprint},"ts":"2026-11-07T00:00:00Z"}}"#),
+        )
+        .unwrap();
+    }
+    // A group record and another file system come first; the user record
+    // on scratch has 1,800,000 used plus 100,000 in doubt under a soft
+    // limit of 3,000,000: 1,100,000 available.
+    let rows = [
+        MMLSQUOTA_HEADER,
+        "mmlsquota:user:0:1:::home:USR:1001:builder:0:0:0:0:none:5:10:20:0:none:e:on:off:::",
+        "mmlsquota:user:0:1:::scratch:FILESET:1001:builder:0:0:0:0:none:5:10:20:0:none:e:on:off:::",
+        "mmlsquota:user:0:1:::scratch:USR:1001:builder:0:0:0:0:none:1800000:3000000:3500000:100000:none:e:on:off:::",
+    ];
+    stub(
+        dir,
+        "mmlsquota",
+        &format!("printf '%s\\n' '{}'\n", rows.join("' '")),
+    );
+    // 4401 runs; 4402 runs as two array tasks; 4410 and 4411 are probe jobs
+    // the skip prefixes leave out, so 4410's reservation is stale.
+    stub(
+        dir,
+        "squeue",
+        "printf '4401:build-zen4\\n4402+0:build-zen2\\n4402+1:build-zen2\\n4410:probe_a\\n4411:check-x\\n'\n",
+    );
+    let run = admit_observed(
+        dir,
+        &reservations,
+        &[
+            "--live-jobs-skip",
+            "probe_",
+            "--live-jobs-skip",
+            "check-",
+            "--unknown-reserve",
+            "100000",
+        ],
+    );
+    let line = report(&run);
+    assert_eq!(run.status.code(), Some(0), "{line}");
+    assert_eq!(line["admitted"], true);
+    assert_eq!(line["used"], 1_900_000);
+    assert_eq!(line["soft"], 3_000_000);
+    assert_eq!(line["hard"], 3_500_000);
+    assert_eq!(line["grace"], "none");
+    assert_eq!(line["available"], 1_100_000);
+    assert_eq!(line["live_jobs"], serde_json::json!(["4401", "4402"]));
+    assert_eq!(line["unknown"], serde_json::json!(["4402"]));
+    // 300,000 for 4401 and 100,000 for the unknown writer 4402.
+    assert_eq!(line["reserved"], 400_000);
+    let mut stale: Vec<String> = serde_json::from_value(line["stale"].clone()).unwrap();
+    stale.sort();
+    assert_eq!(stale, ["4399", "4410"]);
+    assert_eq!(line["quota_gpfs"], "scratch");
+    assert_eq!(line["quota_user"], "builder");
+    assert_eq!(line["live_jobs_user"], "builder");
+    assert_eq!(
+        line["live_jobs_skip"],
+        serde_json::json!(["probe_", "check-"])
+    );
+    assert!(line.get("live_jobs_cmd").is_none(), "{line}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("mmlsquota.args")).unwrap(),
+        "-u\nbuilder\n-Y\nscratch\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("squeue.args")).unwrap(),
+        "--all\n-h\n-t\nRUNNING\n-u\nbuilder\n-o\n%i:%j\n"
+    );
+    assert!(reservations.join("4403.json").is_file());
+}
+
+#[test]
+fn a_failed_mmlsquota_or_squeue_refuses_the_job_and_names_the_program() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let reservations = dir.join("reservations");
+    std::fs::create_dir(&reservations).unwrap();
+    let record = "mmlsquota:user:0:1:::scratch:USR:1001:builder:0:0:0:0:none:0:3000000:3500000:0:none:e:on:off:::";
+    stub(dir, "squeue", "printf '4401:build\\n'\n");
+
+    for (body, reason) in [
+        (
+            "echo quota server down >&2\nexit 3\n".to_string(),
+            format!(
+                "{} -u builder -Y scratch exited",
+                dir.join("mmlsquota").display()
+            ),
+        ),
+        (
+            format!("printf '%s\\n' '{MMLSQUOTA_HEADER}'\n"),
+            "no user quota record for scratch".to_string(),
+        ),
+        (
+            format!(
+                "printf '%s\\n' '{MMLSQUOTA_HEADER}' '{}'\n",
+                record.replace(":0:3000000:", ":12K:3000000:")
+            ),
+            "non-numeric inode fields in the quota record".to_string(),
+        ),
+    ] {
+        stub(dir, "mmlsquota", &body);
+        let run = admit_observed(dir, &reservations, &[]);
+        let line = report(&run);
+        assert_eq!(run.status.code(), Some(78), "{line}");
+        assert_eq!(line["admitted"], false);
+        let refusal = line["refusal"].as_str().unwrap();
+        assert!(refusal.starts_with("quota observation failed"), "{refusal}");
+        assert!(refusal.contains(&reason), "{refusal}");
+        assert!(!reservations.join("4403.json").exists());
+    }
+
+    stub(
+        dir,
+        "mmlsquota",
+        &format!("printf '%s\\n' '{MMLSQUOTA_HEADER}' '{record}'\n"),
+    );
+    stub(dir, "squeue", "echo slurm down >&2\nexit 1\n");
+    let run = admit_observed(dir, &reservations, &[]);
+    let line = report(&run);
+    assert_eq!(run.status.code(), Some(78), "{line}");
+    let refusal = line["refusal"].as_str().unwrap();
+    assert!(
+        refusal.starts_with("scheduler observation failed"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains(&format!(
+            "{} --all -h -t RUNNING -u builder -o %i:%j exited",
+            dir.join("squeue").display()
+        )),
+        "{refusal}"
+    );
+    assert!(refusal.contains("slurm down"), "{refusal}");
+    assert!(!reservations.join("4403.json").exists());
+
+    // A program that is not there refuses as well.
+    std::fs::remove_file(dir.join("squeue")).unwrap();
+    let run = admit_observed(dir, &reservations, &[]);
+    assert_eq!(run.status.code(), Some(78));
+    let line = report(&run);
+    assert!(
+        line["refusal"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("run {} --all", dir.join("squeue").display())),
+        "{line}"
+    );
+}
+
+#[test]
+fn the_removed_command_flags_are_usage_errors_that_name_the_replacement() {
+    for (flag, value, replacement) in [
+        (
+            "--quota-cmd",
+            "mmlsquota-json",
+            "pass --quota-gpfs FS --quota-user USER, or --quota-json",
+        ),
+        (
+            "--quota-cmd",
+            "-x",
+            "pass --quota-gpfs FS --quota-user USER, or --quota-json",
+        ),
+        (
+            "--live-jobs-cmd",
+            "squeue --all -h -o %i",
+            "pass --live-jobs-user USER --live-jobs-skip PREFIX, or --live-jobs",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let reservations = tmp.path().join("reservations");
+        // With every other flag, and with none: the removal is the error.
+        let full = [
+            "stack",
+            "admit",
+            "--quota-json",
+            "quota.json",
+            "--footprint",
+            "1",
+            "--job",
+            "j1",
+            "--reservations",
+            reservations.to_str().unwrap(),
+            flag,
+            value,
+        ];
+        let bare = ["stack", "admit", flag, value];
+        for args in [&full[..], &bare[..]] {
+            let run = eb_stack(args);
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            assert_eq!(run.status.code(), Some(2), "{args:?}: {stderr}");
+            assert!(
+                stderr.contains(&format!(
+                    "{flag} was removed because eb-stack runs no shell"
+                )),
+                "{args:?}: {stderr}"
+            );
+            assert!(stderr.contains(replacement), "{args:?}: {stderr}");
+            assert!(run.stdout.is_empty());
+            assert!(!reservations.exists());
+        }
+    }
+}
+
+#[test]
+fn the_observed_sources_are_checked_before_anything_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let reservations = dir.join("reservations");
+    std::fs::create_dir(&reservations).unwrap();
+    let quota = dir.join("quota.json");
+    std::fs::write(&quota, r#"{"inodes_available": 1000000}"#).unwrap();
+    let quota = quota.display().to_string();
+    let common = [
+        "stack",
+        "admit",
+        "--footprint",
+        "1",
+        "--job",
+        "j1",
+        "--reservations",
+        reservations.to_str().unwrap(),
+    ];
+    for extra in [
+        // --quota-gpfs needs --quota-user and --mmlsquota, and the reverse.
+        vec!["--quota-gpfs", "scratch"],
+        vec!["--quota-gpfs", "scratch", "--quota-user", "builder"],
+        vec!["--quota-gpfs", "scratch", "--mmlsquota", "mmlsquota-stub"],
+        vec!["--quota-json", &quota, "--quota-user", "builder"],
+        // One quota source.
+        vec![
+            "--quota-json",
+            &quota,
+            "--quota-gpfs",
+            "scratch",
+            "--quota-user",
+            "builder",
+            "--mmlsquota",
+            "mmlsquota-stub",
+        ],
+        // --mmlsquota only with --quota-gpfs.
+        vec!["--quota-json", &quota, "--mmlsquota", "mmlsquota-stub"],
+        // One live-jobs source; the skip prefix and squeue need the user.
+        vec![
+            "--quota-json",
+            &quota,
+            "--live-jobs",
+            "1",
+            "--live-jobs-user",
+            "builder",
+            "--squeue",
+            "squeue-stub",
+        ],
+        // --live-jobs-user needs --squeue: no PATH lookup.
+        vec!["--quota-json", &quota, "--live-jobs-user", "builder"],
+        vec!["--quota-json", &quota, "--live-jobs-skip", "probe_"],
+        vec!["--quota-json", &quota, "--squeue", "squeue-stub"],
+        // An empty skip prefix would leave out every job; a user that reads
+        // as an option is refused.
+        vec![
+            "--quota-json",
+            &quota,
+            "--live-jobs-user",
+            "builder",
+            "--live-jobs-skip",
+            "",
+            "--squeue",
+            "squeue-stub",
+        ],
+        vec![
+            "--quota-json",
+            &quota,
+            "--live-jobs-user=-x",
+            "--squeue",
+            "squeue-stub",
+        ],
+    ] {
+        let args: Vec<&str> = common.iter().copied().chain(extra).collect();
+        let run = eb_stack(&args);
+        assert_eq!(
+            run.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(run.stdout.is_empty(), "{args:?}");
+        assert!(!reservations.join("j1.json").exists());
+    }
+}

@@ -177,7 +177,7 @@ eb-stack stack admit \
 ```
 
 ```
-{"admitted":false,"available":100000,"counted":[],"footprint":351000,"grace":null,"hard":3500000,"headroom":-351000,"job":"lane-1","live_jobs":null,"live_jobs_cmd":null,"lock":null,"lock_kind":null,"margin":100000,"refusal":"351000 inodes short: 100000 available, 0 reserved, footprint 351000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":false,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":2900000}
+{"admitted":false,"available":100000,"counted":[],"footprint":351000,"grace":null,"hard":3500000,"headroom":-351000,"job":"lane-1","live_jobs":null,"live_jobs_skip":null,"live_jobs_user":null,"lock":null,"lock_kind":null,"margin":100000,"quota_gpfs":null,"quota_user":null,"refusal":"351000 inodes short: 100000 available, 0 reserved, footprint 351000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":false,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":2900000}
 ```
 
 The exit status is 78. Exit statuses for the rest of the CLI are in the
@@ -6203,21 +6203,26 @@ and lets `stack admit` decide:
 ```bash
 eb-stack stack admit \
   --lock reservations/admission.lock --lock-kind posix \
-  --quota-cmd 'site-quota-json' \
+  --quota-gpfs scratch --quota-user builder \
+  --mmlsquota /usr/local/bin/mmlsquota \
   --footprint "$(jq '.shards[] | select(.name=="shard-01") | .inode_footprint' shards/plan.json)" \
   --job "$SLURM_JOB_ID" \
   --reservations reservations \
   --unknown-reserve 150000 \
-  --live-jobs-cmd 'squeue --all -h -t RUNNING -o %i -u jenkins'
+  --live-jobs-user builder --live-jobs-skip probe- \
+  --squeue /usr/local/bin/squeue
 ```
 
-`site-quota-json` is the site's quota command wrapped to print
-`{"inodes_used": U, "inodes_soft": S, "inodes_hard": H}`; it runs while
-the lock is held, so the observation and the decision are one step and
-two controllers cannot both admit; `--lock-kind posix` takes the fcntl
+`--quota-gpfs` runs `mmlsquota -u builder -Y scratch` (the path given
+with `--mmlsquota`, no shell) and reads the inode counts of the user
+record; it runs while the lock is held, so the observation and the
+decision are one step and two controllers cannot both admit. A quota
+from elsewhere goes in as `--quota-json`; `--lock-kind posix` takes the fcntl
 record lock a controller written in Python (`lockf`) holds on the same
 file. The scheduler snapshot is taken inside the lock too
-(`--live-jobs-cmd`, running jobs only): a `--live-jobs` list expanded by
+(`--live-jobs-user` runs the `--squeue` program for running jobs only,
+and `--live-jobs-skip` leaves out jobs such as probes that write no
+build tree): a `--live-jobs` list expanded by
 the shell before the lock can miss a job that reserved in between and
 call its reservation stale, so the expanded list is for a controller
 that already holds the lock itself. `squeue --all` lists the hidden
@@ -6225,7 +6230,7 @@ partitions too. The lane starts when the available inodes minus the
 reservations of the live jobs (and `--unknown-reserve` for each live job
 without one) cover its footprint plus the margin; the command then
 writes `reservations/<job>.json` and exits 0. Otherwise it exits 78 and
-the controller waits; a failed quota command also exits 78. A
+the controller waits; a failed quota or scheduler read also exits 78. A
 reservation of a job no longer in the live list is stale: not counted,
 and kept unless `--drop-stale`. Keep `reservations` owned by the account
 that runs the lanes and without group or other write permission
@@ -6925,9 +6930,9 @@ The controller asks `stack admit` while it holds `--lock`, so the quota
 observation and the reservation write are one step. `--lock-kind posix`
 is the fcntl record lock a Python `lockf` takes on the same file;
 `flock` is the default. The two kinds are separate lock spaces.
-`--quota-cmd` and `--live-jobs-cmd` run inside the lock. A list of job
-ids expanded by the shell before the lock can miss a job that reserved
-in between.
+`--quota-gpfs` (mmlsquota) and `--live-jobs-user` (squeue) run inside the
+lock, as argument vectors without a shell. A list of job ids expanded by
+the shell before the lock can miss a job that reserved in between.
 
 Any process that can open the lock file can hold the lock, so the file
 is created with mode 600, must belong to the account that runs the
@@ -6950,14 +6955,13 @@ The job's own earlier reservation is left out of the sum, so a retry is
 judged on the other jobs. A live job with no reservation counts
 `--unknown-reserve` inodes (0 unless the controller sets it). A
 reservation whose job is absent from the live list is stale: ignored,
-and deleted only with `--drop-stale`. A `--live-jobs-cmd` that prints no
-job id at all makes no reservation stale: a pipeline whose scheduler
-call failed looks the same, so that run counts every reservation and
-deletes none.
+and deleted only with `--drop-stale`. A `--live-jobs-user` read that
+lists no job at all makes no reservation stale: that run counts every
+reservation and deletes none.
 
 Exit 0 writes `<job>.json` (`job`, `footprint`, `margin`, `ts`) under
 `--reservations`. Exit 78 writes nothing, and the JSON `refusal` field
-says why: the inodes the job is short, the quota or scheduler command
+says why: the inodes the job is short, the quota or scheduler read
 that failed, or the lock that stayed held.
 A reservation file that is unreadable exits 1, because a reservation
 that cannot be parsed would hide inodes. A symbolic link in the
@@ -6991,7 +6995,7 @@ eb-stack stack admit \
 ```
 
 ```
-{"admitted":false,"available":100000,"counted":[],"footprint":351000,"grace":null,"hard":3500000,"headroom":-351000,"job":"lane-1","live_jobs":null,"live_jobs_cmd":null,"lock":null,"lock_kind":null,"margin":100000,"refusal":"351000 inodes short: 100000 available, 0 reserved, footprint 351000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":false,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":2900000}
+{"admitted":false,"available":100000,"counted":[],"footprint":351000,"grace":null,"hard":3500000,"headroom":-351000,"job":"lane-1","live_jobs":null,"live_jobs_skip":null,"live_jobs_user":null,"lock":null,"lock_kind":null,"margin":100000,"quota_gpfs":null,"quota_user":null,"refusal":"351000 inodes short: 100000 available, 0 reserved, footprint 351000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":false,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":2900000}
 ```
 
 The process exits 78.
@@ -7016,7 +7020,7 @@ eb-stack stack admit \
 ```
 
 ```
-{"admitted":true,"available":400000,"counted":[],"footprint":200000,"grace":"6 days","hard":3500000,"headroom":100000,"job":"lane-1","live_jobs":null,"live_jobs_cmd":null,"lock":null,"lock_kind":null,"margin":100000,"refusal":null,"reservation":"/tmp/eb-stack-docs/admit-grace/lane-1.json","reserved":0,"soft":3000000,"soft_exceeded":true,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":3100000}
+{"admitted":true,"available":400000,"counted":[],"footprint":200000,"grace":"6 days","hard":3500000,"headroom":100000,"job":"lane-1","live_jobs":null,"live_jobs_skip":null,"live_jobs_user":null,"lock":null,"lock_kind":null,"margin":100000,"quota_gpfs":null,"quota_user":null,"refusal":null,"reservation":"/tmp/eb-stack-docs/admit-grace/lane-1.json","reserved":0,"soft":3000000,"soft_exceeded":true,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":3100000}
 ```
 
 The process exits 0. The reservation is the JSON object `job`,
@@ -7041,7 +7045,7 @@ eb-stack stack admit \
 ```
 
 ```
-{"admitted":false,"available":0,"counted":[],"footprint":200000,"grace":"expired","hard":3500000,"headroom":-300000,"job":"lane-1","live_jobs":null,"live_jobs_cmd":null,"lock":null,"lock_kind":null,"margin":100000,"refusal":"300000 inodes short: 0 available, 0 reserved, footprint 200000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":true,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":3100000}
+{"admitted":false,"available":0,"counted":[],"footprint":200000,"grace":"expired","hard":3500000,"headroom":-300000,"job":"lane-1","live_jobs":null,"live_jobs_skip":null,"live_jobs_user":null,"lock":null,"lock_kind":null,"margin":100000,"quota_gpfs":null,"quota_user":null,"refusal":"300000 inodes short: 0 available, 0 reserved, footprint 200000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":true,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":3100000}
 ```
 
 The process exits 78.
@@ -9517,7 +9521,7 @@ reachability, toolchain family, and the claim ladder are defined in
 | 0 | The command finished the work it was asked to do |
 | 1 | The work was attempted and failed: a missing or unreadable file, a document that does not parse, a check that found errors, a network fetch that failed, a doctor probe, or a campaign whose build failed |
 | 2 | The command line was rejected before that work: a missing or unknown flag (clap), or a flag value or combination the command does not accept |
-| 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, the quota command or the scheduler command failed, or `--lock` stayed held for `--lock-timeout-s` seconds |
+| 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, the quota or scheduler observation failed, or `--lock` stayed held for `--lock-timeout-s` seconds |
 | 75 | `ledger backfill` or `ledger anchor`: an append or a signature did not finish, so a record may or may not be in the log. Run the same command again |
 
 A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish.
@@ -10107,11 +10111,13 @@ eb-stack stack footprints \
   --out footprints.json
 
 eb-stack stack admit \
-  --quota-json QUOTA.json|- | --quota-cmd 'CMD' \
+  --quota-json QUOTA.json|- \
+  | --quota-gpfs FILESYSTEM --quota-user USER --mmlsquota PATH \
   --footprint 351000 --job 4411 \
   --reservations RESERVATIONS/ [--shared-reservations] [--margin 100000] \
   [--lock LOCKFILE [--lock-kind flock|posix] [--lock-timeout-s 300]] \
-  [--live-jobs 4401,4402 | --live-jobs-cmd 'CMD'] \
+  [--live-jobs 4401,4402 \
+   | --live-jobs-user USER [--live-jobs-skip PREFIX]... --squeue PATH] \
   [--unknown-reserve 150000] [--drop-stale] \
   [--ts 2026-11-07T00:00:00Z]
 
@@ -10609,12 +10615,22 @@ period runs (`inodes_grace` a remaining time such as `6 days`), since writes
 are allowed up to the hard limit then; the soft limit again once the grace
 has `expired`, when nothing is available. The decision reports `grace` and
 `soft_exceeded`. `inodes_hard` is carried through when
-known; `-` reads it from stdin, so the controller converts its
-`mmlsquota` output and pipes it. `--footprint` is the job's
+known; `-` reads it from stdin. `--quota-gpfs FILESYSTEM` with
+`--quota-user USER` and `--mmlsquota PATH` reads the quota itself instead:
+it runs `PATH -u USER -Y FILESYSTEM` as an argument vector, with no shell,
+and takes the first `USR` record of that file system after the
+`mmlsquota:user:HEADER` row, by column name. Used is `filesUsage` plus
+`filesInDoubt`, soft is `filesQuota`, hard is `filesLimit`, and grace is
+`filesGrace` (`unknown` when the header has no such column, which counts
+as a running grace). `--quota-user` is passed as given and not looked up.
+`--footprint` is the job's
 `inode_footprint` from `plan.json`. `--reservations` is a directory of
 `<job>.json` files, one per admitted job. `--live-jobs` is the jobs still
 running, comma-separated, as the scheduler lists them (`squeue --all`,
-so hidden partitions count); eb-stack calls no scheduler itself. The
+so hidden partitions count). `--live-jobs-user USER` with `--squeue PATH`
+lists them instead: it runs `PATH --all -h -t RUNNING -u USER -o %i:%j`,
+with no shell, and leaves out each job whose name starts with a
+`--live-jobs-skip` prefix (repeatable), for jobs that write no build tree. The
 job is admitted when the available inodes, minus the reservations of the
 live jobs, cover `--footprint` plus `--margin` (100000). A live job with
 no reservation is an unknown writer and counts `--unknown-reserve`
@@ -10636,18 +10652,22 @@ that can open the file can hold the lock. `--shared-reservations` lifts
 the owner check for a lock several accounts take. The command waits
 `--lock-timeout-s` seconds (300) for the lock and then refuses the job
 with status 78 and a `refusal` that names the lock, having run no
-command and written nothing; 0 waits without limit. `--quota-cmd` runs the
-quota command inside that window and reads its output as the quota, and
-`--live-jobs-cmd` runs the scheduler command there too (running jobs
-only, ids one per line or comma-separated, a `+step` suffix dropped);
-either command failing refuses the job (`refusal` says why) rather than
-admitting it. Both are shell command lines for the operator who types
-them: the `eb_stack_admit` tool refuses `quota_cmd` and `live_jobs_cmd`
-and takes `quota_json` and `live_jobs`. A `--live-jobs-cmd` that exits 0 and prints no job id is
-not a failure, but it cannot be told from a pipeline whose scheduler
-call failed, so that run counts every reservation, calls none stale,
-removes none even with `--drop-stale`, and says so in `live_jobs_empty`
-on the JSON line. A `--live-jobs` list the shell expanded before the lock
+program and written nothing; 0 waits without limit. `--quota-gpfs` runs
+mmlsquota inside that window, and `--live-jobs-user` runs squeue there
+too, after the quota (a `+` suffix of an id is dropped). Either program
+failing or not starting, a quota output with no matching record, or a
+non-numeric inode count refuses the job (`refusal` names the argument
+vector and says why) rather than admitting it. No program path is
+assumed: `--mmlsquota` and `--squeue` are required with the flags that
+use them, and `PATH` is not searched. eb-stack runs no shell, so the
+removed `--quota-cmd` and `--live-jobs-cmd` are usage errors (status 2)
+that name these flags. The `eb_stack_admit` tool runs no program: it
+refuses `quota_gpfs`, `quota_user`, `mmlsquota`, `live_jobs_user`,
+`live_jobs_skip` and `squeue`, and takes `quota_json` and `live_jobs`. A
+`--live-jobs-user` run that lists no job after the skip prefixes is not a
+failure, but it names no job as running, so that run counts every
+reservation, calls none stale, removes none even with `--drop-stale`,
+and says so in `live_jobs_empty` on the JSON line. A `--live-jobs` list the shell expanded before the lock
 can miss a job that reserved in between, so it belongs to a controller
 that holds the lock itself. On admit the reservation `<job>.json` (`job`,
 `footprint`, `margin`, `ts`) is written; `--ts` fixes its time. `--job`
@@ -10655,8 +10675,10 @@ is a file name: letters, digits, `.`, `_`, and `-`, with no leading `.`. The com
 one JSON line (`job`, `admitted`, `available`, `used`, `soft`, `hard`,
 `reserved`, `footprint`, `margin`, `headroom`, `live_jobs`, `counted`,
 `stale`, `stale_dropped`, `unknown`, `unknown_reserved`, `refusal`,
-`reservation`, `ts`) and exits 0 when admitted, 78 when refused.
-`refusal` is `null` on admit. On a refusal it names the command that
+`reservation`, `ts`, and the inputs `quota_gpfs`, `quota_user`,
+`live_jobs_user` and `live_jobs_skip`, `null` when not given) and exits
+0 when admitted, 78 when refused.
+`refusal` is `null` on admit. On a refusal it names the program that
 failed, the lock that stayed held, or the inodes the job is short followed by the `available`,
 `reserved`, `footprint` and `margin` that decided it:
 ~106000 inodes short: 1000 available, 2000 reserved, footprint 5000,
@@ -12658,12 +12680,14 @@ when `EB_STACK_ALLOW_BUILD=1`; see [[*The build switch][the build switch]].
 The client that drives the server is not the operator who started it, so
 some arguments of the CLI are closed to a tool call.
 
-`eb_stack_admit` refuses `quota_cmd` and `live_jobs_cmd`. Both are shell
-command lines on the CLI (`--quota-cmd`, `--live-jobs-cmd`). A call that
-carries either one is a tool error that names the argument to pass
-instead, `quota_json` or `live_jobs`, and it runs nothing and writes no
-reservation. The two names stay in the tool schema, which lists every
-flag of `stack admit`.
+`eb_stack_admit` runs no program. It refuses `quota_gpfs`, `quota_user`
+and `mmlsquota`, which run mmlsquota on the CLI (`--quota-gpfs`), and
+`live_jobs_user`, `live_jobs_skip` and `squeue`, which run squeue
+(`--live-jobs-user`). It also refuses `quota_cmd` and `live_jobs_cmd`,
+the shell command lines the CLI removed. A call that carries any of them
+is a tool error that names the argument to pass instead, `quota_json` or
+`live_jobs`, and it runs nothing and writes no reservation. The names
+stay in the tool schema, which lists every flag of `stack admit`.
 
 `eb_stack_admit` also needs `quota_json`, and the value names a file.
 `stack admit --quota-json -` reads the quota from standard input; the

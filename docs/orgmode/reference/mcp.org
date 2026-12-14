@@ -185,12 +185,14 @@ when ~EB_STACK_ALLOW_BUILD=1~; see [[*The build switch][the build switch]].
 The client that drives the server is not the operator who started it, so
 some arguments of the CLI are closed to a tool call.
 
-~eb_stack_admit~ refuses ~quota_cmd~ and ~live_jobs_cmd~. Both are shell
-command lines on the CLI (~--quota-cmd~, ~--live-jobs-cmd~). A call that
-carries either one is a tool error that names the argument to pass
-instead, ~quota_json~ or ~live_jobs~, and it runs nothing and writes no
-reservation. The two names stay in the tool schema, which lists every
-flag of ~stack admit~.
+~eb_stack_admit~ runs no program. It refuses ~quota_gpfs~, ~quota_user~
+and ~mmlsquota~, which run mmlsquota on the CLI (~--quota-gpfs~), and
+~live_jobs_user~, ~live_jobs_skip~ and ~squeue~, which run squeue
+(~--live-jobs-user~). It also refuses ~quota_cmd~ and ~live_jobs_cmd~,
+the shell command lines the CLI removed. A call that carries any of them
+is a tool error that names the argument to pass instead, ~quota_json~ or
+~live_jobs~, and it runs nothing and writes no reservation. The names
+stay in the tool schema, which lists every flag of ~stack admit~.
 
 ~eb_stack_admit~ also needs ~quota_json~, and the value names a file.
 ~stack admit --quota-json -~ reads the quota from standard input; the

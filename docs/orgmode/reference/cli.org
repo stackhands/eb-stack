@@ -16,7 +16,7 @@ reachability, toolchain family, and the claim ladder are defined in
 | 0 | The command finished the work it was asked to do |
 | 1 | The work was attempted and failed: a missing or unreadable file, a document that does not parse, a check that found errors, a network fetch that failed, a doctor probe, or a campaign whose build failed |
 | 2 | The command line was rejected before that work: a missing or unknown flag (clap), or a flag value or combination the command does not accept |
-| 78 | ~stack admit~ refused the job. The quota leaves too few inodes for the footprint and the margin, the quota command or the scheduler command failed, or ~--lock~ stayed held for ~--lock-timeout-s~ seconds |
+| 78 | ~stack admit~ refused the job. The quota leaves too few inodes for the footprint and the margin, the quota or scheduler observation failed, or ~--lock~ stayed held for ~--lock-timeout-s~ seconds |
 | 75 | ~ledger backfill~ or ~ledger anchor~: an append or a signature did not finish, so a record may or may not be in the log. Run the same command again |
 
 A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails ~recipe lint~ or ~recipe check~ is status 1: the files were read and the check failed. ~stack from-commit~ is status 1 when any pin is ~released~, and status 0 when every pin is ~newer~ or ~unknown~ or the files name no pin. A file name with no ~eb-X.Y.Z~, and no ~--easybuild-version~, is status 2. ~stack arch~ is status 1 when an entry is unsupported or flagged, or when ~--probe-sources~ reports ~unreachable~ or ~arch-missing~ sources. ~stack files~ is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are ~no_url~ or ~unchecked~. ~stack generation~ is status 1 on any finding, and status 2 when an easystack path names no EESSI version and ~--eessi-version~ is absent. ~stack known-failures~ is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with ~--strict~ it is status 1 when a warning remains, and status 0 when every hit is remedied. ~stack oom~ is status 0 when it warns: the warnings are advice, not a failed check. A ~--node~ value that is not ~CORES:MEMORY_MIB~ or ~CORES:MEMORY_MIB:TARGET~ is status 2, and so is a command with none of ~--easystack~, ~--node~, and ~--hooks~, or a ~--parallel~ or ~--max-parallel~ of 0. A ~--hooks~ file that is not valid Python, has no module-level ~PARALLELISM_LIMITS~, or has a row the model cannot follow is status 1, and the message names the line. ~stack bot-classify~ is status 0 for every class, and status 2 when a path is a directory. ~stack batch~ is status 1 when the plan includes, or depends on, an entry the architecture cannot build. ~stack provided~ is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets ~--hooks~, or belongs in a ~--family-lock~. A group-restricted warning is status 0 unless ~--strict~. Status 2 is when neither ~--installed~ nor ~--baseline-lock~ is set. ~stack shard~ is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a ~--commit-cache~ download fails before an HTTP status, and writes nothing in either case. ~--shards 0~, a list with no lines, and a ~--commit-tree~ or ~--pr-tree~ that is not ~COMMIT=DIR~ or ~N=DIR~ are status 2. ~stack shadow~ is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. ~ledger verify~ is status 1 when a proof or a head signature does not check, and status 2 without exactly one of ~--record~ with ~--head~ and ~--from~ with ~--to~. ~ledger append~ is status 1 when the record is outside the format, the log no longer reads, or the log is not at ~--expect-head~; it then writes nothing. ~ledger backfill~, ~ledger anchor~, ~ledger verify-anchors~ and ~ledger project~ are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to ~--manifest-sha256~ or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. ~ledger backfill~ and ~ledger anchor~ are status 75 when an append or a signature did not finish.
@@ -607,11 +607,13 @@ eb-stack stack footprints \
   --out footprints.json
 
 eb-stack stack admit \
-  --quota-json QUOTA.json|- | --quota-cmd 'CMD' \
+  --quota-json QUOTA.json|- \
+  | --quota-gpfs FILESYSTEM --quota-user USER --mmlsquota PATH \
   --footprint 351000 --job 4411 \
   --reservations RESERVATIONS/ [--shared-reservations] [--margin 100000] \
   [--lock LOCKFILE [--lock-kind flock|posix] [--lock-timeout-s 300]] \
-  [--live-jobs 4401,4402 | --live-jobs-cmd 'CMD'] \
+  [--live-jobs 4401,4402 \
+   | --live-jobs-user USER [--live-jobs-skip PREFIX]... --squeue PATH] \
   [--unknown-reserve 150000] [--drop-stale] \
   [--ts 2026-11-07T00:00:00Z]
 
@@ -1109,12 +1111,22 @@ period runs (~inodes_grace~ a remaining time such as ~6 days~), since writes
 are allowed up to the hard limit then; the soft limit again once the grace
 has ~expired~, when nothing is available. The decision reports ~grace~ and
 ~soft_exceeded~. ~inodes_hard~ is carried through when
-known; ~-~ reads it from stdin, so the controller converts its
-~mmlsquota~ output and pipes it. ~--footprint~ is the job's
+known; ~-~ reads it from stdin. ~--quota-gpfs FILESYSTEM~ with
+~--quota-user USER~ and ~--mmlsquota PATH~ reads the quota itself instead:
+it runs ~PATH -u USER -Y FILESYSTEM~ as an argument vector, with no shell,
+and takes the first ~USR~ record of that file system after the
+~mmlsquota:user:HEADER~ row, by column name. Used is ~filesUsage~ plus
+~filesInDoubt~, soft is ~filesQuota~, hard is ~filesLimit~, and grace is
+~filesGrace~ (~unknown~ when the header has no such column, which counts
+as a running grace). ~--quota-user~ is passed as given and not looked up.
+~--footprint~ is the job's
 ~inode_footprint~ from ~plan.json~. ~--reservations~ is a directory of
 ~<job>.json~ files, one per admitted job. ~--live-jobs~ is the jobs still
 running, comma-separated, as the scheduler lists them (~squeue --all~,
-so hidden partitions count); eb-stack calls no scheduler itself. The
+so hidden partitions count). ~--live-jobs-user USER~ with ~--squeue PATH~
+lists them instead: it runs ~PATH --all -h -t RUNNING -u USER -o %i:%j~,
+with no shell, and leaves out each job whose name starts with a
+~--live-jobs-skip~ prefix (repeatable), for jobs that write no build tree. The
 job is admitted when the available inodes, minus the reservations of the
 live jobs, cover ~--footprint~ plus ~--margin~ (100000). A live job with
 no reservation is an unknown writer and counts ~--unknown-reserve~
@@ -1136,18 +1148,22 @@ that can open the file can hold the lock. ~--shared-reservations~ lifts
 the owner check for a lock several accounts take. The command waits
 ~--lock-timeout-s~ seconds (300) for the lock and then refuses the job
 with status 78 and a ~refusal~ that names the lock, having run no
-command and written nothing; 0 waits without limit. ~--quota-cmd~ runs the
-quota command inside that window and reads its output as the quota, and
-~--live-jobs-cmd~ runs the scheduler command there too (running jobs
-only, ids one per line or comma-separated, a ~+step~ suffix dropped);
-either command failing refuses the job (~refusal~ says why) rather than
-admitting it. Both are shell command lines for the operator who types
-them: the ~eb_stack_admit~ tool refuses ~quota_cmd~ and ~live_jobs_cmd~
-and takes ~quota_json~ and ~live_jobs~. A ~--live-jobs-cmd~ that exits 0 and prints no job id is
-not a failure, but it cannot be told from a pipeline whose scheduler
-call failed, so that run counts every reservation, calls none stale,
-removes none even with ~--drop-stale~, and says so in ~live_jobs_empty~
-on the JSON line. A ~--live-jobs~ list the shell expanded before the lock
+program and written nothing; 0 waits without limit. ~--quota-gpfs~ runs
+mmlsquota inside that window, and ~--live-jobs-user~ runs squeue there
+too, after the quota (a ~+~ suffix of an id is dropped). Either program
+failing or not starting, a quota output with no matching record, or a
+non-numeric inode count refuses the job (~refusal~ names the argument
+vector and says why) rather than admitting it. No program path is
+assumed: ~--mmlsquota~ and ~--squeue~ are required with the flags that
+use them, and ~PATH~ is not searched. eb-stack runs no shell, so the
+removed ~--quota-cmd~ and ~--live-jobs-cmd~ are usage errors (status 2)
+that name these flags. The ~eb_stack_admit~ tool runs no program: it
+refuses ~quota_gpfs~, ~quota_user~, ~mmlsquota~, ~live_jobs_user~,
+~live_jobs_skip~ and ~squeue~, and takes ~quota_json~ and ~live_jobs~. A
+~--live-jobs-user~ run that lists no job after the skip prefixes is not a
+failure, but it names no job as running, so that run counts every
+reservation, calls none stale, removes none even with ~--drop-stale~,
+and says so in ~live_jobs_empty~ on the JSON line. A ~--live-jobs~ list the shell expanded before the lock
 can miss a job that reserved in between, so it belongs to a controller
 that holds the lock itself. On admit the reservation ~<job>.json~ (~job~,
 ~footprint~, ~margin~, ~ts~) is written; ~--ts~ fixes its time. ~--job~
@@ -1155,8 +1171,10 @@ is a file name: letters, digits, ~.~, ~_~, and ~-~, with no leading ~.~. The com
 one JSON line (~job~, ~admitted~, ~available~, ~used~, ~soft~, ~hard~,
 ~reserved~, ~footprint~, ~margin~, ~headroom~, ~live_jobs~, ~counted~,
 ~stale~, ~stale_dropped~, ~unknown~, ~unknown_reserved~, ~refusal~,
-~reservation~, ~ts~) and exits 0 when admitted, 78 when refused.
-~refusal~ is ~null~ on admit. On a refusal it names the command that
+~reservation~, ~ts~, and the inputs ~quota_gpfs~, ~quota_user~,
+~live_jobs_user~ and ~live_jobs_skip~, ~null~ when not given) and exits
+0 when admitted, 78 when refused.
+~refusal~ is ~null~ on admit. On a refusal it names the program that
 failed, the lock that stayed held, or the inodes the job is short followed by the ~available~,
 ~reserved~, ~footprint~ and ~margin~ that decided it:
 ~106000 inodes short: 1000 available, 2000 reserved, footprint 5000,

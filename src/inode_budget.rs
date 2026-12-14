@@ -1180,14 +1180,37 @@ fn open_lock(path: &Path, shared: bool) -> Result<std::fs::File> {
     Ok(file)
 }
 
+/// A GPFS user quota read with `mmlsquota -u USER -Y FILESYSTEM`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpfsQuotaSource {
+    /// The file system, matched against the record's `filesystemName`.
+    pub filesystem: String,
+    /// The account whose quota is read, passed as given and not looked up.
+    pub user: String,
+    /// The mmlsquota program; no default is assumed.
+    pub mmlsquota: PathBuf,
+}
+
+/// The running jobs of one account, read with
+/// `squeue --all -h -t RUNNING -u USER -o %i:%j`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SqueueSource {
+    /// The account whose running jobs are listed.
+    pub user: String,
+    /// A job whose name starts with one of these is left out of the list.
+    pub skip: Vec<String>,
+    /// The squeue program; no default is assumed.
+    pub squeue: PathBuf,
+}
+
 /// Arguments for `stack admit`.
 pub struct AdmitRequest {
-    /// The quota document, or `-` for stdin; absent with `quota_cmd`.
+    /// The quota document, or `-` for stdin; absent with `quota_gpfs`.
     pub quota_json: Option<PathBuf>,
-    /// A shell command whose standard output is the quota document, run
-    /// under the lock so the observation and the decision are one step. A
-    /// command that fails refuses the job instead of admitting it.
-    pub quota_cmd: Option<String>,
+    /// The GPFS quota, read by running mmlsquota without a shell under the
+    /// lock, so the observation and the decision are one step. A failed or
+    /// unreadable observation refuses the job instead of admitting it.
+    pub quota_gpfs: Option<GpfsQuotaSource>,
     /// A lock file held exclusively from the quota observation to the
     /// reservation write, so two controllers cannot both admit.
     pub lock: Option<PathBuf>,
@@ -1214,13 +1237,12 @@ pub struct AdmitRequest {
     pub margin: u64,
     /// Jobs still running, from the caller's scheduler; absent counts every
     /// other reservation. A list expanded before the lock is taken can miss
-    /// a job that reserved in between; `live_jobs_cmd` takes the snapshot
+    /// a job that reserved in between; `live_jobs_squeue` takes the snapshot
     /// inside the lock instead.
     pub live_jobs: Option<Vec<String>>,
-    /// A shell command that prints the running job ids (one per line or
-    /// separated by commas or spaces), run inside the lock after the quota
-    /// observation. A command that fails refuses the job.
-    pub live_jobs_cmd: Option<String>,
+    /// The running jobs, read by running squeue without a shell inside the
+    /// lock after the quota observation. A failure refuses the job.
+    pub live_jobs_squeue: Option<SqueueSource>,
     /// RFC 3339 time written into the reservation; absent is now.
     pub ts: Option<String>,
 }
@@ -1235,24 +1257,115 @@ pub struct AdmitReport {
     pub line: String,
 }
 
-/// Read the quota document from a file, stdin, or the observation command.
-fn observe_quota(args: &AdmitRequest) -> Result<Quota> {
-    let text = if let Some(cmd) = &args.quota_cmd {
-        let output = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
-            .output()
-            .context("run --quota-cmd")?;
-        if !output.status.success() {
-            bail!(
-                "--quota-cmd exited {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
+/// `program args...` as one line for a message.
+fn argv_text(program: &Path, args: &[&str]) -> String {
+    let mut text = program.display().to_string();
+    for arg in args {
+        text.push(' ');
+        text.push_str(arg);
+    }
+    text
+}
+
+/// Run `program` with `args`, no shell, and return its standard output. A
+/// program that cannot be started or exits non-zero is an error naming the
+/// argument vector.
+fn run_argv(program: &Path, args: &[&str]) -> Result<String> {
+    let shown = argv_text(program, args);
+    let output = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .with_context(|| format!("run {shown}"))?;
+    if !output.status.success() {
+        bail!(
+            "{shown} exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    String::from_utf8(output.stdout).with_context(|| format!("{shown} output is not UTF-8"))
+}
+
+/// The quota document of the user record for `filesystem` in `mmlsquota -Y`
+/// output. Fields are split on `:`. A `mmlsquota:user:HEADER:` row names
+/// the columns; the record is the first later `mmlsquota:user:` row whose
+/// `filesystemName` is `filesystem` and whose `quotaType` is `USR`. Used is
+/// `filesUsage` plus `filesInDoubt`, soft is `filesQuota`, hard is
+/// `filesLimit`, and grace is `filesGrace` without `"` and `\`, or
+/// `unknown` when the header has no such column.
+fn mmlsquota_quota(text: &str, filesystem: &str) -> Result<Value> {
+    let mut header: Option<BTreeMap<&str, usize>> = None;
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split(':').collect();
+        if fields.len() < 3 || fields[0] != "mmlsquota" || fields[1] != "user" {
+            continue;
         }
-        String::from_utf8(output.stdout).context("--quota-cmd output is not UTF-8")?
+        if fields[2] == "HEADER" {
+            header = Some(
+                fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| (*name, index))
+                    .collect(),
+            );
+            continue;
+        }
+        let Some(columns) = &header else {
+            continue;
+        };
+        let column = |name: &str| {
+            columns
+                .get(name)
+                .and_then(|&index| fields.get(index).copied())
+        };
+        if column("filesystemName") != Some(filesystem) || column("quotaType") != Some("USR") {
+            continue;
+        }
+        let number = |name: &str| -> Result<u64> {
+            column(name)
+                .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|value| value.parse().ok())
+                .ok_or_else(|| anyhow!("non-numeric inode fields in the quota record"))
+        };
+        let usage = number("filesUsage")?;
+        let in_doubt = number("filesInDoubt")?;
+        let soft = number("filesQuota")?;
+        let hard = number("filesLimit")?;
+        let used = usage
+            .checked_add(in_doubt)
+            .ok_or_else(|| anyhow!("non-numeric inode fields in the quota record"))?;
+        let grace = if columns.contains_key("filesGrace") {
+            column("filesGrace")
+                .unwrap_or("")
+                .chars()
+                .filter(|c| !matches!(c, '"' | '\\'))
+                .collect::<String>()
+        } else {
+            "unknown".to_string()
+        };
+        return Ok(json!({
+            "inodes_used": used,
+            "inodes_soft": soft,
+            "inodes_hard": hard,
+            "inodes_in_doubt": in_doubt,
+            "inodes_grace": grace,
+        }));
+    }
+    bail!("no user quota record for {filesystem}")
+}
+
+/// Read the quota: a document from a file or stdin, or the GPFS user record
+/// mmlsquota prints.
+fn observe_quota(args: &AdmitRequest) -> Result<Quota> {
+    let value = if let Some(source) = &args.quota_gpfs {
+        let text = run_argv(
+            &source.mmlsquota,
+            &["-u", &source.user, "-Y", &source.filesystem],
+        )?;
+        mmlsquota_quota(&text, &source.filesystem)?
     } else if let Some(path) = &args.quota_json {
-        if path == Path::new("-") {
+        let text = if path == Path::new("-") {
             let mut text = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
                 .context("read --quota-json from stdin")?;
@@ -1260,40 +1373,71 @@ fn observe_quota(args: &AdmitRequest) -> Result<Quota> {
         } else {
             std::fs::read_to_string(path)
                 .with_context(|| format!("--quota-json {}: not readable", path.display()))?
-        }
+        };
+        serde_json::from_str(&text).context("quota is not JSON")?
     } else {
         return Err(crate::cli_parse::usage(
-            "--quota-json or --quota-cmd is required".to_string(),
+            "--quota-json or --quota-gpfs is required".to_string(),
         ));
     };
-    let value: Value = serde_json::from_str(&text).context("quota is not JSON")?;
     parse_quota(&value)
 }
 
-/// Run the scheduler command inside the lock and read the job ids it prints,
-/// one per line or separated by commas or spaces.
-fn observe_live_jobs(cmd: &str) -> Result<Vec<String>> {
-    let output = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(cmd)
-        .output()
-        .context("run --live-jobs-cmd")?;
-    if !output.status.success() {
-        bail!(
-            "--live-jobs-cmd exited {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
+/// The job ids in `squeue -o %i:%j` output: one `ID:NAME` per line, split
+/// at the first `:`. A job whose name starts with a `skip` prefix is left
+/// out, an array task id keeps the part before `+`, and the ids are sorted
+/// and unique.
+fn squeue_jobs(text: &str, skip: &[String]) -> Result<Vec<String>> {
+    let mut jobs = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((id, name)) = line.split_once(':') else {
+            bail!("squeue printed {line:?}, not ID:NAME");
+        };
+        if skip.iter().any(|prefix| name.starts_with(prefix.as_str())) {
+            continue;
+        }
+        let id = id.split('+').next().unwrap_or(id).trim();
+        if id.is_empty() {
+            bail!("squeue printed {line:?} with no job id");
+        }
+        jobs.push(id.to_string());
     }
-    let text = String::from_utf8(output.stdout).context("--live-jobs-cmd output is not UTF-8")?;
-    let mut jobs: Vec<String> = text
-        .split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|s| !s.is_empty())
-        .map(|s| s.split('+').next().unwrap_or(s).to_string())
-        .collect();
     jobs.sort();
     jobs.dedup();
     Ok(jobs)
+}
+
+/// Run squeue inside the lock and read the running job ids it prints.
+fn observe_live_jobs(source: &SqueueSource) -> Result<Vec<String>> {
+    let text = run_argv(
+        &source.squeue,
+        &[
+            "--all",
+            "-h",
+            "-t",
+            "RUNNING",
+            "-u",
+            &source.user,
+            "-o",
+            "%i:%j",
+        ],
+    )?;
+    squeue_jobs(&text, &source.skip)
+}
+
+/// A value passed to a program as one argument: not empty and not read as
+/// an option.
+fn check_argument(flag: &str, value: &str) -> Result<()> {
+    if value.is_empty() || value.starts_with('-') {
+        return Err(crate::cli_parse::usage(format!(
+            "{flag} {value:?} must be non-empty and must not start with '-'"
+        )));
+    }
+    Ok(())
 }
 
 fn validate_admit_request(args: &AdmitRequest) -> Result<()> {
@@ -1304,23 +1448,35 @@ fn validate_admit_request(args: &AdmitRequest) -> Result<()> {
             args.footprint
         )));
     }
-    match (&args.quota_json, &args.quota_cmd) {
+    match (&args.quota_json, &args.quota_gpfs) {
         (None, None) => {
             return Err(crate::cli_parse::usage(
-                "--quota-json or --quota-cmd is required",
+                "--quota-json or --quota-gpfs is required",
             ));
         }
         (Some(_), Some(_)) => {
             return Err(crate::cli_parse::usage(
-                "--quota-json and --quota-cmd are mutually exclusive",
+                "--quota-json and --quota-gpfs are mutually exclusive",
             ));
         }
-        _ => {}
+        (None, Some(source)) => {
+            check_argument("--quota-gpfs", &source.filesystem)?;
+            check_argument("--quota-user", &source.user)?;
+        }
+        (Some(_), None) => {}
     }
-    if args.live_jobs.is_some() && args.live_jobs_cmd.is_some() {
+    if args.live_jobs.is_some() && args.live_jobs_squeue.is_some() {
         return Err(crate::cli_parse::usage(
-            "--live-jobs and --live-jobs-cmd are mutually exclusive",
+            "--live-jobs and --live-jobs-user are mutually exclusive",
         ));
+    }
+    if let Some(source) = &args.live_jobs_squeue {
+        check_argument("--live-jobs-user", &source.user)?;
+        if source.skip.iter().any(String::is_empty) {
+            return Err(crate::cli_parse::usage(
+                "--live-jobs-skip must not be empty: it would leave out every job",
+            ));
+        }
     }
     if let Some(ts) = &args.ts {
         crate::site_commands::timestamp_for("--ts", Some(ts.clone()), true)?;
@@ -1352,7 +1508,10 @@ fn report_document(
         "margin": decision.margin,
         "headroom": decision.headroom,
         "live_jobs": live_jobs,
-        "live_jobs_cmd": args.live_jobs_cmd,
+        "live_jobs_user": args.live_jobs_squeue.as_ref().map(|source| &source.user),
+        "live_jobs_skip": args.live_jobs_squeue.as_ref().map(|source| &source.skip),
+        "quota_gpfs": args.quota_gpfs.as_ref().map(|source| &source.filesystem),
+        "quota_user": args.quota_gpfs.as_ref().map(|source| &source.user),
         "counted": decision
             .counted
             .iter()
@@ -1442,7 +1601,7 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
     }
     let (quota, mut refusal) = match observe_quota(args) {
         Ok(quota) => (quota, None),
-        Err(error) if args.quota_cmd.is_some() => (
+        Err(error) if args.quota_gpfs.is_some() => (
             Quota {
                 available: 0,
                 used: None,
@@ -1454,9 +1613,9 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
         ),
         Err(error) => return Err(error),
     };
-    let live_jobs = match &args.live_jobs_cmd {
+    let live_jobs = match &args.live_jobs_squeue {
         None => args.live_jobs.clone(),
-        Some(cmd) => match observe_live_jobs(cmd) {
+        Some(source) => match observe_live_jobs(source) {
             Ok(jobs) => Some(jobs),
             Err(error) => {
                 if refusal.is_none() {
@@ -1466,11 +1625,11 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
             }
         },
     };
-    // A scheduler command that prints no job id cannot be told from one whose
-    // pipeline failed and still exited 0. Such a snapshot names no reservation
-    // stale: every reservation counts and none is removed.
+    // A scheduler snapshot that lists no running job names no reservation
+    // stale: every reservation counts and none is removed, so a listing that
+    // came back empty by mistake cannot drop a live job's reservation.
     let empty_snapshot =
-        args.live_jobs_cmd.is_some() && live_jobs.as_ref().is_some_and(Vec::is_empty);
+        args.live_jobs_squeue.is_some() && live_jobs.as_ref().is_some_and(Vec::is_empty);
     let live_for_decision = if empty_snapshot {
         None
     } else {
@@ -1552,7 +1711,7 @@ pub fn run_stack_admit(args: &AdmitRequest) -> Result<AdmitReport> {
     );
     if empty_snapshot {
         report["live_jobs_empty"] = json!(
-            "--live-jobs-cmd printed no job id: every reservation is counted and none is stale or removed"
+            "--live-jobs-user listed no running job: every reservation is counted and none is stale or removed"
         );
     }
     if !waiting.is_empty() {
@@ -1972,7 +2131,7 @@ mod tests {
         .unwrap();
         let request = AdmitRequest {
             quota_json: Some(quota.clone()),
-            quota_cmd: None,
+            quota_gpfs: None,
             lock: Some(dir.path().join("admission.lock")),
             lock_kind: LockKind::Flock,
             lock_timeout_s: DEFAULT_LOCK_TIMEOUT_S,
@@ -1984,7 +2143,7 @@ mod tests {
             shared_reservations: false,
             margin: 100_000,
             live_jobs: Some(vec!["4401".into()]),
-            live_jobs_cmd: None,
+            live_jobs_squeue: None,
             ts: Some("2026-11-07T01:00:00Z".into()),
         };
         let report = run_stack_admit(&request).unwrap();
@@ -2010,7 +2169,7 @@ mod tests {
         let refused = run_stack_admit(&AdmitRequest {
             job: "4404".into(),
             live_jobs: Some(vec!["4401".into(), "4403".into()]),
-            live_jobs_cmd: None,
+            live_jobs_squeue: None,
             ..request
         })
         .unwrap();
@@ -2039,7 +2198,7 @@ mod tests {
         std::fs::write(&quota, r#"{"inodes_available":1000000}"#).unwrap();
         AdmitRequest {
             quota_json: Some(quota),
-            quota_cmd: None,
+            quota_gpfs: None,
             lock: None,
             lock_kind: LockKind::Flock,
             lock_timeout_s: DEFAULT_LOCK_TIMEOUT_S,
@@ -2051,7 +2210,7 @@ mod tests {
             shared_reservations: false,
             margin: 100_000,
             live_jobs: Some(live.iter().map(|s| (*s).to_string()).collect()),
-            live_jobs_cmd: None,
+            live_jobs_squeue: None,
             ts: Some("2026-11-07T01:00:00Z".into()),
         }
     }
@@ -2088,27 +2247,221 @@ mod tests {
         assert!(refused.reservation.is_none());
     }
 
+    const MMLSQUOTA_HEADER: &str = "mmlsquota:user:HEADER:version:reserved:reserved:filesystemName:quotaType:id:name:blockUsage:blockQuota:blockLimit:blockInDoubt:blockGrace:filesUsage:filesQuota:filesLimit:filesInDoubt:filesGrace:remarks:quota:defQuota:fid:filesetname:";
+
+    /// One `mmlsquota -Y` row under [`MMLSQUOTA_HEADER`].
+    fn mmlsquota_row(fs: &str, kind: &str, files: [&str; 4], grace: &str) -> String {
+        let [usage, quota, limit, in_doubt] = files;
+        format!(
+            "mmlsquota:user:0:1:::{fs}:{kind}:1001:builder:100:200:300:0:none:{usage}:{quota}:{limit}:{in_doubt}:{grace}:e:on:off:::"
+        )
+    }
+
+    /// An executable shell script `name` in `dir`, run as a program.
+    #[cfg(unix)]
+    fn stub(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        crate::test_support::write_executable(&path, &format!("#!/bin/sh\n{body}")).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_mmlsquota_record_reads_by_column_name_in_any_order() {
+        let row = mmlsquota_row(
+            "scratch",
+            "USR",
+            ["2900000", "3000000", "3500000", "0"],
+            "none",
+        );
+        let text = format!("{MMLSQUOTA_HEADER}\n{row}\n");
+        let expected = json!({
+            "inodes_used": 2_900_000,
+            "inodes_soft": 3_000_000,
+            "inodes_hard": 3_500_000,
+            "inodes_in_doubt": 0,
+            "inodes_grace": "none",
+        });
+        assert_eq!(mmlsquota_quota(&text, "scratch").unwrap(), expected);
+        // The same record with the columns reversed and one more column the
+        // parser does not know.
+        let reverse = |line: &str| {
+            let mut fields: Vec<&str> = line.split(':').collect();
+            let mut tail = fields.split_off(3);
+            tail.reverse();
+            fields.extend(tail);
+            fields.push("");
+            fields.join(":")
+        };
+        let header = reverse(MMLSQUOTA_HEADER).replacen(":HEADER:", ":HEADER:extraColumn:", 1);
+        let row = reverse(&row).replacen(":0:", ":0:surplus:", 1);
+        let shuffled = format!("{header}\n{row}\n");
+        assert_eq!(mmlsquota_quota(&shuffled, "scratch").unwrap(), expected);
+    }
+
+    #[test]
+    fn the_mmlsquota_record_is_the_users_on_the_named_file_system() {
+        let text = [
+            // A row before any header is not a record.
+            mmlsquota_row("scratch", "USR", ["1", "1", "1", "0"], "none"),
+            MMLSQUOTA_HEADER.to_string(),
+            "mmlsquota:group:0:1:::scratch:GRP:100:staff:0:0:0:0:none:5:5:5:0:none:e:on:off:::"
+                .to_string(),
+            mmlsquota_row("home", "USR", ["7", "8", "9", "0"], "none"),
+            mmlsquota_row("scratch", "FILESET", ["4", "5", "6", "0"], "none"),
+            mmlsquota_row("scratch", "USR", ["100", "300", "400", "20"], "none"),
+            mmlsquota_row("scratch", "USR", ["999", "999", "999", "0"], "none"),
+        ]
+        .join("\n");
+        let value = mmlsquota_quota(&text, "scratch").unwrap();
+        // In-doubt inodes count as used.
+        assert_eq!(value["inodes_used"], 120);
+        assert_eq!(value["inodes_in_doubt"], 20);
+        assert_eq!(value["inodes_soft"], 300);
+        assert_eq!(value["inodes_hard"], 400);
+        let quota = parse_quota(&value).unwrap();
+        assert_eq!(quota.available, 180);
+        assert_eq!(quota.used, Some(120));
+        assert_eq!(mmlsquota_quota(&text, "home").unwrap()["inodes_used"], 7);
+        let error = mmlsquota_quota(&text, "work").unwrap_err().to_string();
+        assert_eq!(error, "no user quota record for work");
+        let error = mmlsquota_quota("", "scratch").unwrap_err().to_string();
+        assert_eq!(error, "no user quota record for scratch");
+    }
+
+    #[test]
+    fn the_mmlsquota_grace_is_cleaned_or_unknown() {
+        let row = mmlsquota_row(
+            "scratch",
+            "USR",
+            ["3100000", "3000000", "3500000", "0"],
+            r#""6 \days""#,
+        );
+        let value = mmlsquota_quota(&format!("{MMLSQUOTA_HEADER}\n{row}"), "scratch").unwrap();
+        assert_eq!(value["inodes_grace"], "6 days");
+        assert_eq!(parse_quota(&value).unwrap().available, 400_000);
+        // A header without filesGrace: the grace is unknown, which the quota
+        // reads as running, so the hard limit governs.
+        let header = MMLSQUOTA_HEADER.replace(":filesGrace:", ":filesWhatever:");
+        let value = mmlsquota_quota(&format!("{header}\n{row}"), "scratch").unwrap();
+        assert_eq!(value["inodes_grace"], "unknown");
+        let quota = parse_quota(&value).unwrap();
+        assert_eq!(quota.grace.as_deref(), Some("unknown"));
+        assert_eq!(quota.available, 400_000);
+    }
+
+    #[test]
+    fn non_numeric_mmlsquota_inode_fields_are_an_error() {
+        for files in [
+            ["12K", "3000000", "3500000", "0"],
+            ["1", "", "3500000", "0"],
+            ["1", "3000000", "-1", "0"],
+            ["1", "3000000", "3500000", "n/a"],
+            ["99999999999999999999", "3000000", "3500000", "0"],
+        ] {
+            let row = mmlsquota_row("scratch", "USR", files, "none");
+            let error = mmlsquota_quota(&format!("{MMLSQUOTA_HEADER}\n{row}"), "scratch")
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                error, "non-numeric inode fields in the quota record",
+                "{files:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn squeue_lines_skip_prefixed_names_and_keep_the_job_id() {
+        let text = "4402+1:build-b\n4401:build-a\n\n4410:probe_check\n4411:cleanup-x\n4402+0:build-b\n4412:name:with:colons\n";
+        let skip = vec!["probe_".to_string(), "cleanup-".to_string()];
+        assert_eq!(squeue_jobs(text, &skip).unwrap(), ["4401", "4402", "4412"]);
+        assert_eq!(
+            squeue_jobs(text, &[]).unwrap(),
+            ["4401", "4402", "4410", "4411", "4412"]
+        );
+        assert!(squeue_jobs("4401\n", &[]).is_err());
+        assert!(squeue_jobs(":name\n", &[]).is_err());
+        assert!(squeue_jobs("", &[]).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_failed_quota_observation_refuses_instead_of_admitting() {
         let dir = tempfile::tempdir().unwrap();
         let mut request = request_in(dir.path(), "4403", &["4401"]);
         request.quota_json = None;
-        request.quota_cmd = Some("echo scheduler down >&2; exit 3".to_string());
+        let failing = stub(
+            dir.path(),
+            "mmlsquota-down",
+            "echo quota server down >&2\nexit 3\n",
+        );
+        request.quota_gpfs = Some(GpfsQuotaSource {
+            filesystem: "scratch".into(),
+            user: "builder".into(),
+            mmlsquota: failing.clone(),
+        });
         let report = run_stack_admit(&request).unwrap();
         assert!(!report.decision.admitted);
         assert!(report.reservation.is_none());
         let line: Value = serde_json::from_str(&report.line).unwrap();
+        let refusal = line["refusal"].as_str().unwrap();
+        assert!(refusal.contains("quota observation failed"), "{refusal}");
         assert!(
-            line["refusal"]
-                .as_str()
-                .unwrap()
-                .contains("quota observation failed"),
-            "{}",
-            report.line
+            refusal.contains(&format!(
+                "{} -u builder -Y scratch exited",
+                failing.display()
+            )),
+            "{refusal}"
         );
-        request.quota_cmd = Some(r#"printf '{"inodes_available": 1000000}'"#.to_string());
+        assert!(refusal.contains("quota server down"), "{refusal}");
+        assert_eq!(line["quota_gpfs"], "scratch");
+        assert_eq!(line["quota_user"], "builder");
+
+        // A program that cannot be started, output with no record, and a
+        // record with a non-numeric field refuse as well.
+        let row = mmlsquota_row("scratch", "USR", ["1", "x", "3", "0"], "none");
+        let bad = stub(
+            dir.path(),
+            "mmlsquota-bad",
+            &format!("printf '%s\\n' '{MMLSQUOTA_HEADER}' '{row}'\n"),
+        );
+        let other = stub(
+            dir.path(),
+            "mmlsquota-other",
+            &format!("printf '%s\\n' '{MMLSQUOTA_HEADER}'\n"),
+        );
+        for (program, reason) in [
+            (dir.path().join("absent"), "run ".to_string()),
+            (other, "no user quota record for scratch".to_string()),
+            (
+                bad,
+                "non-numeric inode fields in the quota record".to_string(),
+            ),
+        ] {
+            request.quota_gpfs.as_mut().unwrap().mmlsquota = program;
+            let report = run_stack_admit(&request).unwrap();
+            assert!(!report.decision.admitted, "{}", report.line);
+            let line: Value = serde_json::from_str(&report.line).unwrap();
+            let refusal = line["refusal"].as_str().unwrap();
+            assert!(refusal.contains(&reason), "{refusal}");
+        }
+
+        let row = mmlsquota_row("scratch", "USR", ["0", "1000000", "2000000", "0"], "none");
+        let args = dir.path().join("mmlsquota-args");
+        let working = stub(
+            dir.path(),
+            "mmlsquota",
+            &format!(
+                "printf '%s\\n' \"$@\" > '{}'\nprintf '%s\\n' '{MMLSQUOTA_HEADER}' '{row}'\n",
+                args.display()
+            ),
+        );
+        request.quota_gpfs.as_mut().unwrap().mmlsquota = working;
         let admitted = run_stack_admit(&request).unwrap();
         assert!(admitted.decision.admitted, "{}", admitted.line);
+        assert_eq!(
+            std::fs::read_to_string(&args).unwrap(),
+            "-u\nbuilder\n-Y\nscratch\n"
+        );
     }
 
     #[test]
@@ -2125,7 +2478,7 @@ mod tests {
         fs2::FileExt::lock_exclusive(&held).unwrap();
         let mut locked = AdmitRequest {
             quota_json: request.quota_json.clone(),
-            quota_cmd: None,
+            quota_gpfs: None,
             lock: Some(lock.clone()),
             lock_kind: LockKind::Flock,
             lock_timeout_s: DEFAULT_LOCK_TIMEOUT_S,
@@ -2137,7 +2490,7 @@ mod tests {
             shared_reservations: false,
             margin: request.margin,
             live_jobs: request.live_jobs.clone(),
-            live_jobs_cmd: None,
+            live_jobs_squeue: None,
             ts: request.ts.clone(),
         };
         let reservations = locked.reservations.clone();
@@ -2153,6 +2506,7 @@ mod tests {
         assert!(reservations.join("4404.json").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_lock_held_past_the_wait_refuses_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -2160,13 +2514,22 @@ mod tests {
         let mut request = request_in(dir.path(), "4403", &["4401"]);
         request.lock = Some(lock.clone());
         request.lock_timeout_s = 1;
-        // A marker proves the quota command never runs without the lock.
+        // A marker proves mmlsquota never runs without the lock.
         let marker = dir.path().join("quota-ran");
         request.quota_json = None;
-        request.quota_cmd = Some(format!(
-            "touch '{}' && printf '{{\"inodes_available\":1000000}}'",
-            marker.display()
-        ));
+        let row = mmlsquota_row("scratch", "USR", ["0", "1000000", "2000000", "0"], "none");
+        request.quota_gpfs = Some(GpfsQuotaSource {
+            filesystem: "scratch".into(),
+            user: "builder".into(),
+            mmlsquota: stub(
+                dir.path(),
+                "mmlsquota",
+                &format!(
+                    "touch '{}'\nprintf '%s\\n' '{MMLSQUOTA_HEADER}' '{row}'\n",
+                    marker.display()
+                ),
+            ),
+        });
         let holder = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -2238,28 +2601,55 @@ mod tests {
         assert!(LockKind::parse("lockf").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_scheduler_snapshot_is_taken_inside_the_lock() {
         let dir = tempfile::tempdir().unwrap();
         let mut request = request_in(dir.path(), "4403", &[]);
         request.live_jobs = None;
         request.lock = Some(dir.path().join("admission.lock"));
-        // 4401 running, 4399 gone: 4399 is stale, 4402 is an unknown writer.
-        request.live_jobs_cmd = Some("printf '4401\n4402+0\n'".to_string());
+        // 4401 running, 4399 gone: 4399 is stale, 4402 is an unknown writer,
+        // and 4405 is a job the skip prefix leaves out.
+        let args = dir.path().join("squeue-args");
+        let squeue = stub(
+            dir.path(),
+            "squeue",
+            &format!(
+                "printf '%s\\n' \"$@\" > '{}'\nprintf '4401:build-a\\n4402+0:build-b\\n4405:probe-x\\n'\n",
+                args.display()
+            ),
+        );
+        request.live_jobs_squeue = Some(SqueueSource {
+            user: "builder".into(),
+            skip: vec!["probe-".into()],
+            squeue,
+        });
         request.unknown_reserve = 100_000;
         let report = run_stack_admit(&request).unwrap();
         assert!(report.decision.admitted, "{}", report.line);
         assert_eq!(report.decision.reserved, 400_000);
         assert_eq!(report.decision.unknown, vec!["4402".to_string()]);
         assert_eq!(report.decision.stale.len(), 1);
-        request.live_jobs_cmd = Some("exit 2".to_string());
+        assert_eq!(
+            std::fs::read_to_string(&args).unwrap(),
+            "--all\n-h\n-t\nRUNNING\n-u\nbuilder\n-o\n%i:%j\n"
+        );
+        let line: Value = serde_json::from_str(&report.line).unwrap();
+        assert_eq!(line["live_jobs"], json!(["4401", "4402"]));
+        assert_eq!(line["live_jobs_user"], "builder");
+        assert_eq!(line["live_jobs_skip"], json!(["probe-"]));
+        std::fs::remove_file(request.reservations.join("4403.json")).unwrap();
+        request.live_jobs_squeue.as_mut().unwrap().squeue =
+            stub(dir.path(), "squeue-down", "exit 2\n");
         let refused = run_stack_admit(&request).unwrap();
         assert!(!refused.decision.admitted);
         let line: Value = serde_json::from_str(&refused.line).unwrap();
-        assert!(line["refusal"]
-            .as_str()
-            .unwrap()
-            .contains("scheduler observation failed"));
+        let refusal = line["refusal"].as_str().unwrap();
+        assert!(
+            refusal.contains("scheduler observation failed"),
+            "{refusal}"
+        );
+        assert!(refusal.contains("-u builder -o %i:%j exited"), "{refusal}");
     }
 
     #[cfg(unix)]
@@ -2378,14 +2768,19 @@ mod tests {
         assert!(request.reservations.join("4403.json").is_file());
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_empty_scheduler_snapshot_counts_every_reservation_and_drops_none() {
         let dir = tempfile::tempdir().unwrap();
         let mut request = request_in(dir.path(), "4403", &[]);
         request.live_jobs = None;
         request.drop_stale = true;
-        // A pipeline whose first command fails still exits 0 with no output.
-        request.live_jobs_cmd = Some("false | cat".to_string());
+        // Every running job is one the skip prefix leaves out.
+        request.live_jobs_squeue = Some(SqueueSource {
+            user: "builder".into(),
+            skip: vec!["probe-".into()],
+            squeue: stub(dir.path(), "squeue", "printf '4410:probe-a\\n'\n"),
+        });
         let report = run_stack_admit(&request).unwrap();
         // 1,000,000 - 600,000 - 200,000 - 100,000: the budget decides.
         assert!(report.decision.admitted, "{}", report.line);
@@ -2403,7 +2798,8 @@ mod tests {
 
         // A snapshot that names a job behaves as it always has.
         std::fs::remove_file(request.reservations.join("4403.json")).unwrap();
-        request.live_jobs_cmd = Some("printf '4401\n'".to_string());
+        request.live_jobs_squeue.as_mut().unwrap().squeue =
+            stub(dir.path(), "squeue-one", "printf '4401:build-a\\n'\n");
         let report = run_stack_admit(&request).unwrap();
         assert_eq!(report.decision.reserved, 300_000);
         assert!(!request.reservations.join("4399.json").exists());

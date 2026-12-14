@@ -263,21 +263,26 @@ and lets ~stack admit~ decide:
 #+begin_src bash
 eb-stack stack admit \
   --lock reservations/admission.lock --lock-kind posix \
-  --quota-cmd 'site-quota-json' \
+  --quota-gpfs scratch --quota-user builder \
+  --mmlsquota /usr/local/bin/mmlsquota \
   --footprint "$(jq '.shards[] | select(.name=="shard-01") | .inode_footprint' shards/plan.json)" \
   --job "$SLURM_JOB_ID" \
   --reservations reservations \
   --unknown-reserve 150000 \
-  --live-jobs-cmd 'squeue --all -h -t RUNNING -o %i -u jenkins'
+  --live-jobs-user builder --live-jobs-skip probe- \
+  --squeue /usr/local/bin/squeue
 #+end_src
 
-~site-quota-json~ is the site's quota command wrapped to print
-~{"inodes_used": U, "inodes_soft": S, "inodes_hard": H}~; it runs while
-the lock is held, so the observation and the decision are one step and
-two controllers cannot both admit; ~--lock-kind posix~ takes the fcntl
+~--quota-gpfs~ runs ~mmlsquota -u builder -Y scratch~ (the path given
+with ~--mmlsquota~, no shell) and reads the inode counts of the user
+record; it runs while the lock is held, so the observation and the
+decision are one step and two controllers cannot both admit. A quota
+from elsewhere goes in as ~--quota-json~; ~--lock-kind posix~ takes the fcntl
 record lock a controller written in Python (~lockf~) holds on the same
 file. The scheduler snapshot is taken inside the lock too
-(~--live-jobs-cmd~, running jobs only): a ~--live-jobs~ list expanded by
+(~--live-jobs-user~ runs the ~--squeue~ program for running jobs only,
+and ~--live-jobs-skip~ leaves out jobs such as probes that write no
+build tree): a ~--live-jobs~ list expanded by
 the shell before the lock can miss a job that reserved in between and
 call its reservation stale, so the expanded list is for a controller
 that already holds the lock itself. ~squeue --all~ lists the hidden
@@ -285,7 +290,7 @@ partitions too. The lane starts when the available inodes minus the
 reservations of the live jobs (and ~--unknown-reserve~ for each live job
 without one) cover its footprint plus the margin; the command then
 writes ~reservations/<job>.json~ and exits 0. Otherwise it exits 78 and
-the controller waits; a failed quota command also exits 78. A
+the controller waits; a failed quota or scheduler read also exits 78. A
 reservation of a job no longer in the live list is stale: not counted,
 and kept unless ~--drop-stale~. Keep ~reservations~ owned by the account
 that runs the lanes and without group or other write permission

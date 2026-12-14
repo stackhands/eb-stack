@@ -374,7 +374,9 @@ fn stack_admit_help_examples_read_the_scheduler_inside_the_lock() {
         "a stack admit --help example expands a command before the lock:\n{examples}"
     );
     assert!(
-        examples.contains("--lock ") && examples.contains("--live-jobs-cmd "),
+        examples.contains("--lock ")
+            && examples.contains("--quota-gpfs ")
+            && examples.contains("--live-jobs-user "),
         "stack admit --help should show the scheduler read inside --lock:\n{examples}"
     );
 }

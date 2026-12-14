@@ -122,9 +122,9 @@ The controller asks ~stack admit~ while it holds ~--lock~, so the quota
 observation and the reservation write are one step. ~--lock-kind posix~
 is the fcntl record lock a Python ~lockf~ takes on the same file;
 ~flock~ is the default. The two kinds are separate lock spaces.
-~--quota-cmd~ and ~--live-jobs-cmd~ run inside the lock. A list of job
-ids expanded by the shell before the lock can miss a job that reserved
-in between.
+~--quota-gpfs~ (mmlsquota) and ~--live-jobs-user~ (squeue) run inside the
+lock, as argument vectors without a shell. A list of job ids expanded by
+the shell before the lock can miss a job that reserved in between.
 
 Any process that can open the lock file can hold the lock, so the file
 is created with mode 600, must belong to the account that runs the
@@ -147,14 +147,13 @@ The job's own earlier reservation is left out of the sum, so a retry is
 judged on the other jobs. A live job with no reservation counts
 ~--unknown-reserve~ inodes (0 unless the controller sets it). A
 reservation whose job is absent from the live list is stale: ignored,
-and deleted only with ~--drop-stale~. A ~--live-jobs-cmd~ that prints no
-job id at all makes no reservation stale: a pipeline whose scheduler
-call failed looks the same, so that run counts every reservation and
-deletes none.
+and deleted only with ~--drop-stale~. A ~--live-jobs-user~ read that
+lists no job at all makes no reservation stale: that run counts every
+reservation and deletes none.
 
 Exit 0 writes ~<job>.json~ (~job~, ~footprint~, ~margin~, ~ts~) under
 ~--reservations~. Exit 78 writes nothing, and the JSON ~refusal~ field
-says why: the inodes the job is short, the quota or scheduler command
+says why: the inodes the job is short, the quota or scheduler read
 that failed, or the lock that stayed held.
 A reservation file that is unreadable exits 1, because a reservation
 that cannot be parsed would hide inodes. A symbolic link in the
@@ -188,7 +187,7 @@ eb-stack stack admit \
 #+end_src
 
 #+begin_example
-{"admitted":false,"available":100000,"counted":[],"footprint":351000,"grace":null,"hard":3500000,"headroom":-351000,"job":"lane-1","live_jobs":null,"live_jobs_cmd":null,"lock":null,"lock_kind":null,"margin":100000,"refusal":"351000 inodes short: 100000 available, 0 reserved, footprint 351000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":false,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":2900000}
+{"admitted":false,"available":100000,"counted":[],"footprint":351000,"grace":null,"hard":3500000,"headroom":-351000,"job":"lane-1","live_jobs":null,"live_jobs_skip":null,"live_jobs_user":null,"lock":null,"lock_kind":null,"margin":100000,"quota_gpfs":null,"quota_user":null,"refusal":"351000 inodes short: 100000 available, 0 reserved, footprint 351000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":false,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":2900000}
 #+end_example
 
 The process exits 78.
@@ -213,7 +212,7 @@ eb-stack stack admit \
 #+end_src
 
 #+begin_example
-{"admitted":true,"available":400000,"counted":[],"footprint":200000,"grace":"6 days","hard":3500000,"headroom":100000,"job":"lane-1","live_jobs":null,"live_jobs_cmd":null,"lock":null,"lock_kind":null,"margin":100000,"refusal":null,"reservation":"/tmp/eb-stack-docs/admit-grace/lane-1.json","reserved":0,"soft":3000000,"soft_exceeded":true,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":3100000}
+{"admitted":true,"available":400000,"counted":[],"footprint":200000,"grace":"6 days","hard":3500000,"headroom":100000,"job":"lane-1","live_jobs":null,"live_jobs_skip":null,"live_jobs_user":null,"lock":null,"lock_kind":null,"margin":100000,"quota_gpfs":null,"quota_user":null,"refusal":null,"reservation":"/tmp/eb-stack-docs/admit-grace/lane-1.json","reserved":0,"soft":3000000,"soft_exceeded":true,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":3100000}
 #+end_example
 
 The process exits 0. The reservation is the JSON object ~job~,
@@ -238,7 +237,7 @@ eb-stack stack admit \
 #+end_src
 
 #+begin_example
-{"admitted":false,"available":0,"counted":[],"footprint":200000,"grace":"expired","hard":3500000,"headroom":-300000,"job":"lane-1","live_jobs":null,"live_jobs_cmd":null,"lock":null,"lock_kind":null,"margin":100000,"refusal":"300000 inodes short: 0 available, 0 reserved, footprint 200000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":true,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":3100000}
+{"admitted":false,"available":0,"counted":[],"footprint":200000,"grace":"expired","hard":3500000,"headroom":-300000,"job":"lane-1","live_jobs":null,"live_jobs_skip":null,"live_jobs_user":null,"lock":null,"lock_kind":null,"margin":100000,"quota_gpfs":null,"quota_user":null,"refusal":"300000 inodes short: 0 available, 0 reserved, footprint 200000, margin 100000","reservation":null,"reserved":0,"soft":3000000,"soft_exceeded":true,"stale":[],"stale_dropped":false,"ts":"2026-11-10T12:00:00Z","unknown":[],"unknown_reserved":0,"used":3100000}
 #+end_example
 
 The process exits 78.

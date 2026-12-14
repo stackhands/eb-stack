@@ -3,6 +3,15 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+include!("support/write_executable.rs");
+
+/// An executable shell script `name` in `dir`, run as a program.
+fn stub(dir: &std::path::Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    write_executable(&path, &format!("#!/bin/sh\n{body}")).unwrap();
+    path
+}
+
 struct Fixture {
     _directory: tempfile::TempDir,
     quota: PathBuf,
@@ -148,8 +157,12 @@ fn a_failed_quota_observation_never_admits_a_waiting_candidate() {
     let fixture = Fixture::new();
     fixture.record("11", Some("waiting"));
     fixture.record("12", Some("forecast"));
+    let mmlsquota = stub(fixture._directory.path(), "mmlsquota", "exit 9\n");
     let output = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
-        .args(["stack", "admit", "--quota-cmd", "exit 9", "--reservations"])
+        .args(["stack", "admit", "--quota-gpfs", "scratch", "--quota-user"])
+        .args(["builder", "--mmlsquota"])
+        .arg(&mmlsquota)
+        .arg("--reservations")
         .arg(&fixture.reservations)
         .args([
             "--job",
@@ -167,6 +180,14 @@ fn a_failed_quota_observation_never_admits_a_waiting_candidate() {
     assert_eq!(output.status.code(), Some(78));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["admitted"], false);
+    let refusal = report["refusal"].as_str().unwrap();
+    assert!(
+        refusal.contains(&format!(
+            "{} -u builder -Y scratch exited",
+            mmlsquota.display()
+        )),
+        "{refusal}"
+    );
     assert_eq!(fixture.read("12")["phase"], "waiting");
 }
 
@@ -240,6 +261,7 @@ fn failed_scheduler_snapshot_preserves_every_reservation_even_with_drop_stale() 
         std::fs::write(&path, first.to_string()).unwrap();
         let original = std::fs::read(&path).unwrap();
         std::fs::write(&fixture.quota, r#"{"inodes_available":1000000}"#).unwrap();
+        let squeue = stub(fixture._directory.path(), "squeue", "exit 2\n");
         let output = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
             .args(["stack", "admit", "--quota-json"])
             .arg(&fixture.quota)
@@ -253,10 +275,12 @@ fn failed_scheduler_snapshot_preserves_every_reservation_even_with_drop_stale() 
                 "--margin",
                 "100",
                 "--drop-stale",
-                "--live-jobs-cmd",
-                "exit 2",
-                "--lock",
+                "--live-jobs-user",
+                "builder",
+                "--squeue",
             ])
+            .arg(&squeue)
+            .arg("--lock")
             .arg(&fixture.lock)
             .args(["--lock-kind", "posix"])
             .output()
@@ -282,15 +306,23 @@ fn invalid_ts_rejects_with_exit_2_before_locking_mutating_or_running_commands() 
     let before = std::fs::read(fixture.reservations.join("12.json")).unwrap();
     let quota_ran = fixture._directory.path().join("quota-ran");
     let live_ran = fixture._directory.path().join("live-ran");
-    let quota_cmd = format!(
-        "touch '{}' && printf '{{\"inodes_available\":500}}'",
-        quota_ran.display()
+    let mmlsquota = stub(
+        fixture._directory.path(),
+        "mmlsquota",
+        &format!("touch '{}'\n", quota_ran.display()),
     );
-    let live_cmd = format!("touch '{}' && printf '11,12\\n'", live_ran.display());
+    let squeue = stub(
+        fixture._directory.path(),
+        "squeue",
+        &format!("touch '{}'\nprintf '11:a\\n12:b\\n'\n", live_ran.display()),
+    );
 
     let output = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
-        .args(["stack", "admit", "--quota-cmd", &quota_cmd])
-        .args(["--live-jobs-cmd", &live_cmd])
+        .args(["stack", "admit", "--quota-gpfs", "scratch"])
+        .args(["--quota-user", "builder", "--mmlsquota"])
+        .arg(&mmlsquota)
+        .args(["--live-jobs-user", "builder", "--squeue"])
+        .arg(&squeue)
         .arg("--reservations")
         .arg(&fixture.reservations)
         .args(["--job", "12", "--footprint", "300", "--margin", "100"])
@@ -321,11 +353,11 @@ fn invalid_ts_rejects_with_exit_2_before_locking_mutating_or_running_commands() 
     );
     assert!(
         !quota_ran.exists(),
-        "--quota-cmd must not run when usage is rejected"
+        "mmlsquota must not run when usage is rejected"
     );
     assert!(
         !live_ran.exists(),
-        "--live-jobs-cmd must not run when usage is rejected"
+        "squeue must not run when usage is rejected"
     );
 }
 
@@ -334,11 +366,55 @@ fn invalid_request_sources_reject_before_locking_or_mutating_records() {
     let fixture = Fixture::new();
     fixture.record("12", Some("forecast"));
     let before = std::fs::read(fixture.reservations.join("12.json")).unwrap();
+    // No program is written: a rejected request runs none.
+    let gpfs = |filesystem: &str, user: &str| eb_stack::inode_budget::GpfsQuotaSource {
+        filesystem: filesystem.into(),
+        user: user.into(),
+        mmlsquota: fixture._directory.path().join("mmlsquota"),
+    };
+    let squeue = |user: &str, skip: &[&str]| eb_stack::inode_budget::SqueueSource {
+        user: user.into(),
+        skip: skip.iter().map(|prefix| (*prefix).to_string()).collect(),
+        squeue: fixture._directory.path().join("squeue"),
+    };
+    let base = || eb_stack::inode_budget::AdmitRequest {
+        quota_json: None,
+        quota_gpfs: Some(gpfs("scratch", "builder")),
+        lock: Some(fixture.lock.clone()),
+        lock_kind: eb_stack::inode_budget::LockKind::Posix,
+        lock_timeout_s: eb_stack::inode_budget::DEFAULT_LOCK_TIMEOUT_S,
+        unknown_reserve: 0,
+        drop_stale: false,
+        footprint: 300,
+        job: "12".into(),
+        reservations: fixture.reservations.clone(),
+        shared_reservations: false,
+        margin: 100,
+        live_jobs: None,
+        live_jobs_squeue: Some(squeue("builder", &["test-"])),
+        ts: None,
+    };
 
     let cases = [
         eb_stack::inode_budget::AdmitRequest {
+            quota_gpfs: Some(gpfs("", "builder")),
+            ..base()
+        },
+        eb_stack::inode_budget::AdmitRequest {
+            quota_gpfs: Some(gpfs("scratch", "-x")),
+            ..base()
+        },
+        eb_stack::inode_budget::AdmitRequest {
+            live_jobs_squeue: Some(squeue("", &[])),
+            ..base()
+        },
+        eb_stack::inode_budget::AdmitRequest {
+            live_jobs_squeue: Some(squeue("builder", &["test-", ""])),
+            ..base()
+        },
+        eb_stack::inode_budget::AdmitRequest {
             quota_json: None,
-            quota_cmd: None,
+            quota_gpfs: None,
             lock: Some(fixture.lock.clone()),
             lock_kind: eb_stack::inode_budget::LockKind::Posix,
             lock_timeout_s: eb_stack::inode_budget::DEFAULT_LOCK_TIMEOUT_S,
@@ -350,12 +426,12 @@ fn invalid_request_sources_reject_before_locking_or_mutating_records() {
             shared_reservations: false,
             margin: 100,
             live_jobs: Some(vec!["12".into()]),
-            live_jobs_cmd: None,
+            live_jobs_squeue: None,
             ts: None,
         },
         eb_stack::inode_budget::AdmitRequest {
             quota_json: Some(fixture.quota.clone()),
-            quota_cmd: Some(r#"printf '{"inodes_available":500}'"#.into()),
+            quota_gpfs: Some(gpfs("scratch", "builder")),
             lock: Some(fixture.lock.clone()),
             lock_kind: eb_stack::inode_budget::LockKind::Posix,
             lock_timeout_s: eb_stack::inode_budget::DEFAULT_LOCK_TIMEOUT_S,
@@ -367,12 +443,12 @@ fn invalid_request_sources_reject_before_locking_or_mutating_records() {
             shared_reservations: false,
             margin: 100,
             live_jobs: Some(vec!["12".into()]),
-            live_jobs_cmd: None,
+            live_jobs_squeue: None,
             ts: None,
         },
         eb_stack::inode_budget::AdmitRequest {
             quota_json: Some(fixture.quota.clone()),
-            quota_cmd: None,
+            quota_gpfs: None,
             lock: Some(fixture.lock.clone()),
             lock_kind: eb_stack::inode_budget::LockKind::Posix,
             lock_timeout_s: eb_stack::inode_budget::DEFAULT_LOCK_TIMEOUT_S,
@@ -384,7 +460,7 @@ fn invalid_request_sources_reject_before_locking_or_mutating_records() {
             shared_reservations: false,
             margin: 100,
             live_jobs: Some(vec!["12".into()]),
-            live_jobs_cmd: Some("printf '12\\n'".into()),
+            live_jobs_squeue: Some(squeue("builder", &[])),
             ts: None,
         },
     ];

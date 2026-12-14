@@ -1725,16 +1725,37 @@ struct FootprintsArgs {
 #[derive(clap::Args, Debug)]
 struct AdmitArgs {
     /// The quota as JSON: `inodes_available`, or `inodes_soft` and
-    /// `inodes_used` (and `inodes_hard`). `-` reads stdin.
+    /// `inodes_used` (and `inodes_hard`). `-` reads stdin. Either this or
+    /// `--quota-gpfs` is required.
     #[arg(
         long,
-        required_unless_present = "quota_cmd",
-        conflicts_with = "quota_cmd"
+        required_unless_present = "quota_gpfs",
+        conflicts_with = "quota_gpfs"
     )]
     quota_json: Option<PathBuf>,
-    /// A shell command that prints the quota JSON, run under `--lock` so the
-    /// observation and the decision are one step; a failure refuses the job.
-    #[arg(long)]
+    /// Read the user quota on this GPFS file system: `MMLSQUOTA -u USER -Y
+    /// FILESYSTEM`, run without a shell under `--lock` so the observation
+    /// and the decision are one step. The record of `--quota-user` there
+    /// gives used (`filesUsage` plus `filesInDoubt`), soft (`filesQuota`),
+    /// hard (`filesLimit`), and grace (`filesGrace`). A failure, no such
+    /// record, or a non-numeric count refuses the job.
+    #[arg(
+        long,
+        value_name = "FILESYSTEM",
+        requires = "quota_user",
+        requires = "mmlsquota"
+    )]
+    quota_gpfs: Option<String>,
+    /// The account whose quota `--quota-gpfs` reads. It is passed to
+    /// mmlsquota as given and not looked up.
+    #[arg(long, value_name = "USER", requires = "quota_gpfs")]
+    quota_user: Option<String>,
+    /// The mmlsquota program `--quota-gpfs` runs. Required with
+    /// `--quota-gpfs`; no path is assumed.
+    #[arg(long, value_name = "PATH", requires = "quota_gpfs")]
+    mmlsquota: Option<PathBuf>,
+    /// Removed: eb-stack runs no shell.
+    #[arg(long, hide = true, allow_hyphen_values = true, value_parser = removed_quota_cmd)]
     quota_cmd: Option<String>,
     /// A lock file held from the quota observation to the reservation
     /// write, shared by every controller of the same quota. It is created
@@ -1784,14 +1805,47 @@ struct AdmitArgs {
     /// counts.
     #[arg(long, value_delimiter = ',', num_args = 0..)]
     live_jobs: Option<Vec<String>>,
-    /// A shell command that prints the running job ids, run inside `--lock`
-    /// after the quota; a list expanded before the lock can miss a job that
-    /// reserved in between. A failure refuses the job.
-    #[arg(long, conflicts_with = "live_jobs")]
+    /// Read the running jobs of this account inside `--lock`, after the
+    /// quota: `SQUEUE --all -h -t RUNNING -u USER -o %i:%j`, run without a
+    /// shell. A list expanded before the lock can miss a job that reserved
+    /// in between. A failure refuses the job.
+    #[arg(
+        long,
+        value_name = "USER",
+        conflicts_with = "live_jobs",
+        requires = "squeue"
+    )]
+    live_jobs_user: Option<String>,
+    /// Leave out a running job of `--live-jobs-user` whose name starts with
+    /// PREFIX, such as a test job that writes no build tree. Repeatable.
+    #[arg(long, value_name = "PREFIX", requires = "live_jobs_user")]
+    live_jobs_skip: Vec<String>,
+    /// The squeue program `--live-jobs-user` runs. Required with
+    /// `--live-jobs-user`; `PATH` is not searched for it.
+    #[arg(long, value_name = "PATH", requires = "live_jobs_user")]
+    squeue: Option<PathBuf>,
+    /// Removed: eb-stack runs no shell.
+    #[arg(long, hide = true, allow_hyphen_values = true, value_parser = removed_live_jobs_cmd)]
     live_jobs_cmd: Option<String>,
     /// RFC 3339 time written into the reservation. Absent is now.
     #[arg(long)]
     ts: Option<String>,
+}
+
+const REMOVED_QUOTA_CMD: &str = "--quota-cmd was removed because eb-stack runs no shell; \
+     pass --quota-gpfs FS --quota-user USER, or --quota-json";
+
+const REMOVED_LIVE_JOBS_CMD: &str = "--live-jobs-cmd was removed because eb-stack runs no shell; \
+     pass --live-jobs-user USER --live-jobs-skip PREFIX, or --live-jobs";
+
+/// `--quota-cmd` is refused whatever its value, before any other check.
+fn removed_quota_cmd(_: &str) -> Result<String, String> {
+    Err(REMOVED_QUOTA_CMD.to_string())
+}
+
+/// `--live-jobs-cmd` is refused whatever its value, before any other check.
+fn removed_live_jobs_cmd(_: &str) -> Result<String, String> {
+    Err(REMOVED_LIVE_JOBS_CMD.to_string())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -2140,7 +2194,7 @@ enum StackCommand {
     /// reservation is never counted. Prints one JSON line. Exits 0 when
     /// admitted, 78 when refused.
     #[command(
-        after_long_help = "Examples:\n  eb-stack stack admit --quota-json quota.json --footprint 351000 --job 4411 --reservations reservations --live-jobs 4401,4402\n  eb-stack stack admit --lock reservations/admission.lock --quota-cmd mmlsquota-json --footprint 61000 --job 4412 --reservations reservations --live-jobs-cmd 'squeue --all -h -o %i -u jenkins'"
+        after_long_help = "Examples:\n  eb-stack stack admit --quota-json quota.json --footprint 351000 --job 4411 --reservations reservations --live-jobs 4401,4402\n  eb-stack stack admit --lock reservations/admission.lock --quota-gpfs scratch --quota-user builder --mmlsquota /usr/local/bin/mmlsquota --footprint 61000 --job 4412 --reservations reservations --live-jobs-user builder --live-jobs-skip test- --squeue /usr/local/bin/squeue"
     )]
     Admit(Box<AdmitArgs>),
     /// Refuse a plan an architecture cannot build, and flag shared entries
@@ -4568,6 +4622,9 @@ fn run_stack(command: StackCommand) -> Result<()> {
         StackCommand::Admit(args) => {
             let AdmitArgs {
                 quota_json,
+                quota_gpfs,
+                quota_user,
+                mmlsquota,
                 quota_cmd,
                 lock,
                 lock_kind,
@@ -4580,14 +4637,51 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 shared_reservations,
                 margin,
                 live_jobs,
+                live_jobs_user,
+                live_jobs_skip,
+                squeue,
                 live_jobs_cmd,
                 ts,
             } = *args;
+            // The value parsers refuse these flags; this covers any path
+            // around them.
+            if quota_cmd.is_some() {
+                return Err(usage(REMOVED_QUOTA_CMD));
+            }
+            if live_jobs_cmd.is_some() {
+                return Err(usage(REMOVED_LIVE_JOBS_CMD));
+            }
+            let quota_gpfs = match (quota_gpfs, quota_user, mmlsquota) {
+                (Some(filesystem), Some(user), Some(mmlsquota)) => {
+                    Some(eb_stack::inode_budget::GpfsQuotaSource {
+                        filesystem,
+                        user,
+                        mmlsquota,
+                    })
+                }
+                (None, None, None) => None,
+                _ => {
+                    return Err(usage(
+                        "--quota-gpfs, --quota-user and --mmlsquota go together",
+                    ))
+                }
+            };
+            let live_jobs_squeue = match (live_jobs_user, squeue) {
+                (Some(user), Some(squeue)) => Some(eb_stack::inode_budget::SqueueSource {
+                    user,
+                    skip: live_jobs_skip,
+                    squeue,
+                }),
+                (None, None) if live_jobs_skip.is_empty() => None,
+                _ => return Err(usage(
+                    "--live-jobs-user and --squeue go together, and --live-jobs-skip needs them",
+                )),
+            };
             let lock_kind = eb_stack::inode_budget::LockKind::parse(&lock_kind)?;
             let report =
                 eb_stack::inode_budget::run_stack_admit(&eb_stack::inode_budget::AdmitRequest {
                     quota_json,
-                    quota_cmd,
+                    quota_gpfs,
                     lock,
                     lock_kind,
                     lock_timeout_s,
@@ -4599,7 +4693,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     shared_reservations,
                     margin,
                     live_jobs,
-                    live_jobs_cmd,
+                    live_jobs_squeue,
                     ts,
                 })?;
             println!("{}", report.line);
