@@ -2,9 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ed25519_dalek::pkcs8::{spki::der::pem::LineEnding, EncodePrivateKey, EncodePublicKey};
 use ed25519_dalek::SigningKey;
-use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey, spki::der::pem::LineEnding};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn eb_stack_bin() -> &'static str {
     env!("CARGO_BIN_EXE_eb-stack")
@@ -63,11 +63,7 @@ fn write_pem_keypair(dir: &Path, seed: [u8; 32]) -> (PathBuf, PathBuf) {
         sk.to_pkcs8_pem(LineEnding::LF).unwrap().as_str(),
     )
     .unwrap();
-    fs::write(
-        &pub_path,
-        pk.to_public_key_pem(LineEnding::LF).unwrap(),
-    )
-    .unwrap();
+    fs::write(&pub_path, pk.to_public_key_pem(LineEnding::LF).unwrap()).unwrap();
     (priv_path, pub_path)
 }
 
@@ -197,7 +193,10 @@ partitions = ["gpu_h100"]
     assert!(qa.status.success());
     let qadoc: Value = serde_json::from_slice(&qa.stdout).unwrap();
     assert_eq!(qadoc["matches"][0]["version"], json!("21.0.8"));
-    assert_eq!(qadoc["matches"][0]["hits"][0]["via_alias"], json!("Java/21"));
+    assert_eq!(
+        qadoc["matches"][0]["hits"][0]["via_alias"],
+        json!("Java/21")
+    );
 
     // Query `texlive` (noarch) -> zero missing targets.
     let qn = Command::new(eb_stack_bin())

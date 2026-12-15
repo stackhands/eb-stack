@@ -224,8 +224,8 @@ pub fn read_inventory_signing_key(path: &Path, out_dir: Option<&Path>) -> Result
             );
         }
     }
-    let text = fs::read_to_string(path)
-        .with_context(|| format!("read signing key {}", path.display()))?;
+    let text =
+        fs::read_to_string(path).with_context(|| format!("read signing key {}", path.display()))?;
     let trimmed = text.trim();
     if let Some(raw) = decode_hex_32(trimmed) {
         return Ok(SigningKey::from_bytes(&raw));
@@ -331,11 +331,7 @@ pub fn verify_inventory(
     }
     let Some(sb) = &inv.signature else {
         if trusted_key.is_some() || require_signature {
-            bail!(
-                "shard inventory {}/{} is unsigned",
-                inv.target,
-                inv.shard
-            );
+            bail!("shard inventory {}/{} is unsigned", inv.target, inv.shard);
         }
         return Ok(());
     };
@@ -346,10 +342,20 @@ pub fn verify_inventory(
             inv.shard
         );
     }
-    let embedded_raw = decode_hex_32(&sb.public_key)
-        .ok_or_else(|| anyhow!("invalid signature public_key hex in {}/{}", inv.target, inv.shard))?;
-    let embedded_pk = VerifyingKey::from_bytes(&embedded_raw)
-        .map_err(|e| anyhow!("invalid Ed25519 public key in {}/{}: {e}", inv.target, inv.shard))?;
+    let embedded_raw = decode_hex_32(&sb.public_key).ok_or_else(|| {
+        anyhow!(
+            "invalid signature public_key hex in {}/{}",
+            inv.target,
+            inv.shard
+        )
+    })?;
+    let embedded_pk = VerifyingKey::from_bytes(&embedded_raw).map_err(|e| {
+        anyhow!(
+            "invalid Ed25519 public key in {}/{}: {e}",
+            inv.target,
+            inv.shard
+        )
+    })?;
 
     if let Some(tk) = trusted_key {
         if tk.as_bytes() != &embedded_raw {
@@ -640,8 +646,7 @@ pub fn write_shard_inventory(out_dir: &Path, inv: &ShardInventory) -> Result<Pat
         bail!("invalid target '{}' or shard '{}'", inv.target, inv.shard);
     }
     let target_dir = out_dir.join("shards").join(&inv.target);
-    fs::create_dir_all(&target_dir)
-        .with_context(|| format!("create {}", target_dir.display()))?;
+    fs::create_dir_all(&target_dir).with_context(|| format!("create {}", target_dir.display()))?;
 
     #[cfg(unix)]
     {
@@ -671,13 +676,8 @@ pub fn write_shard_inventory(out_dir: &Path, inv: &ShardInventory) -> Result<Pat
     file.sync_all()?;
     drop(file);
 
-    fs::rename(&tmp_path, &final_path).with_context(|| {
-        format!(
-            "rename {} -> {}",
-            tmp_path.display(),
-            final_path.display()
-        )
-    })?;
+    fs::rename(&tmp_path, &final_path)
+        .with_context(|| format!("rename {} -> {}", tmp_path.display(), final_path.display()))?;
     if let Ok(dir_handle) = File::open(&target_dir) {
         let _ = dir_handle.sync_all();
     }
@@ -745,15 +745,12 @@ fn load_shard_file(path: &Path, opts: &LoadOptions, out: &mut Vec<ShardInventory
 }
 
 /// Load and verify all shard inventory JSON files under `inventory_dir`.
-pub fn load_inventory_dir(
-    inventory_dir: &Path,
-    opts: &LoadOptions,
-) -> Result<Vec<ShardInventory>> {
+pub fn load_inventory_dir(inventory_dir: &Path, opts: &LoadOptions) -> Result<Vec<ShardInventory>> {
     let mut out = Vec::new();
     let shards_dir = inventory_dir.join("shards");
     if shards_dir.is_dir() {
-        for entry in fs::read_dir(&shards_dir)
-            .with_context(|| format!("read {}", shards_dir.display()))?
+        for entry in
+            fs::read_dir(&shards_dir).with_context(|| format!("read {}", shards_dir.display()))?
         {
             let entry = entry?;
             let fname = entry.file_name();
@@ -790,8 +787,8 @@ pub fn load_inventory_dir(
             }
         }
     }
-    for entry in fs::read_dir(inventory_dir)
-        .with_context(|| format!("read {}", inventory_dir.display()))?
+    for entry in
+        fs::read_dir(inventory_dir).with_context(|| format!("read {}", inventory_dir.display()))?
     {
         let entry = entry?;
         let fname = entry.file_name();
@@ -1389,7 +1386,14 @@ mod tests {
         .unwrap();
         assert_eq!(loaded.len(), 1);
 
-        let qr = query_where(&inv_dir, &loaded, &[], "Java/21", QueryOptions::default(), None);
+        let qr = query_where(
+            &inv_dir,
+            &loaded,
+            &[],
+            "Java/21",
+            QueryOptions::default(),
+            None,
+        );
         assert_eq!(qr.matches.len(), 1);
         assert_eq!(qr.matches[0].version, "21.0.8");
         assert_eq!(qr.matches[0].hits[0].via_alias.as_deref(), Some("Java/21"));
@@ -1441,12 +1445,26 @@ mod tests {
         }
 
         let loaded = load_inventory_dir(&inv_dir, &LoadOptions::default()).unwrap();
-        let q1 = query_where(&inv_dir, &loaded, &[], "rasterio", QueryOptions::default(), None);
+        let q1 = query_where(
+            &inv_dir,
+            &loaded,
+            &[],
+            "rasterio",
+            QueryOptions::default(),
+            None,
+        );
         assert_eq!(q1.matches.len(), 1);
         assert_eq!(q1.matches[0].present, vec!["x86_64-zen2"]);
         assert_eq!(q1.matches[0].missing, vec!["x86_64-zen4"]);
 
-        let q2 = query_where(&inv_dir, &loaded, &[], "texlive", QueryOptions::default(), None);
+        let q2 = query_where(
+            &inv_dir,
+            &loaded,
+            &[],
+            "texlive",
+            QueryOptions::default(),
+            None,
+        );
         assert_eq!(q2.matches.len(), 1);
         assert!(q2.matches[0].noarch);
         assert!(q2.matches[0].missing.is_empty());

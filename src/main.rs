@@ -5146,8 +5146,8 @@ fn run_stack(command: StackCommand) -> Result<()> {
 
 fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
     use eb_stack::where_inventory::{
-        self, ScanOptions, Scope, find_eb_where_bin, parse_only_list, read_inventory_signing_key,
-        run_zig_eb_where, scan_modules_dirs, sign_inventory, write_shard_inventory,
+        self, find_eb_where_bin, parse_only_list, read_inventory_signing_key, run_zig_eb_where,
+        scan_modules_dirs, sign_inventory, write_shard_inventory, ScanOptions, Scope,
     };
     use std::ffi::OsString;
 
@@ -5277,9 +5277,9 @@ fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
 
 fn run_where(args: WhereArgs) -> Result<()> {
     use eb_stack::where_inventory::{
-        INVENTORY_DIR_ENV, INVENTORY_PUBKEY_ENV, LoadOptions, QueryOptions, find_eb_where_bin,
-        format_query_human, format_query_tsv, load_inventory_dir, load_targets_map, query_where,
-        resolve_public_key, run_zig_eb_where, summarize_targets,
+        find_eb_where_bin, format_query_human, format_query_tsv, load_inventory_dir,
+        load_targets_map, query_where, resolve_public_key, run_zig_eb_where, summarize_targets,
+        LoadOptions, QueryOptions, INVENTORY_DIR_ENV, INVENTORY_PUBKEY_ENV,
     };
     use std::ffi::OsString;
 
@@ -5290,9 +5290,7 @@ fn run_where(args: WhereArgs) -> Result<()> {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         })
-        .ok_or_else(|| {
-            usage("missing --inventory-dir (or set EB_STACK_INVENTORY_DIR)")
-        })?;
+        .ok_or_else(|| usage("missing --inventory-dir (or set EB_STACK_INVENTORY_DIR)"))?;
 
     let public_key = args.public_key.or_else(|| {
         std::env::var_os(INVENTORY_PUBKEY_ENV)

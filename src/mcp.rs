@@ -455,11 +455,7 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
     ),
     (
         "eb_where",
-        &[
-            ("inventory_dir", R),
-            ("public_key", R),
-            ("targets_map", R),
-        ],
+        &[("inventory_dir", R), ("public_key", R), ("targets_map", R)],
     ),
     (
         "eb_stack_inventory",
@@ -5336,8 +5332,8 @@ fn component_reach_tool(arguments: &Value) -> Result<Value, String> {
 
 fn stack_inventory_tool(arguments: &Value) -> Result<Value, String> {
     use crate::where_inventory::{
-        SCHEMA_VERSION, ScanOptions, Scope, parse_only_list, read_inventory_signing_key,
-        scan_modules_dirs, sign_inventory, write_shard_inventory,
+        parse_only_list, read_inventory_signing_key, scan_modules_dirs, sign_inventory,
+        write_shard_inventory, ScanOptions, Scope, SCHEMA_VERSION,
     };
 
     let target = required_string(arguments, "target")?;
@@ -5378,7 +5374,8 @@ fn stack_inventory_tool(arguments: &Value) -> Result<Value, String> {
     .map_err(|e| e.to_string())?;
 
     let signed = if let Some(key_path) = optional_path(arguments, "key") {
-        let sk = read_inventory_signing_key(&key_path, Some(&out_dir)).map_err(|e| e.to_string())?;
+        let sk =
+            read_inventory_signing_key(&key_path, Some(&out_dir)).map_err(|e| e.to_string())?;
         sign_inventory(&mut inv, &sk).map_err(|e| e.to_string())?;
         true
     } else {
@@ -5401,14 +5398,13 @@ fn stack_inventory_tool(arguments: &Value) -> Result<Value, String> {
 
 fn where_tool(arguments: &Value) -> Result<Value, String> {
     use crate::where_inventory::{
-        LoadOptions, QueryOptions, format_query_human, format_query_tsv, load_inventory_dir,
-        load_targets_map, query_where, resolve_public_key, summarize_targets,
+        format_query_human, format_query_tsv, load_inventory_dir, load_targets_map, query_where,
+        resolve_public_key, summarize_targets, LoadOptions, QueryOptions,
     };
 
     let inventory_dir = required_path(arguments, "inventory_dir")?;
-    let trusted_key =
-        resolve_public_key(optional_path(arguments, "public_key").as_deref())
-            .map_err(|e| e.to_string())?;
+    let trusted_key = resolve_public_key(optional_path(arguments, "public_key").as_deref())
+        .map_err(|e| e.to_string())?;
     let targets_filter = string_array(arguments, "target")?;
     let require_signature = optional_bool(arguments, "require_signature");
     let shards = load_inventory_dir(
