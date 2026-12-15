@@ -323,10 +323,17 @@ fn verification_command_puts_the_installed_module_tree_first() {
         },
     };
     let direct_plan = local.verification_command("module", &["avail".into()]);
-    assert!(!direct_plan.args.iter().any(|a| a == "sh"), "{direct_plan:?}");
-    let tmp_ok = local.run_easybuild_tmpdir_preflight().expect("local preflight");
+    assert!(
+        !direct_plan.args.iter().any(|a| a == "sh"),
+        "{direct_plan:?}"
+    );
+    let tmp_ok = local
+        .run_easybuild_tmpdir_preflight()
+        .expect("local preflight");
     assert!(tmp_ok.status.success(), "{tmp_ok:?}");
-    let (arch, cpu_model) = local.probe_execution_fingerprint().expect("local fingerprint");
+    let (arch, cpu_model) = local
+        .probe_execution_fingerprint()
+        .expect("local fingerprint");
     assert!(!arch.is_empty());
     assert!(!cpu_model.is_empty());
 }

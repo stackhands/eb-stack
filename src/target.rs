@@ -1144,10 +1144,7 @@ fn local_tmpdir_preflight(tmp: &str) -> std::process::Output {
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: cpath and stat are valid pointers for statvfs(2).
     if unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) } != 0 {
-        return synthetic_output(
-            42,
-            format!("EASYBUILD_TMPDIR '{tmp}' statvfs failed\n"),
-        );
+        return synthetic_output(42, format!("EASYBUILD_TMPDIR '{tmp}' statvfs failed\n"));
     }
     let bytes_free = (stat.f_bavail as u128).saturating_mul(stat.f_frsize as u128);
     let kb_free = bytes_free / 1024;

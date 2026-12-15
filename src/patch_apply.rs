@@ -744,10 +744,7 @@ fn check_no_escaping_symlinks(root: &Path, dir: &Path) -> Result<(), String> {
                 .and_then(|p| p.strip_prefix(root).ok())
                 .unwrap_or_else(|| Path::new(""));
             normalize_relative_within_root(rel_parent, &target).map_err(|_| {
-                format!(
-                    "archive symlink {} escapes extraction root",
-                    path.display()
-                )
+                format!("archive symlink {} escapes extraction root", path.display())
             })?;
             let joined = path.parent().unwrap_or(root).join(&target);
             if let Ok(resolved) = std::fs::canonicalize(&joined) {
@@ -811,7 +808,8 @@ fn extract_tar_safe<R: std::io::Read>(reader: R, tree: &Path) -> Result<(), Stri
                     use std::os::unix::fs::PermissionsExt;
                     // Keep user read/write so patch(1) can edit unpacked files, mask setuid/setgid/sticky.
                     let safe_mode = (mode & 0o0777) | 0o0600;
-                    let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(safe_mode));
+                    let _ =
+                        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(safe_mode));
                 }
             }
             tar::EntryType::Symlink => {
@@ -833,9 +831,8 @@ fn extract_tar_safe<R: std::io::Read>(reader: R, tree: &Path) -> Result<(), Stri
                     let _ = std::fs::remove_file(&dest);
                 }
                 #[cfg(unix)]
-                std::os::unix::fs::symlink(&target, &dest).map_err(|error| {
-                    format!("create symlink {}: {error}", dest.display())
-                })?;
+                std::os::unix::fs::symlink(&target, &dest)
+                    .map_err(|error| format!("create symlink {}: {error}", dest.display()))?;
             }
             tar::EntryType::Link => {
                 let target = entry
@@ -854,9 +851,8 @@ fn extract_tar_safe<R: std::io::Read>(reader: R, tree: &Path) -> Result<(), Stri
                 if std::fs::symlink_metadata(&dest).is_ok() {
                     let _ = std::fs::remove_file(&dest);
                 }
-                std::fs::hard_link(&target_path, &dest).map_err(|error| {
-                    format!("create hardlink {}: {error}", dest.display())
-                })?;
+                std::fs::hard_link(&target_path, &dest)
+                    .map_err(|error| format!("create hardlink {}: {error}", dest.display()))?;
             }
             tar::EntryType::XHeader
             | tar::EntryType::XGlobalHeader
@@ -2150,7 +2146,8 @@ mod tests {
             h.set_size(body.len() as u64);
             h.set_mode(0o644);
             h.set_cksum();
-            b.append_data(&mut h, "pkg-1.0/README.txt", &body[..]).unwrap();
+            b.append_data(&mut h, "pkg-1.0/README.txt", &body[..])
+                .unwrap();
         });
         let dir1 = tempfile::tempdir().unwrap();
         let unpacked = unpack("pkg-1.0.tar.gz", &clean, dir1.path()).unwrap();
@@ -2188,7 +2185,8 @@ mod tests {
             fh.set_size(body.len() as u64);
             fh.set_mode(0o644);
             fh.set_cksum();
-            b.append_data(&mut fh, "pkg-1.0/sub/file.txt", &body[..]).unwrap();
+            b.append_data(&mut fh, "pkg-1.0/sub/file.txt", &body[..])
+                .unwrap();
         });
         let dir3 = tempfile::tempdir().unwrap();
         let err = unpack("slip.tar.gz", &slip, dir3.path()).unwrap_err();
