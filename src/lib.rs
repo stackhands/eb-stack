@@ -41,6 +41,7 @@ pub mod ecosystem;
 pub mod file_presence;
 pub mod findings;
 pub mod fix_cost;
+pub mod fs_probe;
 pub mod gap;
 pub mod generation_lint;
 mod git_cmd;

@@ -94,6 +94,8 @@ mod tests {
             .arg("-C")
             .arg(repo)
             .env_remove("GIT_SSH_COMMAND")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@example.org")

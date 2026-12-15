@@ -659,7 +659,66 @@ fn check_archive_member_path(member: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Verify no symlink extracted under `root` resolves outside `root`.
+/// Normalize a relative path lexically without hitting the filesystem,
+/// returning `Err` if any `..` component would escape above the root.
+fn normalize_relative_within_root(base: &Path, target: &Path) -> Result<PathBuf, String> {
+    if target.is_absolute() {
+        return Err(format!(
+            "archive link target {} is absolute",
+            target.display()
+        ));
+    }
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    for comp in base.components().chain(target.components()) {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(name) => parts.push(name.to_os_string()),
+            std::path::Component::ParentDir => {
+                if parts.pop().is_none() {
+                    return Err(format!(
+                        "archive link target {} escapes extraction root",
+                        target.display()
+                    ));
+                }
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                return Err(format!(
+                    "archive link target {} escapes extraction root",
+                    target.display()
+                ));
+            }
+        }
+    }
+    let mut out = PathBuf::new();
+    for part in parts {
+        out.push(part);
+    }
+    Ok(out)
+}
+
+/// Verify no ancestor directory component of `rel` inside `root` is a symlink.
+/// Prevents Tar-Slip symlink-then-write traversal before creating any file.
+fn check_no_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), String> {
+    let mut cursor = root.to_path_buf();
+    for comp in rel.components() {
+        if let std::path::Component::Normal(name) = comp {
+            cursor.push(name);
+            if let Ok(meta) = std::fs::symlink_metadata(&cursor) {
+                if meta.file_type().is_symlink() {
+                    return Err(format!(
+                        "archive member {} traverses symlink component {}",
+                        rel.display(),
+                        cursor.display()
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify no symlink extracted under `root` resolves outside `root`,
+/// including dangling relative symlinks whose target does not exist on disk.
 fn check_no_escaping_symlinks(root: &Path, dir: &Path) -> Result<(), String> {
     let canon_root = std::fs::canonicalize(root)
         .map_err(|error| format!("canonicalize {}: {error}", root.display()))?;
@@ -680,6 +739,16 @@ fn check_no_escaping_symlinks(root: &Path, dir: &Path) -> Result<(), String> {
                     target.display()
                 ));
             }
+            let rel_parent = path
+                .parent()
+                .and_then(|p| p.strip_prefix(root).ok())
+                .unwrap_or_else(|| Path::new(""));
+            normalize_relative_within_root(rel_parent, &target).map_err(|_| {
+                format!(
+                    "archive symlink {} escapes extraction root",
+                    path.display()
+                )
+            })?;
             let joined = path.parent().unwrap_or(root).join(&target);
             if let Ok(resolved) = std::fs::canonicalize(&joined) {
                 if !resolved.starts_with(&canon_root) {
@@ -696,6 +765,115 @@ fn check_no_escaping_symlinks(root: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Safely extract a tar stream in-process, validating every member path,
+/// symlink target (including dangling relative symlinks), hardlink target,
+/// and ancestor component BEFORE creating any file or link on disk.
+fn extract_tar_safe<R: std::io::Read>(reader: R, tree: &Path) -> Result<(), String> {
+    let mut archive = tar::Archive::new(reader);
+    let entries = archive
+        .entries()
+        .map_err(|error| format!("read tar entries: {error}"))?;
+    for entry in entries {
+        let mut entry = entry.map_err(|error| format!("read tar entry: {error}"))?;
+        let rel = entry
+            .path()
+            .map_err(|error| format!("read tar member path: {error}"))?
+            .into_owned();
+        let rel_str = rel.to_string_lossy();
+        check_archive_member_path(&rel_str)?;
+        // Strip leading `./` components into a clean relative path.
+        let clean_rel = normalize_relative_within_root(Path::new(""), &rel)?;
+        if clean_rel.as_os_str().is_empty() {
+            continue;
+        }
+        let parent_rel = clean_rel.parent().unwrap_or_else(|| Path::new(""));
+        check_no_symlink_ancestors(tree, parent_rel)?;
+        let dest = tree.join(&clean_rel);
+        let entry_type = entry.header().entry_type();
+        match entry_type {
+            tar::EntryType::Directory => {
+                check_no_symlink_ancestors(tree, &clean_rel)?;
+                std::fs::create_dir_all(&dest)
+                    .map_err(|error| format!("create dir {}: {error}", dest.display()))?;
+            }
+            tar::EntryType::Regular | tar::EntryType::Continuous => {
+                check_no_symlink_ancestors(tree, &clean_rel)?;
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("create dir {}: {error}", parent.display()))?;
+                }
+                let mut out = std::fs::File::create(&dest)
+                    .map_err(|error| format!("create file {}: {error}", dest.display()))?;
+                std::io::copy(&mut entry, &mut out)
+                    .map_err(|error| format!("write file {}: {error}", dest.display()))?;
+                #[cfg(unix)]
+                if let Ok(mode) = entry.header().mode() {
+                    use std::os::unix::fs::PermissionsExt;
+                    // Keep user read/write so patch(1) can edit unpacked files, mask setuid/setgid/sticky.
+                    let safe_mode = (mode & 0o0777) | 0o0600;
+                    let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(safe_mode));
+                }
+            }
+            tar::EntryType::Symlink => {
+                let target = entry
+                    .link_name()
+                    .map_err(|error| format!("read symlink target: {error}"))?
+                    .ok_or_else(|| format!("symlink {} missing target", clean_rel.display()))?;
+                normalize_relative_within_root(parent_rel, &target).map_err(|_| {
+                    format!(
+                        "archive symlink {} escapes extraction root",
+                        clean_rel.display()
+                    )
+                })?;
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("create dir {}: {error}", parent.display()))?;
+                }
+                if std::fs::symlink_metadata(&dest).is_ok() {
+                    let _ = std::fs::remove_file(&dest);
+                }
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&target, &dest).map_err(|error| {
+                    format!("create symlink {}: {error}", dest.display())
+                })?;
+            }
+            tar::EntryType::Link => {
+                let target = entry
+                    .link_name()
+                    .map_err(|error| format!("read hardlink target: {error}"))?
+                    .ok_or_else(|| format!("hardlink {} missing target", clean_rel.display()))?;
+                let target_str = target.to_string_lossy();
+                check_archive_member_path(&target_str)?;
+                let clean_target = normalize_relative_within_root(Path::new(""), &target)?;
+                check_no_symlink_ancestors(tree, &clean_target)?;
+                let target_path = tree.join(&clean_target);
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("create dir {}: {error}", parent.display()))?;
+                }
+                if std::fs::symlink_metadata(&dest).is_ok() {
+                    let _ = std::fs::remove_file(&dest);
+                }
+                std::fs::hard_link(&target_path, &dest).map_err(|error| {
+                    format!("create hardlink {}: {error}", dest.display())
+                })?;
+            }
+            tar::EntryType::XHeader
+            | tar::EntryType::XGlobalHeader
+            | tar::EntryType::GNULongName
+            | tar::EntryType::GNULongLink => {}
+            other => {
+                return Err(format!(
+                    "archive member {} has unsupported entry type {:?}",
+                    clean_rel.display(),
+                    other
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Unpack `bytes` saved as `filename` under `into`, and return the
 /// directory EasyBuild would patch: the single top-level directory when the
 /// archive has one, else `into` itself.
@@ -705,14 +883,19 @@ pub(crate) fn unpack(filename: &str, bytes: &[u8], into: &Path) -> Result<PathBu
         .and_then(|n| n.to_str())
         .filter(|n| !n.is_empty() && *n != "." && *n != ".." && !n.starts_with('-'))
         .ok_or_else(|| format!("unsafe archive filename {filename:?}"))?;
-    let archive = into.join(".archive").join(safe_name);
-    std::fs::create_dir_all(archive.parent().unwrap_or(into))
-        .map_err(|error| format!("scratch directory: {error}"))?;
-    std::fs::write(&archive, bytes).map_err(|error| format!("write archive: {error}"))?;
     let tree = into.join("tree");
     std::fs::create_dir_all(&tree).map_err(|error| format!("scratch tree: {error}"))?;
     let lower = safe_name.to_ascii_lowercase();
-    if lower.ends_with(".zip") {
+    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        let gz = flate2::read::GzDecoder::new(std::io::Cursor::new(bytes));
+        extract_tar_safe(gz, &tree)?;
+    } else if lower.ends_with(".tar") {
+        extract_tar_safe(std::io::Cursor::new(bytes), &tree)?;
+    } else if lower.ends_with(".zip") {
+        let archive = into.join(".archive").join(safe_name);
+        std::fs::create_dir_all(archive.parent().unwrap_or(into))
+            .map_err(|error| format!("scratch directory: {error}"))?;
+        std::fs::write(&archive, bytes).map_err(|error| format!("write archive: {error}"))?;
         let listing = Command::new("unzip")
             .arg("-Z1")
             .arg("--")
@@ -743,6 +926,11 @@ pub(crate) fn unpack(filename: &str, bytes: &[u8], into: &Path) -> Result<PathBu
             ));
         }
     } else {
+        // Fallback for non-gzip compressed tarballs (.tar.xz, .tar.bz2, .tar.zst).
+        let archive = into.join(".archive").join(safe_name);
+        std::fs::create_dir_all(archive.parent().unwrap_or(into))
+            .map_err(|error| format!("scratch directory: {error}"))?;
+        std::fs::write(&archive, bytes).map_err(|error| format!("write archive: {error}"))?;
         let listing = Command::new("tar")
             .arg("-tf")
             .arg(&archive)
@@ -1941,5 +2129,69 @@ mod tests {
             judge(&plain_entry(Some(1)), &other, &root),
             SourceVerdict::Fails(_)
         ));
+    }
+
+    #[test]
+    fn unpack_tar_gz_in_process_blocks_tar_slip_and_dangling_escape() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+
+        fn build_tgz(build: impl FnOnce(&mut tar::Builder<GzEncoder<Vec<u8>>>)) -> Vec<u8> {
+            let enc = GzEncoder::new(Vec::new(), Compression::default());
+            let mut builder = tar::Builder::new(enc);
+            build(&mut builder);
+            builder.into_inner().unwrap().finish().unwrap()
+        }
+
+        // 1. Clean .tar.gz unpacks in-process without calling external tar.
+        let clean = build_tgz(|b| {
+            let mut h = tar::Header::new_gnu();
+            let body = b"hello\n";
+            h.set_size(body.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            b.append_data(&mut h, "pkg-1.0/README.txt", &body[..]).unwrap();
+        });
+        let dir1 = tempfile::tempdir().unwrap();
+        let unpacked = unpack("pkg-1.0.tar.gz", &clean, dir1.path()).unwrap();
+        assert_eq!(unpacked.file_name().unwrap(), "pkg-1.0");
+        assert_eq!(
+            std::fs::read_to_string(unpacked.join("README.txt")).unwrap(),
+            "hello\n"
+        );
+
+        // 2. Dangling relative symlink escaping extraction root is rejected BEFORE creation.
+        let dangling = build_tgz(|b| {
+            let mut h = tar::Header::new_gnu();
+            h.set_entry_type(tar::EntryType::Symlink);
+            h.set_size(0);
+            h.set_mode(0o777);
+            h.set_cksum();
+            b.append_link(&mut h, "pkg-1.0/escape", "../../nonexistent-outside")
+                .unwrap();
+        });
+        let dir2 = tempfile::tempdir().unwrap();
+        let err = unpack("dangling.tar.gz", &dangling, dir2.path()).unwrap_err();
+        assert!(err.contains("escapes extraction root"), "{err}");
+
+        // 3. Tar-Slip: internal symlink to dir followed by file through that symlink is blocked.
+        let slip = build_tgz(|b| {
+            let mut sh = tar::Header::new_gnu();
+            sh.set_entry_type(tar::EntryType::Symlink);
+            sh.set_size(0);
+            sh.set_mode(0o777);
+            sh.set_cksum();
+            b.append_link(&mut sh, "pkg-1.0/sub", ".").unwrap();
+
+            let mut fh = tar::Header::new_gnu();
+            let body = b"pwned";
+            fh.set_size(body.len() as u64);
+            fh.set_mode(0o644);
+            fh.set_cksum();
+            b.append_data(&mut fh, "pkg-1.0/sub/file.txt", &body[..]).unwrap();
+        });
+        let dir3 = tempfile::tempdir().unwrap();
+        let err = unpack("slip.tar.gz", &slip, dir3.path()).unwrap_err();
+        assert!(err.contains("traverses symlink component"), "{err}");
     }
 }
