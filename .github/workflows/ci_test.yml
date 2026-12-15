@@ -278,6 +278,7 @@ jobs:
             --test stack_order_filter \
             --test stack_order_version \
             --test source_probe \
+            --test where_inventory \
             -- --nocapture
 
   parity-corpus:

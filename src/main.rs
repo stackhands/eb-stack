@@ -170,7 +170,7 @@ enum Command {
     /// Zig `eb-where` companion binary when present on `PATH` or via
     /// `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback built in.
     #[command(
-        after_long_help = "Examples:\n  eb-stack where dask --inventory-dir /sw/noarch/inventory\n  eb-stack where GROMACS/2026.4 --inventory-dir /sw/noarch/inventory --public-key inventory.pub\n  eb-stack where --targets --inventory-dir /sw/noarch/inventory\n  eb-stack where --verify --inventory-dir /sw/noarch/inventory --public-key inventory.pub"
+        after_long_help = "Examples:\n  eb-stack where dask --inventory-dir /sw/noarch/inventory\n  eb-stack where HDF5/1.14.6 --inventory-dir /sw/noarch/inventory --public-key inventory.pub\n  eb-stack where --targets --inventory-dir /sw/noarch/inventory\n  eb-stack where --verify --inventory-dir /sw/noarch/inventory --public-key inventory.pub"
     )]
     Where(Box<WhereArgs>),
 }
