@@ -13826,11 +13826,22 @@ dependency checks. `resolvo_provider` implements candidate selection, policy
 pins, stack preferences, locked pins, and exclusions. `select` provides the
 whole-stack optimization path.
 
-# Targets and campaigns
+# Targets, filesystem probing, and campaigns
 
 `target` exposes layered TOML types, target resolution, command plans, staging,
-and target doctor reports. `campaign` exposes campaign state, typed findings,
-claim/resolve operations, failure classification, and `run_campaign`.
+and target doctor reports. On local direct host targets,
+`run_easybuild_tmpdir_preflight` delegates mount and locality checks to
+`fs_probe` without spawning `sh`, `df`, or `awk`.
+
+`fs_probe` provides direct Linux `statfs(2)` / `statvfs(2)` and
+`/proc/self/mountinfo` FUSE classification (`probe_path`, `FsProfile`,
+`FsKind`, `Locality`, `FsProfile::check_build_tmpdir` covering local disks,
+GPFS, Lustre, BeeGFS, CephFS, WekaFS, NFS, CernVM-FS, and GVFS), live
+CernVM-FS `getxattr(2)` client telemetry (`read_cvmfs_telemetry`,
+`CvmfsTelemetry`), and `ioctl(FICLONE)` copy-on-write reflinks (`try_reflink`).
+
+`campaign` exposes campaign state, typed findings, claim/resolve operations,
+failure classification, and `run_campaign`.
 
 # Generated API pages
 

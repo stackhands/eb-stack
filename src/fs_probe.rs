@@ -203,7 +203,7 @@ pub struct FsProfile {
     pub noexec: bool,
     /// True when `ioctl(FICLONE)` copy-on-write reflinks may succeed.
     pub supports_ficlone: bool,
-    /// True when `AT_STATX_DONT_SYNC` avoids expensive metadata RPCs (Lustre/GPFS/NFS/CVMFS).
+    /// True when `AT_STATX_DONT_SYNC` avoids expensive metadata RPCs (Lustre, GPFS, NFS, and CVMFS).
     pub prefer_dont_sync_statx: bool,
     /// Recommended streaming I/O buffer size in bytes.
     pub recommended_chunk_bytes: usize,
@@ -249,13 +249,19 @@ impl FsProfile {
         if self.readonly {
             return Err((
                 41,
-                format!("EASYBUILD_TMPDIR '{display}' is mounted read-only ({})", self.kind),
+                format!(
+                    "EASYBUILD_TMPDIR '{display}' is mounted read-only ({})",
+                    self.kind
+                ),
             ));
         }
         if self.noexec {
             return Err((
                 44,
-                format!("EASYBUILD_TMPDIR '{display}' is mounted noexec ({})", self.kind),
+                format!(
+                    "EASYBUILD_TMPDIR '{display}' is mounted noexec ({})",
+                    self.kind
+                ),
             ));
         }
         if self.locality == Locality::VirtualDesktopFuse {
@@ -392,7 +398,9 @@ pub const fn classify_magic(magic: u64) -> FsKind {
 /// FUSE mounts (`FUSE_SUPER_MAGIC`) such as CVMFS, GVFS, SSHFS, WekaFS, CephFS.
 #[must_use]
 pub fn classify_mount(fstype: &str, source: &str, mountpoint: &str) -> FsKind {
-    if fstype.contains("cvmfs") || ((fstype == "fuse" || fstype.starts_with("fuse.")) && source == "cvmfs2") {
+    if fstype.contains("cvmfs")
+        || ((fstype == "fuse" || fstype.starts_with("fuse.")) && source == "cvmfs2")
+    {
         return FsKind::Cvmfs;
     }
     if fstype.contains("gvfs")
@@ -436,9 +444,12 @@ pub fn classify_mount(fstype: &str, source: &str, mountpoint: &str) -> FsKind {
 #[must_use]
 pub const fn profile_for(kind: FsKind, magic: u64, readonly: bool, noexec: bool) -> FsProfile {
     let locality = match kind {
-        FsKind::Ext4 | FsKind::Xfs | FsKind::Btrfs | FsKind::F2fs | FsKind::Zfs | FsKind::Bcachefs => {
-            Locality::LocalDisk
-        }
+        FsKind::Ext4
+        | FsKind::Xfs
+        | FsKind::Btrfs
+        | FsKind::F2fs
+        | FsKind::Zfs
+        | FsKind::Bcachefs => Locality::LocalDisk,
         FsKind::Tmpfs | FsKind::Ramfs => Locality::Memory,
         FsKind::Gpfs
         | FsKind::Lustre
@@ -461,7 +472,12 @@ pub const fn profile_for(kind: FsKind, magic: u64, readonly: bool, noexec: bool)
     };
     let supports_ficlone = matches!(
         kind,
-        FsKind::Btrfs | FsKind::Xfs | FsKind::Bcachefs | FsKind::Nfs | FsKind::Cifs | FsKind::OverlayFs
+        FsKind::Btrfs
+            | FsKind::Xfs
+            | FsKind::Bcachefs
+            | FsKind::Nfs
+            | FsKind::Cifs
+            | FsKind::OverlayFs
     );
     let prefer_dont_sync_statx = matches!(
         kind,
@@ -681,9 +697,14 @@ pub fn try_reflink(src: &std::fs::File, dst: &std::fs::File) -> io::Result<bool>
         }
         let err = io::Error::last_os_error();
         match err.raw_os_error() {
-            Some(libc::EOPNOTSUPP | libc::EXDEV | libc::EINVAL | libc::EBADF | libc::EISDIR | libc::ENOSYS) => {
-                Ok(false)
-            }
+            Some(
+                libc::EOPNOTSUPP
+                | libc::EXDEV
+                | libc::EINVAL
+                | libc::EBADF
+                | libc::EISDIR
+                | libc::ENOSYS,
+            ) => Ok(false),
             _ => Err(err),
         }
     }
@@ -711,7 +732,11 @@ mod tests {
             FsKind::Cvmfs
         );
         assert_eq!(
-            classify_mount("fuse.cvmfs", "software.eessi.io", "/cvmfs/software.eessi.io"),
+            classify_mount(
+                "fuse.cvmfs",
+                "software.eessi.io",
+                "/cvmfs/software.eessi.io"
+            ),
             FsKind::Cvmfs
         );
         assert_eq!(
@@ -722,7 +747,10 @@ mod tests {
             classify_mount("fuse.wekafs", "weka", "/mnt/weka"),
             FsKind::WekaFs
         );
-        assert_eq!(classify_mount("virtiofs", "host", "/mnt/vm"), FsKind::VirtioFs);
+        assert_eq!(
+            classify_mount("virtiofs", "host", "/mnt/vm"),
+            FsKind::VirtioFs
+        );
 
         let gvfs = profile_for(FsKind::Gvfs, 0x6573_5546, false, false);
         assert!(gvfs.is_shared_or_virtual());
@@ -745,13 +773,27 @@ mod tests {
         assert!(FsKind::Gvfs.is_virtual_fuse());
 
         let ro_xfs = profile_for(FsKind::Xfs, 0x5846_5342, true, false);
-        assert_eq!(ro_xfs.check_build_tmpdir(Path::new("/ro")).unwrap_err().0, 41);
+        assert_eq!(
+            ro_xfs.check_build_tmpdir(Path::new("/ro")).unwrap_err().0,
+            41
+        );
         assert_eq!(ro_xfs.to_string(), "xfs (local-disk),ro");
 
         let noexec_tmp = profile_for(FsKind::Tmpfs, 0x0102_1994, false, true);
-        assert_eq!(noexec_tmp.check_build_tmpdir(Path::new("/nx")).unwrap_err().0, 44);
+        assert_eq!(
+            noexec_tmp
+                .check_build_tmpdir(Path::new("/nx"))
+                .unwrap_err()
+                .0,
+            44
+        );
 
-        assert_eq!(gvfs.check_build_tmpdir(Path::new("/run/gvfs")).unwrap_err().0, 44);
+        assert_eq!(
+            gvfs.check_build_tmpdir(Path::new("/run/gvfs"))
+                .unwrap_err()
+                .0,
+            44
+        );
 
         let tel = CvmfsTelemetry {
             revision: Some(42),
