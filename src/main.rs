@@ -162,6 +162,17 @@ enum Command {
         after_long_help = "Examples:\n  eb-stack component-reach --component curl --version '>=8,<9' --generation 2026.1 --easyconfigs easyconfigs/"
     )]
     ComponentReach(Box<ComponentReachArgs>),
+    /// Answer which node types / build targets have a module installed, from any login node.
+    ///
+    /// Reads signed shard inventories written by build shards into a shared
+    /// world-readable `noarch` directory (`--inventory-dir` or
+    /// `EB_STACK_INVENTORY_DIR`). Automatically accelerates through the static
+    /// Zig `eb-where` companion binary when present on `PATH` or via
+    /// `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback built in.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack where dask --inventory-dir /sw/noarch/inventory\n  eb-stack where GROMACS/2026.4 --inventory-dir /sw/noarch/inventory --public-key inventory.pub\n  eb-stack where --targets --inventory-dir /sw/noarch/inventory\n  eb-stack where --verify --inventory-dir /sw/noarch/inventory --public-key inventory.pub"
+    )]
+    Where(Box<WhereArgs>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -471,6 +482,95 @@ struct ComponentReachArgs {
     /// it so they do not depend on the live records.
     #[arg(long, hide = true)]
     osv_cache: Option<PathBuf>,
+}
+
+#[derive(clap::Args, Debug)]
+struct WhereArgs {
+    /// Module name, `MODULE/VERSION`, or glob pattern (required unless `--verify` or `--targets`).
+    query: Option<String>,
+    /// Shared world-readable inventory root (or set `EB_STACK_INVENTORY_DIR`).
+    #[arg(long)]
+    inventory_dir: Option<PathBuf>,
+    /// Trusted Ed25519 public key (SPKI PEM or 64-hex; or set `EB_STACK_INVENTORY_PUBKEY`).
+    #[arg(long)]
+    public_key: Option<PathBuf>,
+    /// Refuse unsigned shard inventories.
+    #[arg(long)]
+    require_signature: bool,
+    /// Restrict query to target(s); repeatable (`noarch` is always included).
+    #[arg(long = "target")]
+    targets_filter: Vec<String>,
+    /// Optional `targets.toml` mapping targets to labels, trees, and Slurm partitions
+    /// (defaults to `<inventory-dir>/targets.toml` if present).
+    #[arg(long)]
+    targets_map: Option<PathBuf>,
+    /// Case-sensitive exact module and version match.
+    #[arg(long)]
+    exact: bool,
+    /// Substring match against module name or version.
+    #[arg(long)]
+    contains: bool,
+    /// Show shard, path, digest, and timestamp per target hit.
+    #[arg(long)]
+    verbose: bool,
+    /// Flag shard inventories older than this many hours.
+    #[arg(long)]
+    max_age_hours: Option<u64>,
+    /// Verify every shard inventory file in `--inventory-dir` and exit non-zero on error.
+    #[arg(long, conflicts_with = "list_targets")]
+    verify: bool,
+    /// List known targets, shard counts, and module counts.
+    #[arg(long = "targets", conflicts_with = "verify")]
+    list_targets: bool,
+    /// Print machine-readable JSON.
+    #[arg(long, conflicts_with = "tsv")]
+    json: bool,
+    /// Print tab-separated rows (query mode only).
+    #[arg(long, conflicts_with = "json")]
+    tsv: bool,
+    /// Disable automatic `eb-where` Zig companion acceleration and force the pure-Rust engine.
+    #[arg(long)]
+    no_zig: bool,
+}
+
+#[derive(clap::Args, Debug)]
+struct InventoryEmitArgs {
+    /// Hardware target name (e.g. `x86_64-zen2`, `x86_64-gpu`) or `noarch`.
+    #[arg(long)]
+    target: String,
+    /// Build shard identifier (e.g. `shard-01`, `full`).
+    #[arg(long)]
+    shard: String,
+    /// Lmod `modules/all` directory to scan; repeatable.
+    #[arg(long = "modules-dir", required = true)]
+    modules_dirs: Vec<PathBuf>,
+    /// Shared world-readable inventory root (`<out-dir>/shards/<target>/<shard>.json`).
+    #[arg(long)]
+    out_dir: PathBuf,
+    /// Scope override (`arch` or `noarch`; defaults to `noarch` when `--target noarch`).
+    #[arg(long)]
+    scope: Option<String>,
+    /// Logical software tree path recorded in metadata (defaults to first `--modules-dir`).
+    #[arg(long)]
+    tree: Option<String>,
+    /// Optional newline-delimited list of module names or `module/version` pairs to include.
+    #[arg(long)]
+    only_list: Option<PathBuf>,
+    /// Ed25519 private signing key (RFC 8410 PKCS#8 PEM or 64-hex seed). Must not reside inside `--out-dir`.
+    #[arg(long)]
+    key: Option<PathBuf>,
+    /// Override RFC 3339 UTC timestamp (defaults to now).
+    #[arg(long)]
+    generated_at: Option<String>,
+    /// Producer identifier string (defaults to `eb-stack/<version>`).
+    #[arg(long)]
+    producer: Option<String>,
+    /// Print machine-readable JSON summary.
+    #[arg(long)]
+    json: bool,
+    /// Disable automatic `eb-where` Zig companion acceleration and force the pure-Rust emitter.
+    #[arg(long)]
+    no_zig: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -2618,6 +2718,15 @@ enum StackCommand {
         #[arg(long)]
         rewrite: bool,
     },
+    /// Scan installed Lmod modulefiles for one build shard and write a signed,
+    /// world-readable (`0644`) shard inventory under `<out-dir>/shards/<target>/<shard>.json`.
+    ///
+    /// Accelerates via the static Zig `eb-where` companion binary when present
+    /// on `PATH` or via `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack stack inventory --target x86_64-zen4 --shard shard-01 --modules-dir /sw/arch/zen4/modules/all --out-dir /sw/noarch/inventory --key /etc/eb-stack/inventory.pem\n  eb-stack stack inventory --target noarch --shard full --modules-dir /sw/noarch/modules/all --out-dir /sw/noarch/inventory"
+    )]
+    Inventory(Box<InventoryEmitArgs>),
 }
 
 #[derive(Subcommand, Debug)]
@@ -2848,6 +2957,7 @@ fn dispatch() -> Result<()> {
         Command::PrOverlap(args) => run_pr_overlap(*args),
         Command::RebuildSet(args) => run_rebuild_set(*args),
         Command::ComponentReach(args) => run_component_reach(*args),
+        Command::Where(args) => run_where(*args),
     }
 }
 
@@ -5030,7 +5140,320 @@ fn run_stack(command: StackCommand) -> Result<()> {
             }
             Ok(())
         }
+        StackCommand::Inventory(args) => run_stack_inventory(*args),
     }
+}
+
+fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
+    use eb_stack::where_inventory::{
+        self, ScanOptions, Scope, find_eb_where_bin, parse_only_list, read_inventory_signing_key,
+        run_zig_eb_where, scan_modules_dirs, sign_inventory, write_shard_inventory,
+    };
+    use std::ffi::OsString;
+
+    if !args.no_zig {
+        if let Some(bin) = find_eb_where_bin() {
+            let mut zargs: Vec<OsString> = vec![
+                OsString::from("emit"),
+                OsString::from("--target"),
+                OsString::from(&args.target),
+                OsString::from("--shard"),
+                OsString::from(&args.shard),
+                OsString::from("--out-dir"),
+                args.out_dir.as_os_str().to_os_string(),
+            ];
+            for dir in &args.modules_dirs {
+                zargs.push(OsString::from("--modules-dir"));
+                zargs.push(dir.as_os_str().to_os_string());
+            }
+            if let Some(scope) = &args.scope {
+                zargs.push(OsString::from("--scope"));
+                zargs.push(OsString::from(scope));
+            }
+            if let Some(tree) = &args.tree {
+                zargs.push(OsString::from("--tree"));
+                zargs.push(OsString::from(tree));
+            }
+            if let Some(only) = &args.only_list {
+                zargs.push(OsString::from("--only-list"));
+                zargs.push(only.as_os_str().to_os_string());
+            }
+            if let Some(key) = &args.key {
+                zargs.push(OsString::from("--key"));
+                zargs.push(key.as_os_str().to_os_string());
+            }
+            if let Some(ts) = &args.generated_at {
+                zargs.push(OsString::from("--generated-at"));
+                zargs.push(OsString::from(ts));
+            }
+            if let Some(prod) = &args.producer {
+                zargs.push(OsString::from("--producer"));
+                zargs.push(OsString::from(prod));
+            }
+            if args.json {
+                zargs.push(OsString::from("--json"));
+            }
+            let (code, stdout, stderr) = run_zig_eb_where(&bin, &zargs)?;
+            print!("{stdout}");
+            eprint!("{stderr}");
+            if code == 0 {
+                return Ok(());
+            }
+            std::process::exit(code);
+        }
+    }
+
+    let scope = match args.scope.as_deref() {
+        Some("arch") => Some(Scope::Arch),
+        Some("noarch") => Some(Scope::Noarch),
+        Some(other) => {
+            return Err(usage(format!(
+                "--scope expects `arch` or `noarch`, got {other:?}"
+            )));
+        }
+        None => None,
+    };
+
+    let only_filter = if let Some(path) = &args.only_list {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("read --only-list {}", path.display()))?;
+        Some(parse_only_list(&text))
+    } else {
+        None
+    };
+
+    let producer = args
+        .producer
+        .unwrap_or_else(|| format!("eb-stack/{}", env!("CARGO_PKG_VERSION")));
+    let mut inv = scan_modules_dirs(
+        &args.modules_dirs,
+        &ScanOptions {
+            target: args.target,
+            shard: args.shard,
+            scope,
+            tree: args.tree,
+            generated_at: args.generated_at,
+            producer,
+            only_filter,
+        },
+    )?;
+
+    let signed = if let Some(key_path) = &args.key {
+        let signing_key = read_inventory_signing_key(key_path, Some(&args.out_dir))?;
+        sign_inventory(&mut inv, &signing_key)?;
+        true
+    } else {
+        false
+    };
+
+    let written = write_shard_inventory(&args.out_dir, &inv)?;
+    if args.json {
+        let summary = serde_json::json!({
+            "schema": where_inventory::SCHEMA_VERSION,
+            "path": written.display().to_string(),
+            "target": inv.target,
+            "shard": inv.shard,
+            "scope": inv.scope.as_str(),
+            "modules": inv.modules.len(),
+            "aliases": inv.aliases.len(),
+            "signed": signed,
+            "generated_at": inv.generated_at,
+        });
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        println!(
+            "wrote {} (target={} shard={} scope={} modules={} aliases={} signed={})",
+            written.display(),
+            inv.target,
+            inv.shard,
+            inv.scope.as_str(),
+            inv.modules.len(),
+            inv.aliases.len(),
+            signed
+        );
+    }
+    Ok(())
+}
+
+fn run_where(args: WhereArgs) -> Result<()> {
+    use eb_stack::where_inventory::{
+        INVENTORY_DIR_ENV, INVENTORY_PUBKEY_ENV, LoadOptions, QueryOptions, find_eb_where_bin,
+        format_query_human, format_query_tsv, load_inventory_dir, load_targets_map, query_where,
+        resolve_public_key, run_zig_eb_where, summarize_targets,
+    };
+    use std::ffi::OsString;
+
+    let inventory_dir = args
+        .inventory_dir
+        .or_else(|| {
+            std::env::var_os(INVENTORY_DIR_ENV)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .ok_or_else(|| {
+            usage("missing --inventory-dir (or set EB_STACK_INVENTORY_DIR)")
+        })?;
+
+    let public_key = args.public_key.or_else(|| {
+        std::env::var_os(INVENTORY_PUBKEY_ENV)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    });
+
+    if !args.verify && !args.list_targets && args.query.is_none() {
+        return Err(usage(
+            "missing module query (pass MODULE[/VERSION], --targets, or --verify)",
+        ));
+    }
+
+    if !args.no_zig {
+        if let Some(bin) = find_eb_where_bin() {
+            let mut zargs: Vec<OsString> = Vec::new();
+            if args.verify {
+                zargs.push(OsString::from("verify"));
+            } else if args.list_targets {
+                zargs.push(OsString::from("targets"));
+            } else {
+                zargs.push(OsString::from("query"));
+                if let Some(q) = &args.query {
+                    zargs.push(OsString::from(q));
+                }
+            }
+            zargs.push(OsString::from("--inventory-dir"));
+            zargs.push(inventory_dir.as_os_str().to_os_string());
+            if let Some(pk) = &public_key {
+                zargs.push(OsString::from("--public-key"));
+                zargs.push(pk.as_os_str().to_os_string());
+            }
+            if args.require_signature {
+                zargs.push(OsString::from("--require-signature"));
+            }
+            for t in &args.targets_filter {
+                zargs.push(OsString::from("--target"));
+                zargs.push(OsString::from(t));
+            }
+            if let Some(tm) = &args.targets_map {
+                zargs.push(OsString::from("--targets-map"));
+                zargs.push(tm.as_os_str().to_os_string());
+            }
+            if args.exact {
+                zargs.push(OsString::from("--exact"));
+            }
+            if args.contains {
+                zargs.push(OsString::from("--contains"));
+            }
+            if args.verbose {
+                zargs.push(OsString::from("--verbose"));
+            }
+            if let Some(h) = args.max_age_hours {
+                zargs.push(OsString::from("--max-age-hours"));
+                zargs.push(OsString::from(h.to_string()));
+            }
+            if args.json {
+                zargs.push(OsString::from("--json"));
+            }
+            if args.tsv {
+                zargs.push(OsString::from("--tsv"));
+            }
+            let (code, stdout, stderr) = run_zig_eb_where(&bin, &zargs)?;
+            print!("{stdout}");
+            eprint!("{stderr}");
+            if code == 0 {
+                return Ok(());
+            }
+            std::process::exit(code);
+        }
+    }
+
+    let trusted_key = resolve_public_key(public_key.as_deref())?;
+
+    let shards = load_inventory_dir(
+        &inventory_dir,
+        &LoadOptions {
+            trusted_key,
+            require_signature: args.require_signature,
+            targets_filter: args.targets_filter.clone(),
+        },
+    )?;
+
+    if args.verify {
+        let total_modules: usize = shards.iter().map(|s| s.modules.len()).sum();
+        let signed_shards = shards.iter().filter(|s| s.signature.is_some()).count();
+        if args.json {
+            let doc = serde_json::json!({
+                "ok": true,
+                "shards": shards.len(),
+                "signed_shards": signed_shards,
+                "total_modules": total_modules,
+            });
+            println!("{}", serde_json::to_string_pretty(&doc)?);
+        } else {
+            println!(
+                "ok: verified {} shard(s) ({} signed, {} module records)",
+                shards.len(),
+                signed_shards,
+                total_modules
+            );
+        }
+        return Ok(());
+    }
+
+    let tmap = load_targets_map(args.targets_map.as_deref(), &inventory_dir)?;
+
+    if args.list_targets {
+        let summaries = summarize_targets(&shards, &tmap);
+        if args.json {
+            let doc = serde_json::json!({ "targets": summaries });
+            println!("{}", serde_json::to_string_pretty(&doc)?);
+        } else {
+            for s in &summaries {
+                print!(
+                    "{}  scope={} shards={} modules={} newest={}",
+                    s.target,
+                    s.scope.as_str(),
+                    s.shards,
+                    s.modules,
+                    s.newest
+                );
+                if let Some(info) = tmap.iter().find(|t| t.name == s.target) {
+                    if !info.label.is_empty() {
+                        print!("  label=\"{}\"", info.label);
+                    }
+                    if !info.partitions.is_empty() {
+                        print!("  partitions=[{}]", info.partitions.join(","));
+                    }
+                }
+                println!();
+            }
+        }
+        return Ok(());
+    }
+
+    let query = args.query.unwrap_or_default();
+    let result = query_where(
+        &inventory_dir,
+        &shards,
+        &tmap,
+        &query,
+        QueryOptions {
+            exact: args.exact,
+            contains: args.contains,
+        },
+        args.max_age_hours,
+    );
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else if args.tsv {
+        print!("{}", format_query_tsv(&result));
+    } else {
+        print!("{}", format_query_human(&result, &tmap, args.verbose));
+    }
+
+    if result.matches.is_empty() {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 fn run_target(command: TargetCommand) -> Result<()> {

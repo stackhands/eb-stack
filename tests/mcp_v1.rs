@@ -286,6 +286,8 @@ fn mcp_catalog_matches_the_version_one_workflows() {
         "eb_stack_bot_classify",
         "eb_stack_sections",
         "eb_stack_from_commit",
+        "eb_stack_inventory",
+        "eb_where",
         "eb_component_reach",
         "eb_target_list",
         "eb_target_doctor",
@@ -315,7 +317,7 @@ fn mcp_catalog_matches_the_version_one_workflows() {
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 69, "unexpected MCP tools: {names:?}");
+    assert_eq!(names.len(), 71, "unexpected MCP tools: {names:?}");
 
     let inspect = response["result"]["tools"]
         .as_array()
@@ -3149,6 +3151,8 @@ fn mcp_schemas_cover_cli_flags() {
         ("eb_rebuild_set", "rebuild-set"),
         ("eb_component_reach", "component-reach"),
         ("eb_easyblock_reach", "easyblock-reach"),
+        ("eb_where", "where"),
+        ("eb_stack_inventory", "stack inventory"),
     ];
     // These tools edit files or run EasyBuild. They are not a CLI subcommand,
     // so they have no `--help` flag list to mirror. A tool in neither list
@@ -4568,6 +4572,8 @@ fn every_cli_subcommand_has_an_mcp_tool() {
         ("eb_rebuild_set", &["rebuild-set"]),
         ("eb_component_reach", &["component-reach"]),
         ("eb_easyblock_reach", &["easyblock-reach"]),
+        ("eb_where", &["where"]),
+        ("eb_stack_inventory", &["stack", "inventory"]),
     ];
     let listed = handle_message(&json!({
         "jsonrpc": "2.0",

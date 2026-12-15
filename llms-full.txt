@@ -3934,6 +3934,125 @@ whose module no closure row has adds a note saying so, and no row changes.
 A file that is not that document, or whose `schema_version` is not `1`, is
 refused with its name and exit status 2.
 
+# Answer where a module is installed across node types
+
+When each node architecture mounts its own software tree (for example
+login nodes mount `x86_64-zen2` while compute or GPU partitions mount
+`x86_64-zen4` or `x86_64-gpu`), `module avail` on a login node only sees
+the login node's own mount. `eb-stack where` solves this without SSHing to
+compute nodes or mounting every target tree on every login node:
+
+1. Each build shard writes a canonical, world-readable (`0644`),
+   Ed25519-signed shard inventory into a shared `noarch` directory
+   (`<inventory-dir>/shards/<target>/<shard>.json`).
+2. From any login node, `eb-stack where MODULE[/VERSION]` verifies the
+   Ed25519 signatures, merges shards per target (newest `generated_at`
+   wins), expands `noarch` shards across every known target, and prints
+   which targets have (`present:`) and lack (`missing:`) each match.
+
+When the static Zig companion binary `eb-where` (from `zig-common`) is on
+`PATH` or pointed to by `EB_WHERE_BIN`, both `eb-stack stack inventory`
+and `eb-stack where` accelerate automatically through it; otherwise they
+fall back transparently to the byte-compatible pure-Rust engine. Pass
+`--no-zig` to force the pure-Rust path explicitly.
+
+# Generate an Ed25519 signing key pair
+
+Any RFC 8410 PKCS#8 private key and SPKI public key (the same format
+`eb-stack ledger` uses) works, as does a raw 64-hex seed/public key:
+
+```bash
+openssl genpkey -algorithm ED25519 -out /etc/eb-stack/inventory.pem
+chmod 600 /etc/eb-stack/inventory.pem
+openssl pkey -in /etc/eb-stack/inventory.pem -pubout -out /sw/noarch/inventory/inventory.pub.pem
+chmod 644 /sw/noarch/inventory/inventory.pub.pem
+```
+
+Keep the private key outside `--out-dir`: both `eb-where emit` and
+`eb-stack stack inventory` refuse a signing key that resolves inside the
+shared inventory directory.
+
+# Emit signed shard inventories from build nodes
+
+Run `eb-stack stack inventory` (or `eb-where emit` directly) at the end of
+each build shard:
+
+```bash
+eb-stack stack inventory \
+  --target x86_64-zen4 \
+  --shard shard-01 \
+  --modules-dir /sw/arch/x86_64-zen4/modules/all \
+  --out-dir /sw/noarch/inventory \
+  --key /etc/eb-stack/inventory.pem
+
+eb-stack stack inventory \
+  --target noarch \
+  --shard full \
+  --modules-dir /sw/noarch/modules/all \
+  --out-dir /sw/noarch/inventory \
+  --key /etc/eb-stack/inventory.pem
+```
+
+Each shard write uses atomic temp-file creation, explicit `fchmod(0644)`
+(independent of a restrictive build-account umask), `fsync`, and
+`renameat` so concurrent readers on login nodes never see a half-written
+file.
+
+In `eb-pipeline`, enable the built-in post-build hook in your site file:
+
+```toml
+[inventory]
+enabled = true
+out_dir = "/sw/noarch/inventory"
+key = "/etc/eb-stack/inventory.pem"
+```
+
+# Optional target metadata (`targets.toml`)
+
+Place an optional `targets.toml` inside `<inventory-dir>` (or pass
+`--targets-map FILE`) to attach human labels and Slurm partition names to
+each target:
+
+```toml
+[targets."x86_64-zen2"]
+label = "AMD Zen2 CPU"
+partitions = ["thin", "rome"]
+
+[targets."x86_64-zen4"]
+label = "AMD Zen4 CPU"
+partitions = ["genoa"]
+
+[targets."x86_64-gpu"]
+label = "NVIDIA GPU"
+partitions = ["gpu_h100"]
+```
+
+# Query and verify from any login node
+
+Set site defaults in the login profile (`EB_STACK_INVENTORY_DIR` and
+`EB_STACK_INVENTORY_PUBKEY`) or pass flags explicitly:
+
+```bash
+export EB_STACK_INVENTORY_DIR=/sw/noarch/inventory
+export EB_STACK_INVENTORY_PUBKEY=/sw/noarch/inventory/inventory.pub.pem
+
+# Query a module across all node types (exits 1 if no matches)
+eb-stack where dask
+
+# Query a specific version or .modulerc.lua alias
+eb-stack where Java/21
+
+# Machine-readable JSON or TSV, with cryptographic verification enforced
+eb-stack where 'GROMACS/*' --require-signature --json
+eb-stack where dask --tsv --max-age-hours 168
+
+# List known targets, shard counts, and freshness
+eb-stack where --targets
+
+# Verify every shard file's canonical SHA-256 digest and Ed25519 signature
+eb-stack where --verify --require-signature
+```
+
 # Find from-commit pins an EasyBuild release already contains
 
 An easystack can select an easyconfig from a specific
@@ -9278,7 +9397,7 @@ table. `reverse=0` again, for the same reason as the CMakeMake run.
 
 # The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 69 tools. `tools/list` prints
+The Model Context Protocol (MCP) catalog has 71 tools. `tools/list` prints
 their names:
 
 ```bash
@@ -9332,6 +9451,8 @@ eb_stack_oom
 eb_stack_bot_classify
 eb_stack_sections
 eb_stack_from_commit
+eb_stack_inventory
+eb_where
 eb_component_reach
 eb_target_list
 eb_target_doctor
@@ -9359,7 +9480,7 @@ eb_ledger_ingest_closure
 eb_ledger_move
 ```
 
-That is 69 tools.
+That is 71 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 `eb_stack_sbom` reads the Cbc lock. The server writes only inside its
@@ -9568,6 +9689,8 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `pr-overlap` | Close open pull-request easystack additions against an installed stack and report shared builds |
 | `rebuild-set` | Classify the installed reverse dependents of easyconfigs patched in place |
 | `component-reach` | List who carries a component in one generation and close their rebuild set |
+| `where` | Answer which node types/targets have a module installed by reading signed shard inventories |
+| `stack inventory` | Scan an Lmod `modules/all` tree for one build shard and write a signed `0644` shard inventory |
 | `target list` / `target doctor` | Resolve layered target configuration and probe it |
 | `campaign run` / `campaign status` | Execute or inspect a persisted build campaign |
 | `campaign finding claim` | Claim an open finding for one worker |
@@ -12157,7 +12280,8 @@ plus sandboxed recipe and easyblock tools:
   `eb_stack_admit`, `eb_stack_arch`, `eb_stack_files`,
   `eb_stack_generation`, `eb_stack_cuda_cc`, `eb_stack_known_failures`,
   `eb_stack_oom`, `eb_stack_bot_classify`, `eb_stack_sections`,
-  `eb_stack_from_commit`;
+  `eb_stack_from_commit`, `eb_stack_inventory`;
+- `eb_where` (query signed shard inventories across node types from any login node);
 - `eb_target_list`, `eb_target_doctor`;
 - `eb_campaign_run`, `eb_campaign_status`;
 - `eb_campaign_finding_claim`, `eb_campaign_finding_resolve`;
@@ -12587,7 +12711,7 @@ absolute path there.
 
 # Tools
 
-The catalog has 69 tools. `tools/list` returns one tool for each CLI
+The catalog has 71 tools. `tools/list` returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. `mcp` publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The `text` field
@@ -12654,6 +12778,8 @@ name in the schema `tools/list` returns. The
 | `pr-overlap` | `eb_pr_overlap` |
 | `rebuild-set` | `eb_rebuild_set` |
 | `component-reach` | `eb_component_reach` |
+| `where` | `eb_where` |
+| `stack inventory` | `eb_stack_inventory` |
 
 These tools edit files or run EasyBuild. They are not CLI commands.
 
@@ -12788,6 +12914,8 @@ element.
 | `eb_pr_overlap` | `pr`, `easyconfigs`, `commit_tree` (after `KEY=`), `installed`, `installed_modulerc`, `easyblocks`, `arch_installed` (after `KEY=`) | `out_dir` |
 | `eb_rebuild_set` | `changed` (when it names a file), `easystack`, `findings`, `reachability`, `easyconfigs`, `commit_tree` (after `KEY=`), `installed`, `installed_modulerc`, `easyblocks`, `prefix`, `bindings` | `out_dir` |
 | `eb_component_reach` | `easyconfigs`, `installed`, `easystack`, `compat_layer`, `bindings`, `osv_cache` | `out_dir` |
+| `eb_where` | `inventory_dir`, `public_key`, `targets_map` | - |
+| `eb_stack_inventory` | `modules_dir`, `only_list`, `key` | `out_dir` |
 | `eb_easyblock_reach` | `easyblocks`, `framework`, `easyconfigs`, `file`, `remote` (when it names a file), `repo`, `installed` | `out_dir`, `repo`, or the first `easyblocks` path, with `pr` |
 | `eb_repro_summary` | `scores`, `ratchet` | - |
 | `eb_ledger_append` | `record`, `expect_head`, `key` | `log`, `tiles`, `head_out` |

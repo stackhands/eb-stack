@@ -436,7 +436,9 @@ another one.
   `eb_stack_capacity`, `eb_stack_footprints`, `eb_stack_admit`,
   `eb_stack_arch`, `eb_stack_files`, `eb_stack_generation`,
   `eb_stack_cuda_cc`, `eb_stack_known_failures`, `eb_stack_oom`,
-  `eb_stack_bot_classify`, `eb_stack_sections`, `eb_stack_from_commit`;
+  `eb_stack_bot_classify`, `eb_stack_sections`, `eb_stack_from_commit`,
+  `eb_stack_inventory`;
+- `eb_where` (query signed shard inventories across node types from any login node);
 - `eb_component_reach` (same query as `component-reach`, including a purl or a CVE id);
 - `eb_target_list`, `eb_target_doctor`;
 - `eb_campaign_run`, `eb_campaign_status`;

@@ -1,0 +1,119 @@
+#+TITLE: Answer where a module is installed across node types
+#+OPTIONS: toc:nil
+
+When each node architecture mounts its own software tree (for example
+login nodes mount ~x86_64-zen2~ while compute or GPU partitions mount
+~x86_64-zen4~ or ~x86_64-gpu~), ~module avail~ on a login node only sees
+the login node's own mount. ~eb-stack where~ solves this without SSHing to
+compute nodes or mounting every target tree on every login node:
+
+1. Each build shard writes a canonical, world-readable (~0644~),
+   Ed25519-signed shard inventory into a shared ~noarch~ directory
+   (~<inventory-dir>/shards/<target>/<shard>.json~).
+2. From any login node, ~eb-stack where MODULE[/VERSION]~ verifies the
+   Ed25519 signatures, merges shards per target (newest ~generated_at~
+   wins), expands ~noarch~ shards across every known target, and prints
+   which targets have (~present:~) and lack (~missing:~) each match.
+
+When the static Zig companion binary ~eb-where~ (from ~zig-common~) is on
+~PATH~ or pointed to by ~EB_WHERE_BIN~, both ~eb-stack stack inventory~
+and ~eb-stack where~ accelerate automatically through it; otherwise they
+fall back transparently to the byte-compatible pure-Rust engine. Pass
+~--no-zig~ to force the pure-Rust path explicitly.
+
+* Generate an Ed25519 signing key pair
+
+Any RFC 8410 PKCS#8 private key and SPKI public key (the same format
+~eb-stack ledger~ uses) works, as does a raw 64-hex seed/public key:
+
+#+begin_src bash
+openssl genpkey -algorithm ED25519 -out /etc/eb-stack/inventory.pem
+chmod 600 /etc/eb-stack/inventory.pem
+openssl pkey -in /etc/eb-stack/inventory.pem -pubout -out /sw/noarch/inventory/inventory.pub.pem
+chmod 644 /sw/noarch/inventory/inventory.pub.pem
+#+end_src
+
+Keep the private key outside ~--out-dir~: both ~eb-where emit~ and
+~eb-stack stack inventory~ refuse a signing key that resolves inside the
+shared inventory directory.
+
+* Emit signed shard inventories from build nodes
+
+Run ~eb-stack stack inventory~ (or ~eb-where emit~ directly) at the end of
+each build shard:
+
+#+begin_src bash
+eb-stack stack inventory \
+  --target x86_64-zen4 \
+  --shard shard-01 \
+  --modules-dir /sw/arch/x86_64-zen4/modules/all \
+  --out-dir /sw/noarch/inventory \
+  --key /etc/eb-stack/inventory.pem
+
+eb-stack stack inventory \
+  --target noarch \
+  --shard full \
+  --modules-dir /sw/noarch/modules/all \
+  --out-dir /sw/noarch/inventory \
+  --key /etc/eb-stack/inventory.pem
+#+end_src
+
+Each shard write uses atomic temp-file creation, explicit ~fchmod(0644)~
+(independent of a restrictive build-account umask), ~fsync~, and
+~renameat~ so concurrent readers on login nodes never see a half-written
+file.
+
+In ~eb-pipeline~, enable the built-in post-build hook in your site file:
+
+#+begin_src toml
+[inventory]
+enabled = true
+out_dir = "/sw/noarch/inventory"
+key = "/etc/eb-stack/inventory.pem"
+#+end_src
+
+* Optional target metadata (~targets.toml~)
+
+Place an optional ~targets.toml~ inside ~<inventory-dir>~ (or pass
+~--targets-map FILE~) to attach human labels and Slurm partition names to
+each target:
+
+#+begin_src toml
+[targets."x86_64-zen2"]
+label = "AMD Zen2 CPU"
+partitions = ["thin", "rome"]
+
+[targets."x86_64-zen4"]
+label = "AMD Zen4 CPU"
+partitions = ["genoa"]
+
+[targets."x86_64-gpu"]
+label = "NVIDIA GPU"
+partitions = ["gpu_h100"]
+#+end_src
+
+* Query and verify from any login node
+
+Set site defaults in the login profile (~EB_STACK_INVENTORY_DIR~ and
+~EB_STACK_INVENTORY_PUBKEY~) or pass flags explicitly:
+
+#+begin_src bash
+export EB_STACK_INVENTORY_DIR=/sw/noarch/inventory
+export EB_STACK_INVENTORY_PUBKEY=/sw/noarch/inventory/inventory.pub.pem
+
+# Query a module across all node types (exits 1 if no matches)
+eb-stack where dask
+
+# Query a specific version or .modulerc.lua alias
+eb-stack where Java/21
+
+# Machine-readable JSON or TSV, with cryptographic verification enforced
+eb-stack where 'GROMACS/*' --require-signature --json
+eb-stack where dask --tsv --max-age-hours 168
+
+# List known targets, shard counts, and freshness
+eb-stack where --targets
+
+# Verify every shard file's canonical SHA-256 digest and Ed25519 signature
+eb-stack where --verify --require-signature
+#+end_src

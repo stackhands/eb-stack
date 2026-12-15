@@ -454,6 +454,23 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
         ],
     ),
     (
+        "eb_where",
+        &[
+            ("inventory_dir", R),
+            ("public_key", R),
+            ("targets_map", R),
+        ],
+    ),
+    (
+        "eb_stack_inventory",
+        &[
+            ("modules_dir", R),
+            ("only_list", R),
+            ("key", R),
+            ("out_dir", W),
+        ],
+    ),
+    (
         "eb_easyblock_reach",
         &[
             ("easyblocks", R),
@@ -1311,6 +1328,47 @@ fn tool_catalog() -> Vec<Value> {
             ],
         ),
         tool_with_optional(
+            "eb_stack_inventory",
+            "Scan installed Lmod modulefiles for one build shard and write a canonical, world-readable (0644), optionally Ed25519-signed shard inventory under `<out_dir>/shards/<target>/<shard>.json`, matching `eb-stack stack inventory` and the static Zig `eb-where emit` binary byte-for-byte.",
+            &[
+                ("target", "string"),
+                ("shard", "string"),
+                ("modules_dir", "array_min1"),
+                ("out_dir", "string"),
+            ],
+            &[
+                ("scope", "string"),
+                ("tree", "string"),
+                ("only_list", "string"),
+                ("key", "string"),
+                ("generated_at", "string"),
+                ("producer", "string"),
+                ("json", "boolean"),
+                ("no_zig", "boolean"),
+            ],
+        ),
+        tool_with_optional(
+            "eb_where",
+            "Answer which build targets and node types have a module installed by reading signed shard inventories from a shared world-readable inventory directory (`inventory_dir`), as `eb-stack where` does. Supports module queries (`MODULE` or `MODULE/VERSION`, `.modulerc.lua` aliases, glob wildcards, `noarch` expansion), target listing (`targets: true`), and cryptographic Ed25519 verification (`verify: true`).",
+            &[("inventory_dir", "string")],
+            &[
+                ("query", "string"),
+                ("public_key", "string"),
+                ("require_signature", "boolean"),
+                ("target", "array"),
+                ("targets_map", "string"),
+                ("exact", "boolean"),
+                ("contains", "boolean"),
+                ("verbose", "boolean"),
+                ("max_age_hours", "integer"),
+                ("verify", "boolean"),
+                ("targets", "boolean"),
+                ("json", "boolean"),
+                ("tsv", "boolean"),
+                ("no_zig", "boolean"),
+            ],
+        ),
+        tool_with_optional(
             "eb_component_reach",
             "List every easyconfig in one toolchain generation that carries a component, directly or as a bundle component, extension, Cargo crate, or Python wheel, and return the reverse-dependency closure. Pass component plus version, a purl, or a cve id resolved through OSV. easystack_url entries must be https. bindings are eb-local consumers --json files; each adds observed, action, and action_reason to the closure rows of its module, plus action_counts and observed_only. The result is the same document component-reach writes.",
             &[("generation", "string"), ("easyconfigs", "array_min1")],
@@ -1812,6 +1870,8 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_pr_overlap" => pr_overlap(arguments),
         "eb_rebuild_set" => rebuild_set_tool(arguments),
         "eb_component_reach" => component_reach_tool(arguments),
+        "eb_where" => where_tool(arguments),
+        "eb_stack_inventory" => stack_inventory_tool(arguments),
         "eb_easyblock_reach" => easyblock_reach_tool(arguments),
         "eb_repro_summary" => repro_summary_tool(arguments),
         "eb_ledger_append" => ledger_append_tool(arguments),
@@ -5272,6 +5332,139 @@ fn component_reach_tool(arguments: &Value) -> Result<Value, String> {
         object.insert("out".to_string(), json!(out));
     }
     Ok(body)
+}
+
+fn stack_inventory_tool(arguments: &Value) -> Result<Value, String> {
+    use crate::where_inventory::{
+        SCHEMA_VERSION, ScanOptions, Scope, parse_only_list, read_inventory_signing_key,
+        scan_modules_dirs, sign_inventory, write_shard_inventory,
+    };
+
+    let target = required_string(arguments, "target")?;
+    let shard = required_string(arguments, "shard")?;
+    let modules_dirs = path_array(arguments, "modules_dir")?;
+    let out_dir = required_path(arguments, "out_dir")?;
+    confine_write("out_dir", &out_dir)?;
+
+    let scope = match optional_string(arguments, "scope").as_deref() {
+        Some("arch") => Some(Scope::Arch),
+        Some("noarch") => Some(Scope::Noarch),
+        Some(other) => return Err(format!("scope expects `arch` or `noarch`, got {other:?}")),
+        None => None,
+    };
+
+    let only_filter = if let Some(path) = optional_path(arguments, "only_list") {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("read only_list {}: {e}", path.display()))?;
+        Some(parse_only_list(&text))
+    } else {
+        None
+    };
+
+    let producer = optional_string(arguments, "producer")
+        .unwrap_or_else(|| format!("eb-stack/{}", env!("CARGO_PKG_VERSION")));
+    let mut inv = scan_modules_dirs(
+        &modules_dirs,
+        &ScanOptions {
+            target,
+            shard,
+            scope,
+            tree: optional_string(arguments, "tree"),
+            generated_at: optional_string(arguments, "generated_at"),
+            producer,
+            only_filter,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    let signed = if let Some(key_path) = optional_path(arguments, "key") {
+        let sk = read_inventory_signing_key(&key_path, Some(&out_dir)).map_err(|e| e.to_string())?;
+        sign_inventory(&mut inv, &sk).map_err(|e| e.to_string())?;
+        true
+    } else {
+        false
+    };
+
+    let written = write_shard_inventory(&out_dir, &inv).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "schema": SCHEMA_VERSION,
+        "path": written.display().to_string(),
+        "target": inv.target,
+        "shard": inv.shard,
+        "scope": inv.scope.as_str(),
+        "modules": inv.modules.len(),
+        "aliases": inv.aliases.len(),
+        "signed": signed,
+        "generated_at": inv.generated_at,
+    }))
+}
+
+fn where_tool(arguments: &Value) -> Result<Value, String> {
+    use crate::where_inventory::{
+        LoadOptions, QueryOptions, format_query_human, format_query_tsv, load_inventory_dir,
+        load_targets_map, query_where, resolve_public_key, summarize_targets,
+    };
+
+    let inventory_dir = required_path(arguments, "inventory_dir")?;
+    let trusted_key =
+        resolve_public_key(optional_path(arguments, "public_key").as_deref())
+            .map_err(|e| e.to_string())?;
+    let targets_filter = string_array(arguments, "target")?;
+    let require_signature = optional_bool(arguments, "require_signature");
+    let shards = load_inventory_dir(
+        &inventory_dir,
+        &LoadOptions {
+            trusted_key,
+            require_signature,
+            targets_filter,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    if optional_bool(arguments, "verify") {
+        let total_modules: usize = shards.iter().map(|s| s.modules.len()).sum();
+        let signed_shards = shards.iter().filter(|s| s.signature.is_some()).count();
+        return Ok(json!({
+            "ok": true,
+            "shards": shards.len(),
+            "signed_shards": signed_shards,
+            "total_modules": total_modules,
+        }));
+    }
+
+    let targets_map_override = optional_path(arguments, "targets_map");
+    let tmap = load_targets_map(targets_map_override.as_deref(), &inventory_dir)
+        .map_err(|e| e.to_string())?;
+
+    if optional_bool(arguments, "targets") {
+        let summaries = summarize_targets(&shards, &tmap);
+        return Ok(json!({ "targets": summaries }));
+    }
+
+    let query = optional_string(arguments, "query")
+        .ok_or_else(|| "where requires `query`, `targets: true`, or `verify: true`".to_string())?;
+    let result = query_where(
+        &inventory_dir,
+        &shards,
+        &tmap,
+        &query,
+        QueryOptions {
+            exact: optional_bool(arguments, "exact"),
+            contains: optional_bool(arguments, "contains"),
+        },
+        optional_u64(arguments, "max_age_hours")?,
+    );
+    let verbose = optional_bool(arguments, "verbose");
+    let text = if optional_bool(arguments, "tsv") {
+        format_query_tsv(&result)
+    } else {
+        format_query_human(&result, &tmap, verbose)
+    };
+    let mut doc = serde_json::to_value(&result).map_err(|e| e.to_string())?;
+    if let Some(obj) = doc.as_object_mut() {
+        obj.insert("text".to_string(), json!(text));
+    }
+    Ok(doc)
 }
 
 fn easyblock_reach_tool(arguments: &Value) -> Result<Value, String> {

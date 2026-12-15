@@ -63,6 +63,8 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~pr-overlap~ | Close open pull-request easystack additions against an installed stack and report shared builds |
 | ~rebuild-set~ | Classify the installed reverse dependents of easyconfigs patched in place |
 | ~component-reach~ | List who carries a component in one generation and close their rebuild set |
+| ~where~ | Answer which node types/targets have a module installed by reading signed shard inventories |
+| ~stack inventory~ | Scan an Lmod ~modules/all~ tree for one build shard and write a signed ~0644~ shard inventory |
 | ~target list~ / ~target doctor~ | Resolve layered target configuration and probe it |
 | ~campaign run~ / ~campaign status~ | Execute or inspect a persisted build campaign |
 | ~campaign finding claim~ | Claim an open finding for one worker |
@@ -2653,7 +2655,8 @@ plus sandboxed recipe and easyblock tools:
   ~eb_stack_admit~, ~eb_stack_arch~, ~eb_stack_files~,
   ~eb_stack_generation~, ~eb_stack_cuda_cc~, ~eb_stack_known_failures~,
   ~eb_stack_oom~, ~eb_stack_bot_classify~, ~eb_stack_sections~,
-  ~eb_stack_from_commit~;
+  ~eb_stack_from_commit~, ~eb_stack_inventory~;
+- ~eb_where~ (query signed shard inventories across node types from any login node);
 - ~eb_target_list~, ~eb_target_doctor~;
 - ~eb_campaign_run~, ~eb_campaign_status~;
 - ~eb_campaign_finding_claim~, ~eb_campaign_finding_resolve~;

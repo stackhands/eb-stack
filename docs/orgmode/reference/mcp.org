@@ -92,7 +92,7 @@ absolute path there.
 
 * Tools
 
-The catalog has 69 tools. ~tools/list~ returns one tool for each CLI
+The catalog has 71 tools. ~tools/list~ returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. ~mcp~ publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The ~text~ field
@@ -159,6 +159,8 @@ name in the schema ~tools/list~ returns. The
 | ~pr-overlap~ | ~eb_pr_overlap~ |
 | ~rebuild-set~ | ~eb_rebuild_set~ |
 | ~component-reach~ | ~eb_component_reach~ |
+| ~where~ | ~eb_where~ |
+| ~stack inventory~ | ~eb_stack_inventory~ |
 
 These tools edit files or run EasyBuild. They are not CLI commands.
 
@@ -293,6 +295,8 @@ element.
 | ~eb_pr_overlap~ | ~pr~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~installed~, ~installed_modulerc~, ~easyblocks~, ~arch_installed~ (after ~KEY=~) | ~out_dir~ |
 | ~eb_rebuild_set~ | ~changed~ (when it names a file), ~easystack~, ~findings~, ~reachability~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~installed~, ~installed_modulerc~, ~easyblocks~, ~prefix~, ~bindings~ | ~out_dir~ |
 | ~eb_component_reach~ | ~easyconfigs~, ~installed~, ~easystack~, ~compat_layer~, ~bindings~, ~osv_cache~ | ~out_dir~ |
+| ~eb_where~ | ~inventory_dir~, ~public_key~, ~targets_map~ | - |
+| ~eb_stack_inventory~ | ~modules_dir~, ~only_list~, ~key~ | ~out_dir~ |
 | ~eb_easyblock_reach~ | ~easyblocks~, ~framework~, ~easyconfigs~, ~file~, ~remote~ (when it names a file), ~repo~, ~installed~ | ~out_dir~, ~repo~, or the first ~easyblocks~ path, with ~pr~ |
 | ~eb_repro_summary~ | ~scores~, ~ratchet~ | - |
 | ~eb_ledger_append~ | ~record~, ~expect_head~, ~key~ | ~log~, ~tiles~, ~head_out~ |

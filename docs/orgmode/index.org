@@ -136,6 +136,7 @@ These pages follow the four Diátaxis quadrants: tutorials for learning, how-to 
    howto/easyconfigs-pr-overlap
    howto/rebuild-set
    howto/component-reach
+   howto/where
    howto/from-commit-released
    howto/arch-unsupported
    howto/patch-presence
