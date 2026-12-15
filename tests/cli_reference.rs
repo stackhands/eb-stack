@@ -156,6 +156,7 @@ fn section_for(args: &[String]) -> &'static str {
         Some("component-reach") => "component-reach",
         Some("easyblock-reach") => "easyblock-reach",
         Some("mcp") => "MCP",
+        Some("where") => "where",
         Some(_) => "Command map",
     }
 }
