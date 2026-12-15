@@ -689,7 +689,8 @@ pub fn try_reflink(src: &std::fs::File, dst: &std::fs::File) -> io::Result<bool>
     {
         use std::os::fd::AsRawFd;
 
-        const FICLONE: libc::c_ulong = 0x4004_9409;
+        // `Ioctl` is `c_ulong` on glibc and `c_int` on musl; the request fits in 31 bits.
+        const FICLONE: libc::Ioctl = 0x4004_9409;
         // SAFETY: `FICLONE` takes `src_fd` as an integer argument on Linux.
         let rc = unsafe { libc::ioctl(dst.as_raw_fd(), FICLONE, src.as_raw_fd()) };
         if rc == 0 {
