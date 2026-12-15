@@ -302,6 +302,33 @@ fn verification_command_puts_the_installed_module_tree_first() {
         "/work/modules/all:/site/modules\n/work/modules/all:/site/extra\n"
     );
     assert_eq!(with(&[]), "/site/modules\n/site/extra\n");
+    // Local direct host target must prepend MODULEPATH/EESSI_EXTRA_MODULEPATH directly
+    // in env tokens without wrapping in `sh -c`.
+    let local = BuildTarget {
+        name: "local".into(),
+        transport: TargetTransport::Local,
+        executor: TargetExecutor::Direct,
+        runtime: TargetRuntime::Host,
+        easybuild: EasyBuildWorkload {
+            command: "eb".into(),
+            robot_paths: Vec::new(),
+            work_root: "/work".into(),
+            tmp_root: "/tmp".into(),
+            environment: [(
+                "EASYBUILD_INSTALLPATH".to_string(),
+                "/work/attempt-1".to_string(),
+            )]
+            .into_iter()
+            .collect(),
+        },
+    };
+    let direct_plan = local.verification_command("module", &["avail".into()]);
+    assert!(!direct_plan.args.iter().any(|a| a == "sh"), "{direct_plan:?}");
+    let tmp_ok = local.run_easybuild_tmpdir_preflight().expect("local preflight");
+    assert!(tmp_ok.status.success(), "{tmp_ok:?}");
+    let (arch, cpu_model) = local.probe_execution_fingerprint().expect("local fingerprint");
+    assert!(!arch.is_empty());
+    assert!(!cpu_model.is_empty());
 }
 
 #[test]

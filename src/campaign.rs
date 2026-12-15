@@ -547,7 +547,7 @@ fn run_campaign_checked(
     supersede_findings(&mut state, "stage", "");
 
     let tmpdir_check = run_target.easybuild_tmpdir_preflight_command();
-    let tmpdir_output = match tmpdir_check.execute() {
+    let tmpdir_output = match run_target.run_easybuild_tmpdir_preflight() {
         Ok(output) => output,
         Err(error) => {
             record_target_command_failure(
@@ -843,25 +843,12 @@ fn probe_execution_context(target: &BuildTarget) -> ExecutionContext {
         optarch,
         ..ExecutionContext::default()
     };
-    let command = target.execution_fingerprint_command();
-    let Ok(output) = command.execute() else {
-        return context;
-    };
-    if !output.status.success() {
-        return context;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    for line in text.lines() {
-        if let Some((name, value)) = line.split_once('=') {
-            let value = value.trim();
-            if value.is_empty() {
-                continue;
-            }
-            match name {
-                "arch" => context.arch = value.to_string(),
-                "cpu_model" => context.cpu_model = value.to_string(),
-                _ => {}
-            }
+    if let Some((arch, cpu_model)) = target.probe_execution_fingerprint() {
+        if !arch.is_empty() {
+            context.arch = arch;
+        }
+        if !cpu_model.is_empty() {
+            context.cpu_model = cpu_model;
         }
     }
     context

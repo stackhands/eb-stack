@@ -564,6 +564,19 @@ impl BuildTarget {
 
     /// The command that runs a verification program on the target.
     ///
+    /// True when commands execute directly on the local host without SSH,
+    /// Slurm, or container indirection.
+    pub fn is_local_direct_host(&self) -> bool {
+        matches!(
+            (&self.transport, &self.executor, &self.runtime),
+            (
+                TargetTransport::Local,
+                TargetExecutor::Direct,
+                TargetRuntime::Host
+            )
+        )
+    }
+
     /// Uses the same workload prefix as a build: `EASYBUILD_TMPDIR` and the
     /// target environment. Wrapper variables are scrubbed only when `program`
     /// is EasyBuild itself. With `EASYBUILD_INSTALLPATH` set, the module tree
@@ -574,13 +587,30 @@ impl BuildTarget {
             self.should_scrub_compiler_wrappers() && self.is_easybuild_program(program);
         let mut tokens = self.easybuild_workload_prefix(scrub_wrappers);
         if let Some(tree) = self.installed_module_tree() {
-            tokens.extend([
-                "sh".into(),
-                "-c".into(),
-                PREPEND_MODULE_TREE.into(),
-                "sh".into(),
-                tree,
-            ]);
+            if self.is_local_direct_host() {
+                for key in ["MODULEPATH", "EESSI_EXTRA_MODULEPATH"] {
+                    let current = self
+                        .easybuild
+                        .environment
+                        .get(key)
+                        .cloned()
+                        .or_else(|| std::env::var(key).ok())
+                        .filter(|v| !v.is_empty());
+                    let value = match current {
+                        Some(existing) => format!("{tree}:{existing}"),
+                        None => tree.clone(),
+                    };
+                    tokens.push(format!("{key}={value}"));
+                }
+            } else {
+                tokens.extend([
+                    "sh".into(),
+                    "-c".into(),
+                    PREPEND_MODULE_TREE.into(),
+                    "sh".into(),
+                    tree,
+                ]);
+            }
         }
         tokens.push(program.to_string());
         tokens.extend(args.iter().cloned());
@@ -663,6 +693,18 @@ fi
         )
     }
 
+    /// Execute the `EASYBUILD_TMPDIR` preflight check: directly via POSIX
+    /// `metadata` + `access(2)` + `statvfs(2)` on local host targets without
+    /// spawning `sh`/`df`/`awk`, falling back to the remote shell probe on
+    /// SSH/Slurm/container targets.
+    pub fn run_easybuild_tmpdir_preflight(&self) -> Result<std::process::Output, TargetError> {
+        #[cfg(unix)]
+        if self.is_local_direct_host() {
+            return Ok(local_tmpdir_preflight(&self.easybuild.tmp_root));
+        }
+        self.easybuild_tmpdir_preflight_command().execute()
+    }
+
     /// Probe the runtime architecture and CPU model on the target.
     pub fn execution_fingerprint_command(&self) -> CommandPlan {
         let script = r#"set -eu
@@ -677,6 +719,36 @@ printf 'arch=%s\ncpu_model=%s\n' "$arch" "$cpu_model"
             self.runtime_tokens(vec!["sh".into(), "-c".into(), script.into()]),
             true,
         )
+    }
+
+    /// Probe the runtime architecture and CPU model: directly via `uname(2)`
+    /// and `/proc/cpuinfo` on local host targets without spawning `sh`/`awk`,
+    /// falling back to the remote shell probe on SSH/Slurm/container targets.
+    pub fn probe_execution_fingerprint(&self) -> Option<(String, String)> {
+        #[cfg(unix)]
+        if self.is_local_direct_host() {
+            return Some(local_execution_fingerprint());
+        }
+        let output = self.execution_fingerprint_command().execute().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let mut arch = String::new();
+        let mut cpu_model = String::new();
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if let Some((name, value)) = line.split_once('=') {
+                let value = value.trim();
+                if value.is_empty() {
+                    continue;
+                }
+                match name {
+                    "arch" => arch = value.to_string(),
+                    "cpu_model" => cpu_model = value.to_string(),
+                    _ => {}
+                }
+            }
+        }
+        Some((arch, cpu_model))
     }
 
     fn easybuild_env_assignments(&self, scrub_wrappers: bool) -> Vec<String> {
@@ -1039,6 +1111,94 @@ fn is_compiler_wrapper_env(name: &str) -> bool {
 }
 
 /// Puts `$1` first on `MODULEPATH` and on `EESSI_EXTRA_MODULEPATH`, then
+#[cfg(unix)]
+fn synthetic_output(code: i32, stderr: String) -> std::process::Output {
+    use std::os::unix::process::ExitStatusExt;
+    std::process::Output {
+        status: std::process::ExitStatus::from_raw(code << 8),
+        stdout: Vec::new(),
+        stderr: stderr.into_bytes(),
+    }
+}
+
+#[cfg(unix)]
+fn local_tmpdir_preflight(tmp: &str) -> std::process::Output {
+    let path = Path::new(tmp);
+    if !path.is_dir() {
+        return synthetic_output(40, format!("EASYBUILD_TMPDIR '{tmp}' does not exist\n"));
+    }
+    let Ok(cpath) = std::ffi::CString::new(tmp) else {
+        return synthetic_output(40, format!("EASYBUILD_TMPDIR '{tmp}' contains NUL byte\n"));
+    };
+    // SAFETY: cpath is a valid NUL-terminated path string.
+    if unsafe { libc::access(cpath.as_ptr(), libc::W_OK) } != 0 {
+        return synthetic_output(41, format!("EASYBUILD_TMPDIR '{tmp}' is not writable\n"));
+    }
+    // Check Linux mount flags and filesystem locality (noexec, read-only, GVFS/CVMFS)
+    // directly via statfs(2) without spawning subprocesses.
+    if let Ok(prof) = crate::fs_probe::probe_path(path) {
+        if let Err((code, msg)) = prof.check_build_tmpdir(path) {
+            return synthetic_output(code, format!("{msg}\n"));
+        }
+    }
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: cpath and stat are valid pointers for statvfs(2).
+    if unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) } != 0 {
+        return synthetic_output(
+            42,
+            format!("EASYBUILD_TMPDIR '{tmp}' statvfs failed\n"),
+        );
+    }
+    let bytes_free = (stat.f_bavail as u128).saturating_mul(stat.f_frsize as u128);
+    let kb_free = bytes_free / 1024;
+    if kb_free == 0 {
+        return synthetic_output(
+            42,
+            format!("EASYBUILD_TMPDIR '{tmp}' has no free space (1K blocks: {kb_free})\n"),
+        );
+    }
+    // btrfs and ZFS have no inode table and report 0 total and 0 free.
+    if stat.f_files != 0 && stat.f_favail == 0 {
+        return synthetic_output(
+            43,
+            format!(
+                "EASYBUILD_TMPDIR '{tmp}' has no free inodes ({})\n",
+                stat.f_favail
+            ),
+        );
+    }
+    synthetic_output(0, String::new())
+}
+
+#[cfg(unix)]
+fn local_execution_fingerprint() -> (String, String) {
+    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
+    let arch = if unsafe { libc::uname(&mut uts) } == 0 {
+        // SAFETY: uts.machine is NUL-terminated by the kernel.
+        unsafe { std::ffi::CStr::from_ptr(uts.machine.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        "unknown".into()
+    };
+    let cpu_model = std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                if key.trim() == "model name" {
+                    let trimmed = value.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+                None
+            })
+        })
+        .unwrap_or_else(|| "unknown".into());
+    (arch, cpu_model)
+}
+
 /// execs the remaining arguments.
 ///
 /// It runs on the target, so both values extend the ones there. The EESSI
