@@ -452,6 +452,141 @@ pub fn plan_with(
     }
 }
 
+/// One topological wave of mutually independent lines inside a prelude or
+/// `cpu-prerequisites` unit.
+///
+/// Every two lines in the same wave have no dependency edge between them
+/// (direct or transitive), so a pipeline runner may execute the wave inside
+/// one shared scheduler allocation — sequentially or concurrently — without
+/// paying one queue wait per line.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Wave {
+    /// Zero-based wave number; all prerequisites of wave `k` appear in waves `< k`.
+    pub index: usize,
+    /// Zero-based indices into the unit's list file (`prelude.list` or
+    /// `cpu-prerequisites.list`), sorted in ascending list order.
+    pub line_indices: Vec<usize>,
+    /// Module names corresponding 1-to-1 with `line_indices`.
+    pub modules: Vec<String>,
+}
+
+/// Serialized wave entry in `plan.json` (carries wave `weight` alongside the
+/// wave's `index`, `line_indices`, and `modules`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct WeightedWave<'a> {
+    /// Zero-based wave number.
+    pub index: usize,
+    /// Zero-based indices into the unit's list file.
+    pub line_indices: &'a [usize],
+    /// Module names corresponding 1-to-1 with `line_indices`.
+    pub modules: &'a [String],
+    /// Sum of build weights across `modules`.
+    pub weight: u64,
+}
+
+/// Partition an ordered list of unit items (`items[i]` corresponds to line `i`
+/// in the unit's list file) into topological dependency waves.
+///
+/// `direct_deps` maps each module name to its direct prerequisite module names.
+/// Transitive dependencies through modules outside `items` are preserved so
+/// `B` is placed in a later wave than `A` whenever `B -> ... -> A`. Duplicate
+/// entries for the same module keep their original list order in separate
+/// waves. Any cycle falls back safely to single-item waves in list order.
+pub fn group_into_waves(
+    items: &[String],
+    direct_deps: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<Wave> {
+    let n = items.len();
+    if n == 0 {
+        return Vec::new();
+    }
+
+    // Map each item to the set of modules reachable from it in `direct_deps`.
+    let mut reachable_cache: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for item in items {
+        if reachable_cache.contains_key(item.as_str()) {
+            continue;
+        }
+        let mut visited: BTreeSet<&str> = BTreeSet::new();
+        let mut stack: Vec<&str> = Vec::new();
+        if let Some(deps) = direct_deps.get(item.as_str()) {
+            for d in deps {
+                stack.push(d.as_str());
+            }
+        }
+        while let Some(cur) = stack.pop() {
+            if !visited.insert(cur) {
+                continue;
+            }
+            if let Some(nexts) = direct_deps.get(cur) {
+                for d in nexts {
+                    if !visited.contains(d.as_str()) {
+                        stack.push(d.as_str());
+                    }
+                }
+            }
+        }
+        reachable_cache.insert(item.as_str(), visited);
+    }
+
+    // Build intra-unit DAG: edge `j -> i` means item `i` must come after item `j`.
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut in_degree: Vec<usize> = vec![0; n];
+    for i in 0..n {
+        let reach = &reachable_cache[items[i].as_str()];
+        for j in 0..n {
+            if i == j {
+                continue;
+            }
+            let same_module_earlier = items[i] == items[j] && j < i;
+            let depends_on_j = reach.contains(items[j].as_str());
+            if same_module_earlier || depends_on_j {
+                dependents[j].push(i);
+                in_degree[i] += 1;
+            }
+        }
+    }
+
+    let mut waves: Vec<Wave> = Vec::new();
+    let mut placed = vec![false; n];
+    let mut ready: Vec<usize> = (0..n).filter(|&i| in_degree[i] == 0).collect();
+
+    while !ready.is_empty() {
+        ready.sort_unstable();
+        let mut next_ready = Vec::new();
+        let mut wave_modules = Vec::with_capacity(ready.len());
+        for &i in &ready {
+            placed[i] = true;
+            wave_modules.push(items[i].clone());
+            for &dep_i in &dependents[i] {
+                in_degree[dep_i] -= 1;
+                if in_degree[dep_i] == 0 {
+                    next_ready.push(dep_i);
+                }
+            }
+        }
+        waves.push(Wave {
+            index: waves.len(),
+            line_indices: ready,
+            modules: wave_modules,
+        });
+        ready = next_ready;
+    }
+
+    // Cycle-safe fallback: any unplaced item gets its own wave in list order.
+    for (i, &was_placed) in placed.iter().enumerate() {
+        if !was_placed {
+            waves.push(Wave {
+                index: waves.len(),
+                line_indices: vec![i],
+                modules: vec![items[i].clone()],
+            });
+        }
+    }
+
+    waves
+}
+
 /// Merge dependency orders into one order every input agrees with: a module
 /// comes after each module that precedes it in any input. A module goes next
 /// when it heads the first input that still has modules and no input has it
@@ -710,5 +845,79 @@ mod tests {
         assert_eq!(w["B/1"], 3);
         assert!(parse_weights("A/1\tlong\n").is_err());
         assert!(parse_weights("A/1\n").is_err());
+    }
+
+    fn dep_map(edges: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
+        edges
+            .iter()
+            .map(|(k, vs)| {
+                (
+                    (*k).to_string(),
+                    vs.iter().map(|v| (*v).to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn waves_group_independent_items_and_preserve_transitive_order() {
+        // Independent items all land in wave 0.
+        let items: Vec<String> = ["A/1", "B/1", "C/1"].map(String::from).to_vec();
+        let waves = group_into_waves(&items, &BTreeMap::new());
+        assert_eq!(waves.len(), 1);
+        assert_eq!(waves[0].line_indices, vec![0, 1, 2]);
+        assert_eq!(waves[0].modules, items);
+
+        // Diamond A -> {B, C} -> D produces 3 waves: [A], [B, C], [D].
+        let diamond_items: Vec<String> = ["A/1", "B/1", "C/1", "D/1"].map(String::from).to_vec();
+        let deps = dep_map(&[
+            ("B/1", &["A/1"]),
+            ("C/1", &["A/1"]),
+            ("D/1", &["B/1", "C/1"]),
+        ]);
+        let waves = group_into_waves(&diamond_items, &deps);
+        assert_eq!(waves.len(), 3);
+        assert_eq!(waves[0].line_indices, vec![0]);
+        assert_eq!(waves[1].line_indices, vec![1, 2]);
+        assert_eq!(waves[2].line_indices, vec![3]);
+
+        // Indirect dependency A <- X <- B (X outside items) still separates A and B.
+        let indirect_items: Vec<String> = ["A/1", "B/1"].map(String::from).to_vec();
+        let indirect_deps = dep_map(&[("B/1", &["X/1"]), ("X/1", &["A/1"])]);
+        let waves = group_into_waves(&indirect_items, &indirect_deps);
+        assert_eq!(waves.len(), 2);
+        assert_eq!(waves[0].modules, vec!["A/1"]);
+        assert_eq!(waves[1].modules, vec!["B/1"]);
+
+        // Independent CPU root appended after a chain is pulled into wave 0.
+        let mixed: Vec<String> = ["DepA/1", "DepB/1", "RootX/1", "RootY/1", "RootZ/1"]
+            .map(String::from)
+            .to_vec();
+        let mixed_deps = dep_map(&[
+            ("DepB/1", &["DepA/1"]),
+            ("RootY/1", &["DepB/1"]),
+            ("RootZ/1", &["DepA/1"]),
+        ]);
+        let waves = group_into_waves(&mixed, &mixed_deps);
+        assert_eq!(waves.len(), 3);
+        assert_eq!(waves[0].line_indices, vec![0, 2]);
+        assert_eq!(waves[1].line_indices, vec![1, 4]);
+        assert_eq!(waves[2].line_indices, vec![3]);
+    }
+
+    #[test]
+    fn waves_separate_duplicate_modules_and_handle_cycles_safely() {
+        let dup: Vec<String> = ["A/1", "A/1"].map(String::from).to_vec();
+        let waves = group_into_waves(&dup, &BTreeMap::new());
+        assert_eq!(waves.len(), 2);
+        assert_eq!(waves[0].line_indices, vec![0]);
+        assert_eq!(waves[1].line_indices, vec![1]);
+
+        let cyclic: Vec<String> = ["A/1", "B/1"].map(String::from).to_vec();
+        let cyc_deps = dep_map(&[("A/1", &["B/1"]), ("B/1", &["A/1"])]);
+        let waves = group_into_waves(&cyclic, &cyc_deps);
+        assert_eq!(waves.len(), 2);
+        assert_eq!(waves[0].line_indices, vec![0]);
+        assert_eq!(waves[1].line_indices, vec![1]);
     }
 }

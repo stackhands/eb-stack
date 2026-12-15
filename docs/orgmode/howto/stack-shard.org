@@ -161,6 +161,14 @@ The shard files keep the CUDA roots verbatim. Without
 ~--lift-cpu-prerequisites~, CpuLib would stay in AccelApp's shard closure
 and fail EESSI's install-path check under ~/accel/~.
 
+Both ~prelude~ and ~cpu_prerequisites~ in ~plan.json~ also carry a ~waves~
+array partitioning each unit's list indices (~line_indices~) into
+topological dependency waves. Every two lines in the same wave are
+mutually independent (including transitive dependencies and toolchains),
+so a pipeline runner such as ~eb-pipeline~ can group independent lines
+into one shared scheduler allocation instead of submitting one job per
+line.
+
 * Resolve lines EasyBuild fetches from GitHub
 
 A line with ~--from-commit=SHA~ or ~--from-pr=N~ builds an easyconfig

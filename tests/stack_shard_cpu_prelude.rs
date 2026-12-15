@@ -674,3 +674,138 @@ fn lift_records_the_cpu_prerequisites_footprint() {
         .expect("the prelude keeps its footprint");
     assert!(prelude >= overhead, "{}", plan["prelude"]);
 }
+
+/// Independent CPU prerequisites and CPU-only roots are grouped into the same
+/// dependency wave in `plan.json`, while modules that depend on them (via
+/// `dependencies` or `toolchain`) land in later waves.
+#[test]
+fn waves_group_independent_cpu_prerequisites_and_separate_dependents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("tree");
+    base_tree(&root);
+    let ec = root.join("easyconfigs");
+    // Independent CPU root alongside CpuLib (both only need installed GCCcore).
+    write_ec(
+        &ec,
+        "c/CpuSolo/CpuSolo-1.0-GCCcore-15.2.0.eb",
+        "easyblock = 'ConfigureMake'\n\
+         name = 'CpuSolo'\n\
+         version = '1.0'\n\
+         homepage = 'https://example.org'\n\
+         description = 'independent CPU root'\n\
+         toolchain = {'name': 'GCCcore', 'version': '15.2.0'}\n\
+         source_urls = ['https://example.org/']\n\
+         sources = [SOURCE_TAR_GZ]\n\
+         checksums = ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']\n\
+         moduleclass = 'bio'\n",
+    );
+    // Dependent CPU root that requires CpuLib.
+    write_ec(
+        &ec,
+        "c/CpuApp/CpuApp-1.0-GCCcore-15.2.0.eb",
+        "easyblock = 'ConfigureMake'\n\
+         name = 'CpuApp'\n\
+         version = '1.0'\n\
+         homepage = 'https://example.org'\n\
+         description = 'CPU root depending on CpuLib'\n\
+         toolchain = {'name': 'GCCcore', 'version': '15.2.0'}\n\
+         dependencies = [('CpuLib', '1.0')]\n\
+         source_urls = ['https://example.org/']\n\
+         sources = [SOURCE_TAR_GZ]\n\
+         checksums = ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']\n\
+         moduleclass = 'bio'\n",
+    );
+    // Second independent CPU root that also depends on CpuLib (should share Wave 1 with CpuApp).
+    write_ec(
+        &ec,
+        "c/CpuTool/CpuTool-1.0-GCCcore-15.2.0.eb",
+        "easyblock = 'ConfigureMake'\n\
+         name = 'CpuTool'\n\
+         version = '1.0'\n\
+         homepage = 'https://example.org'\n\
+         description = 'second CPU root depending on CpuLib'\n\
+         toolchain = {'name': 'GCCcore', 'version': '15.2.0'}\n\
+         dependencies = [('CpuLib', '1.0')]\n\
+         source_urls = ['https://example.org/']\n\
+         sources = [SOURCE_TAR_GZ]\n\
+         checksums = ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']\n\
+         moduleclass = 'bio'\n",
+    );
+
+    let out = tmp.path().join("out-waves");
+    let run = run(
+        &root,
+        &out,
+        "AccelApp-1.0-GCCcore-15.2.0-CUDA-13.3.0.eb\n\
+         AccelPeer-1.0-GCCcore-15.2.0-CUDA-13.3.0.eb\n\
+         CpuSolo-1.0-GCCcore-15.2.0.eb\n\
+         CpuApp-1.0-GCCcore-15.2.0.eb\n\
+         CpuTool-1.0-GCCcore-15.2.0.eb\n",
+        &["--lift-cpu-prerequisites"],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let plan = plan_json(&out);
+    let cpu_list: Vec<String> = fs::read_to_string(out.join("cpu-prerequisites.list"))
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    assert_eq!(cpu_list.len(), 4, "{cpu_list:?}");
+
+    let waves = plan["cpu_prerequisites"]["waves"]
+        .as_array()
+        .expect("cpu_prerequisites.waves is an array");
+    assert_eq!(waves.len(), 2, "expected 2 waves: {waves:?}");
+
+    let wave0_mods: Vec<&str> = waves[0]["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let wave1_mods: Vec<&str> = waves[1]["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        wave0_mods.contains(&"CpuLib/1.0-GCCcore-15.2.0")
+            && wave0_mods.contains(&"CpuSolo/1.0-GCCcore-15.2.0"),
+        "independent CpuLib and CpuSolo must share wave 0: {wave0_mods:?}"
+    );
+    assert!(
+        wave1_mods.contains(&"CpuApp/1.0-GCCcore-15.2.0")
+            && wave1_mods.contains(&"CpuTool/1.0-GCCcore-15.2.0"),
+        "CpuApp and CpuTool (both depending only on CpuLib) must share wave 1: {wave1_mods:?}"
+    );
+
+    // Every line index in waves maps back 1-to-1 to cpu-prerequisites.list.
+    let mut seen_indices: Vec<usize> = waves
+        .iter()
+        .flat_map(|w| {
+            w["line_indices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap() as usize)
+        })
+        .collect();
+    seen_indices.sort_unstable();
+    assert_eq!(seen_indices, vec![0, 1, 2, 3]);
+
+    // Prelude also carries waves.
+    let prelude_waves = plan["prelude"]["waves"]
+        .as_array()
+        .expect("prelude.waves is an array");
+    assert_eq!(prelude_waves.len(), 1, "{prelude_waves:?}");
+    assert_eq!(
+        prelude_waves[0]["modules"],
+        serde_json::json!(["GpuLib/1.0-GCCcore-15.2.0-CUDA-13.3.0"])
+    );
+}

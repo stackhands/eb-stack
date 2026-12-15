@@ -1451,6 +1451,51 @@ pub fn module_name(key: &ModuleKey) -> String {
     )
 }
 
+/// Direct dependency adjacency (`dependent_module -> prereq_modules`) across
+/// `candidates`, following the same toolchain, runtime dependency, and build
+/// dependency resolution rules as [`closure_against_installed`].
+pub fn direct_dependencies(
+    candidates: &[Candidate],
+    choice: Choice,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut by_name: HashMap<&str, Vec<&Candidate>> = HashMap::new();
+    for candidate in candidates {
+        by_name
+            .entry(candidate.name.as_str())
+            .or_default()
+            .push(candidate);
+    }
+    let mut deps_map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for candidate in candidates {
+        let key = ModuleKey::of(candidate);
+        let name = module_name(&key);
+        let entry = deps_map.entry(name.clone()).or_default();
+        if !crate::hierarchy::is_system_toolchain(&candidate.toolchain) {
+            if let Some(tc) = candidates.iter().find(|c| {
+                c.name == candidate.toolchain.name && c.version == candidate.toolchain.version
+            }) {
+                let tc_name = module_name(&ModuleKey::of(tc));
+                if tc_name != name {
+                    entry.insert(tc_name);
+                }
+            }
+        }
+        for dep in candidate
+            .dependencies
+            .iter()
+            .chain(candidate.builddependencies.iter())
+        {
+            if let Some(picked) = resolve_dep(&by_name, candidate, dep, choice, candidates) {
+                let dep_name = module_name(&ModuleKey::of(picked));
+                if dep_name != name {
+                    entry.insert(dep_name);
+                }
+            }
+        }
+    }
+    deps_map
+}
+
 fn resolve_use<'a>(
     dependent: &Candidate,
     dep: &DepReq,

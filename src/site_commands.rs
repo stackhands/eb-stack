@@ -3621,8 +3621,14 @@ pub fn run_stack_shard_with_storage(
     // accelerator classification follows the effective robot / from-commit
     // recipe (including source pins), not the module-name spelling.
     let mut by_path: BTreeMap<String, Candidate> = BTreeMap::new();
+    let mut direct_deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for &u in &used {
-        for c in build_universe(u) {
+        let universe = build_universe(u);
+        for (dep_of, prereqs) in crate::build_order::direct_dependencies(&universe, Choice::Newest)
+        {
+            direct_deps.entry(dep_of).or_default().extend(prereqs);
+        }
+        for c in universe {
             by_path
                 .entry(c.easyconfig_path.clone())
                 .or_insert_with(|| c);
@@ -4215,6 +4221,21 @@ pub fn run_stack_shard_with_storage(
             })
             .collect()
     };
+    let prelude_waves = crate::shard::group_into_waves(&planned.prelude, &direct_deps);
+    fn weighted_waves<'a>(
+        waves: &'a [crate::shard::Wave],
+        weight: &dyn Fn(&str) -> u64,
+    ) -> Vec<crate::shard::WeightedWave<'a>> {
+        waves
+            .iter()
+            .map(|w| crate::shard::WeightedWave {
+                index: w.index,
+                line_indices: &w.line_indices,
+                modules: &w.modules,
+                weight: w.modules.iter().map(|m| weight(m)).sum::<u64>(),
+            })
+            .collect()
+    }
     let mut document = json!({
         "schema_version": 1,
         "generated_at": stamp,
@@ -4238,6 +4259,7 @@ pub fn run_stack_shard_with_storage(
             "inode_footprint": prelude_footprint["inodes"],
             "inode_peak_module": prelude_footprint["peak_module"],
             "modules": module_meta(&planned.prelude),
+            "waves": weighted_waves(&prelude_waves, &weight),
         },
         "shards": shard_json,
         "lines": line_json,
@@ -4261,6 +4283,13 @@ pub fn run_stack_shard_with_storage(
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        let cpu_wave_items: Vec<String> = planned
+            .cpu_prerequisites
+            .iter()
+            .cloned()
+            .chain(cpu_root_lines.iter().map(|&i| closures[i].root.clone()))
+            .collect();
+        let cpu_waves = crate::shard::group_into_waves(&cpu_wave_items, &direct_deps);
         let cpu_footprint = crate::inode_budget::shard_footprint(
             &cpu_modules,
             planned.cpu_prerequisites.len() + cpu_root_lines.len(),
@@ -4278,6 +4307,7 @@ pub fn run_stack_shard_with_storage(
             "inode_peak_module": cpu_footprint.peak_module,
             "modules": module_meta(&planned.cpu_prerequisites),
             "roots": cpu_root_json,
+            "waves": weighted_waves(&cpu_waves, &weight),
         });
     }
 

@@ -1358,7 +1358,7 @@ mod tests {
         let other = SigningKey::from_bytes(&[0x22u8; 32]);
 
         let mut inv = scan_modules_dirs(
-            &[mod_root.clone()],
+            std::slice::from_ref(&mod_root),
             &ScanOptions {
                 target: "x86_64-zen4".into(),
                 shard: "shard-01".into(),
