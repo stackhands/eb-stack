@@ -3,7 +3,7 @@
 use crate::package::{
     is_easyconfig_parameter_name, ConditionExpr, ConditionPredicate, DependencyIntent,
     DependencyRole, EasyblockArtifact, EasyconfigValue, OutputRequest, PackagePlan, PatchArtifact,
-    ProductProfile, VerificationCommand,
+    ProductProfile, SourceArtifact, VerificationCommand,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,6 +103,12 @@ pub struct BuildPatch {
     /// layer that sets this owns the complete list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub easyblocks: Option<Vec<EasyblockArtifact>>,
+    /// Source artifacts, in place of the ones the foreign recipe names. A
+    /// layer that sets this owns the complete list: a release the foreign
+    /// recipe does not carry, or an archive where it names a checkout. The
+    /// layer source_checksums, when given, still replace these positionally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<SourceArtifact>>,
     /// Raw easyconfig parameters written through verbatim. Keys are validated
     /// against the known EasyBuild parameter names.
     #[serde(default)]
@@ -578,6 +584,9 @@ pub fn apply_package_layers(
             }
             if let Some(easyblocks) = &build.easyblocks {
                 plan.build.easyblocks = easyblocks.clone();
+            }
+            if let Some(sources) = &build.sources {
+                plan.sources = sources.clone();
             }
             plan.build
                 .easyconfig_parameters

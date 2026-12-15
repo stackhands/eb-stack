@@ -289,6 +289,12 @@ plan. Planning fails when no included module defines the class the recipe
 resolves to: the class named by ~build.easyblock~, or the class EasyBuild
 derives from the software name when none is named.
 
+~build.sources~ names the source artifacts, each a ~url~ with its ~sha256~ or a
+~git~ remote with a ~tag~ or ~commit~, in place of the ones the foreign recipe
+names. A layer that sets it owns the complete list. It is the release spelling
+for a version the foreign recipe does not carry, or for an archive where the
+recipe names only a checkout, as Spack recipes that pin a git branch do.
+
 ~build.config_options~ replaces the recipe's ~configopts~; when the options
 do not fit one line they are written one per ~configopts +=~ line.
 ~build.extra_config_options~ keeps the recipe's own ~configopts~, whatever

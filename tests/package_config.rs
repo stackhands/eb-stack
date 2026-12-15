@@ -1310,3 +1310,40 @@ sha256 = "abcd"
         "{error}"
     );
 }
+
+#[test]
+fn package_config_sources_replace_the_foreign_checkout() {
+    // A Spack recipe that names only a git remote, while the release wanted
+    // is an archive the recipe does not carry: the layer owns the sources.
+    let config = PackageConfigLayer::from_toml_str(
+        r#"
+schema_version = 1
+
+[package]
+version = "9.14.0"
+
+[[build.sources]]
+url = "https://download.sourceforge.net/saga-gis/saga-9.14.0.tar.gz"
+sha256 = "8e444ef63c62c53e3a1dbf88d50a94aad606f6d1bfd6c7df1386e33ed230539c"
+"#,
+    )
+    .expect("package config");
+
+    let mut plan = qmcpack_plan();
+    plan.sources[0].url = None;
+    plan.sources[0].git = Some("git://git.code.sf.net/p/saga-gis/code".into());
+    apply_package_layers(&mut plan, &[config]).expect("apply package config");
+
+    assert_eq!(plan.sources.len(), 1);
+    let source = &plan.sources[0];
+    assert_eq!(
+        source.url.as_deref(),
+        Some("https://download.sourceforge.net/saga-gis/saga-9.14.0.tar.gz")
+    );
+    assert_eq!(
+        source.sha256.as_deref(),
+        Some("8e444ef63c62c53e3a1dbf88d50a94aad606f6d1bfd6c7df1386e33ed230539c")
+    );
+    assert!(source.git.is_none() && source.tag.is_none() && source.commit.is_none());
+    assert_eq!(source.condition, ConditionExpr::Always);
+}
