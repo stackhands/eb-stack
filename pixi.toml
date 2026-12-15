@@ -2,7 +2,7 @@
 channels = ["conda-forge"]
 name = "eb-stack"
 platforms = ["linux-64"]
-version = "0.17.0"
+version = "0.17.1"
 
 [dependencies]
 

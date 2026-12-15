@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.17.1 - 2026-12-15
+
+### Fixed
+
+- The musl release builds compile again: the `FICLONE` request code is typed as `libc::Ioctl`, which is `c_ulong` on glibc and `c_int` on musl, so 0.17.0 has no musl assets.
+
+
 ## 0.17.0 - 2026-12-15
 
 ### Added
