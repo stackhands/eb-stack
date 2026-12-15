@@ -1633,6 +1633,34 @@ one field per class. ~--json~ prints ~jobs~ and ~counts~. A directory
 argument is status 2; otherwise the command exits 0. See
 [[file:../howto/bot-classify.org][read an EESSI bot FAILURE]].
 
+** ~stack inventory~
+
+#+begin_src bash
+eb-stack stack inventory --target TARGET --shard SHARD \
+  --modules-dir DIR [--modules-dir DIR]... --out-dir DIR \
+  [--scope arch|noarch] [--tree PATH] [--only-list FILE] \
+  [--key KEY] [--generated-at RFC3339] [--producer NAME] [--json] [--no-zig]
+#+end_src
+
+Scans the installed Lmod modulefiles of one build shard and writes a signed,
+world-readable (~0644~) shard inventory to ~OUT/shards/TARGET/SHARD.json~,
+which ~eb-stack where~ reads.
+
+| Option | Meaning |
+|---+---|
+| ~--target TARGET~ | Hardware target name, or ~noarch~ |
+| ~--shard SHARD~ | Build shard identifier, such as ~shard-01~ or ~full~ |
+| ~--modules-dir DIR~ | An Lmod ~modules/all~ directory to scan; repeatable |
+| ~--out-dir DIR~ | The shared inventory root |
+| ~--scope arch~ or ~noarch~ | Overrides the scope; ~noarch~ when ~--target noarch~ |
+| ~--tree PATH~ | The software tree recorded in the metadata; the first ~--modules-dir~ when absent |
+| ~--only-list FILE~ | Newline-separated module names or ~MODULE/VERSION~ pairs to include |
+| ~--key KEY~ | Ed25519 signing key, PKCS#8 PEM or a 64-hex seed; refused inside ~--out-dir~ |
+| ~--generated-at RFC3339~ | Overrides the UTC timestamp |
+| ~--producer NAME~ | Producer string; ~eb-stack/VERSION~ when absent |
+| ~--json~ | Print a JSON summary |
+| ~--no-zig~ | Use the built-in Rust emitter even when the ~eb-where~ companion binary is on ~PATH~ or named by ~EB_WHERE_BIN~ |
+
 * ~pr-overlap~
 
 #+begin_src bash

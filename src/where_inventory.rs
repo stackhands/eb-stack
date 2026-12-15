@@ -91,9 +91,9 @@ pub struct ModuleRecord {
     pub digest: String,
     /// Modulefile flavor (`lua` or `tcl`).
     pub kind: ModuleKind,
-    /// Module name (directory under `modules/all`), e.g. `GROMACS`.
+    /// Module name (directory under `modules/all`), e.g. `HDF5`.
     pub module: String,
-    /// Path relative to the walked module root, e.g. `GROMACS/2026.4-foss-2026.1.lua`.
+    /// Path relative to the walked module root, e.g. `HDF5/1.14.6-gompi-2026.1.lua`.
     pub path: String,
     /// Module version string, e.g. `2026.4-foss-2026.1`.
     pub version: String,
