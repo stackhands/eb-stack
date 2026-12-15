@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.17.0 - 2026-12-15
+
+### Added
+
+- Add `fs_probe` for direct Linux `statfs(2)`/`statvfs(2)` + `/proc/self/mountinfo` FUSE filesystem profiling (CVMFS, GVFS, GPFS, Lustre, BeeGFS, CephFS, WekaFS, NFS, overlayfs, tmpfs, Btrfs/XFS), `getxattr(2)` CernVM-FS client telemetry, and `ioctl(FICLONE)` reflink helpers; wire `fs_probe::probe_path` into local `EASYBUILD_TMPDIR` preflight to reject read-only, `noexec`, and GVFS mounts without spawning subprocesses, and isolate `git_cmd` unit tests from host global `core.hooksPath`.
+- `stack shard` groups the prelude and the CPU prerequisites of a plan into topological waves: lines with no path between them share a wave, and a line that depends on another, through a toolchain or a module outside the unit as well, lands in a later wave. `plan.json` carries `waves` (`index`, `line_indices`, `modules`, `weight`) for both units, indexing the `*.list` and materialized `*.local.list` lines one to one, so a runner that ignores the key keeps its old behaviour. A cycle falls back to one line per wave.
+- Add `eb-stack where`, which answers in which shard and on which architecture a module is installed from signed per-shard module inventories, so a login node can find a module built for another node type without a job on that partition. The same query is offered over MCP.
+- A package layer can name the source artifacts in `[[build.sources]]` (`url` and `sha256`, or `git` with `tag` or `commit`), in place of the ones the foreign recipe names. The layer owns the complete list, as with `build.easyblocks`. It covers a release the foreign recipe does not carry and an archive where the recipe names only a checkout, such as Spack recipes that pin a git branch. `source_checksums` on a later layer still replace the checksums positionally.
+
+
 ## 0.16.0 - 2026-12-14
 
 ### Removed

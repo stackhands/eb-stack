@@ -1,1 +1,0 @@
-Add `eb-stack where`, which answers in which shard and on which architecture a module is installed from signed per-shard module inventories, so a login node can find a module built for another node type without a job on that partition. The same query is offered over MCP.
