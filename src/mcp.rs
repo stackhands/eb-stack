@@ -35,6 +35,7 @@ use crate::package_workflow::{
     inspect_new_package, plan_new_package_with, plan_package_bump_with, write_package_bundle,
     BumpPackageRequest, NewPackageRequest, PackageBundle, PackageEmitOptions,
 };
+use crate::recipe_review;
 use crate::target::{doctor_target, resolve_target_layers, BuildTarget, TargetConfigLayer};
 use crate::workspace_fs::{
     apply_suggestion_workspace, edit_workspace_checked, grep_workspace, list_workspace,
@@ -944,6 +945,12 @@ fn tool_catalog() -> Vec<Value> {
             &[("base", "string"), ("review_lines", "array_int"), ("review_lines_by_recipe", "object_int_arrays"), ("review_scope", "string"), ("rebaseline", "boolean"), ("review_items", "array_review_items"), ("no_change_needed", "array")],
         ),
         tool_with_optional(
+            "eb_recipe_review",
+            "Show an easyconfig the way a maintainer's eb --review-pr does, before the pull request is opened. The framework selects the easyconfigs already in the repository for the same software (find_related_easyconfigs order: exact, major.minor, major, then any software version; within each, same versionsuffix and toolchain, then toolchain name, then no requirement) and diffs the file against them. This returns the unified diff against the closest sibling, the others it considered, and every differing line classed as expected (version, versionsuffix, toolchain version, checksums, source URLs embedding the version, dependency version bumps), structural (a parameter or dependency added or removed, changed configopts) or gratuitous (parameter order, whitespace or quoting, reworded description or homepage, comment-only changes). gratuitous lists each difference with the sibling's form to copy; minimal is true when none remain. No sibling is the normal result for a new package. Same result as `recipe review --json`; eb is not run. Pass easyconfigs_repo (a checkout) and/or easyconfigs (robot directories).",
+            &[("recipes", "array")],
+            &[("easyconfigs_repo", "string"), ("easyconfigs", "array")],
+        ),
+        tool_with_optional(
             "eb_dep_versions",
             "List the versions of a dependency that have an easyconfig in a local easyconfigs tree, for a toolchain (for example GCCcore-13.3.0, or system) and for other toolchains. easyconfigs are robot directories or .eb files to search (default: the workspace root). Use it instead of guessing a dependency version; if the tree has no easyconfig of it, the result says so, and the version should not be invented.",
             &[("name", "string")],
@@ -1829,6 +1836,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_recipe_hierarchy" => recipe_hierarchy_tool(arguments),
         "eb_dep_versions" => dep_versions_tool(arguments),
         "eb_recipe_lint" => recipe_lint(arguments),
+        "eb_recipe_review" => recipe_review_tool(arguments),
         "eb_recipe_format" => recipe_format(arguments),
         "eb_module_lint" => module_lint(arguments),
         "eb_easyblock_dry_run" => easyblock_dry_run(arguments),
@@ -3382,6 +3390,23 @@ fn build_test(arguments: &Value) -> Result<Value, String> {
         "summary": summary,
         "claims": {"builds": true, "tests_ran": test_ran},
     }))
+}
+
+fn recipe_review_tool(arguments: &Value) -> Result<Value, String> {
+    let recipes = recipe_paths(arguments)?;
+    let repo = optional_path(arguments, "easyconfigs_repo");
+    let robot = optional_paths(arguments, "easyconfigs")?;
+    if repo.is_none() && robot.is_empty() {
+        return Err(
+            "pass easyconfigs_repo or easyconfigs: the tree to search for related easyconfigs"
+                .into(),
+        );
+    }
+    let roots = recipe_review::easyconfig_roots(repo.as_deref(), &robot)
+        .map_err(|error| error.to_string())?;
+    let report =
+        recipe_review::review_recipes(&recipes, &roots).map_err(|error| format!("{error:#}"))?;
+    serde_json::to_value(report).map_err(|error| error.to_string())
 }
 
 fn recipe_lint(arguments: &Value) -> Result<Value, String> {

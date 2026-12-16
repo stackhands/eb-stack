@@ -1,0 +1,216 @@
+#+TITLE: See your easyconfig as a reviewer will
+#+OPTIONS: toc:t num:nil
+
+Maintainers review an easyconfig pull request with ~eb --review-pr N~. That
+command prints no patch. For each easyconfig in the pull request it finds the
+easyconfigs already in the repository for the same software and prints a
+multi-way diff against them. A new easyconfig that differs from its closest
+sibling in more than the version, the checksums and the dependency versions
+reads as a large change, and a large change draws review comments.
+
+~eb-stack recipe review~ prints that comparison before the pull request is
+opened, and sorts every differing line so the lines a reviewer will question
+stand out. It needs a checkout of easybuild-easyconfigs and does not run ~eb~.
+
+* Review one easyconfig
+
+Update the checkout on ~develop~, the branch maintainers review against, and
+name it with ~--easyconfigs-repo~. The output in this page came from
+easybuild-easyconfigs at commit ~ca06dd324abe~. The example easyconfig builds
+GSL, a numerical library for C and C++.
+
+#+begin_src bash
+git -C "$EB_EASYCONFIGS" switch develop
+git -C "$EB_EASYCONFIGS" pull --ff-only
+cd "$EB_EASYCONFIGS"
+eb-stack recipe review easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb --easyconfigs-repo .
+#+end_src
+
+The easyconfig above is already in the tree, so the command leaves it out of
+its own candidates, as it would be absent from ~develop~ before the pull
+request merges. The output:
+
+#+begin_example
+== easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb (GSL 2.8, toolchain GCC/15.2.0)
+closest: easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.3.0.eb (exact version; same versionsuffix and toolchain name)
+also matched (2):
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.2.0.eb
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-13.3.0.eb
+
+--- easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.3.0.eb
++++ easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb
+@@ -8,7 +8,7 @@
+  The library provides a wide range of mathematical routines such as random number generators, special functions
+  and least-squares fitting."""
+ 
+-toolchain = {'name': 'GCC', 'version': '14.3.0'}
++toolchain = {'name': 'GCC', 'version': '15.2.0'}
+ toolchainopts = {'unroll': True, 'pic': True}
+ 
+ source_urls = [GNU_SOURCE]
+@@ -16,9 +16,9 @@
+ checksums = ['6a99eeed15632c6354895b1dd542ed5a855c0f15d9ad1326c6fe2b2c9e423190']
+ 
+ sanity_check_paths = {
+-    'files': ['bin/%s' % x for x in ['gsl-config', 'gsl-histogram', 'gsl-randist']] +
++    'files': [f'bin/{x}' for x in ['gsl-config', 'gsl-histogram', 'gsl-randist']] +
+              ['include/gsl/gsl_types.h'] +
+-             ['lib/lib%s.%s' % (x, SHLIB_EXT) for x in ['gsl', 'gslcblas']],
++             [f'lib/lib{x}.{SHLIB_EXT}' for x in ['gsl', 'gslcblas']],
+     'dirs': [],
+ }
+ 
+
+summary: 6 differing lines: 2 expected, 4 structural, 0 gratuitous
+structural:
+  sibling line 19: changed sanity_check_paths
+  recipe line 19: changed sanity_check_paths
+  sibling line 21: changed sanity_check_paths
+  recipe line 21: changed sanity_check_paths
+no gratuitous differences
+#+end_example
+
+Read it from the top.
+
+- *closest* is the file the diff runs against. The text in parentheses names
+  the software-version pattern and the criterion that selected it. Here the
+  version matches exactly and the toolchain name matches (the toolchain version
+  does not), which is criterion ii of six.
+- *also matched* lists the other files the same pattern selected. A reviewer
+  sees a diff against each of them, so a recipe that follows the closest file
+  and breaks with the others still draws comments.
+- The diff runs from the sibling (~---~) to the easyconfig (~+++~).
+- *summary* counts the differing lines, a ~-~ line and a ~+~ line each counting
+  once. The toolchain line is *expected*: moving to a newer toolchain changes
+  it. The four ~sanity_check_paths~ lines are *structural*: the easyconfig
+  moved from ~%~ formatting to f-strings, a change in what the recipe says, so
+  a reviewer will ask why. Put the reason in the pull request description.
+- No line is *gratuitous*, so ~--strict~ exits with status 0.
+
+* Remove the differences a reviewer rejects
+
+The second example is a new easyconfig for a toolchain generation the tree does
+not have yet. It starts as a copy of the easyconfig above with the toolchain
+version changed, then three edits a contributor makes by habit: ~toolchainopts~
+moved below ~sources~, a comment added above ~checksums~, and ~moduleclass~
+quoted with double quotes.
+
+#+begin_src bash
+eb-stack recipe review pr/GSL-2.8-GCC-16.1.0.eb --easyconfigs-repo .
+#+end_src
+
+#+begin_example
+== pr/GSL-2.8-GCC-16.1.0.eb (GSL 2.8, toolchain GCC/16.1.0)
+closest: easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb (exact version; same versionsuffix and toolchain name)
+also matched (3):
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.3.0.eb
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-14.2.0.eb
+  easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-13.3.0.eb
+
+--- easybuild/easyconfigs/g/GSL/GSL-2.8-GCC-15.2.0.eb
++++ pr/GSL-2.8-GCC-16.1.0.eb
+@@ -8,11 +8,12 @@
+  The library provides a wide range of mathematical routines such as random number generators, special functions
+  and least-squares fitting."""
+ 
+-toolchain = {'name': 'GCC', 'version': '15.2.0'}
+-toolchainopts = {'unroll': True, 'pic': True}
++toolchain = {'name': 'GCC', 'version': '16.1.0'}
+ 
+ source_urls = [GNU_SOURCE]
+ sources = [SOURCELOWER_TAR_GZ]
++toolchainopts = {'unroll': True, 'pic': True}
++# checksum from the upstream release
+ checksums = ['6a99eeed15632c6354895b1dd542ed5a855c0f15d9ad1326c6fe2b2c9e423190']
+ 
+ sanity_check_paths = {
+@@ -22,4 +23,4 @@
+     'dirs': [],
+ }
+ 
+-moduleclass = 'numlib'
++moduleclass = "numlib"
+
+summary: 7 differing lines: 2 expected, 0 structural, 5 gratuitous
+gratuitous:
+  recipe line 15: comment-only change: drop the comment; the sibling has none here
+    recipe:  # checksum from the upstream release
+    sibling: (none)
+  recipe line 15: parameter order: place `toolchainopts` after `toolchain`, as the sibling does
+    recipe:  toolchainopts = {'unroll': True, 'pic': True}
+    sibling: toolchainopts = {'unroll': True, 'pic': True} (line 12)
+  recipe line 26: whitespace or quoting: use the sibling's `moduleclass`: moduleclass = 'numlib'
+    recipe:  moduleclass = "numlib"
+    sibling: moduleclass = 'numlib' (line 25)
+#+end_example
+
+Every difference in the second list is *gratuitous*: the sibling already shows
+the form the maintainers accepted. Each entry gives the line in the easyconfig,
+the kind of difference, and the sibling's text with its line number to copy.
+Restore the sibling's form, then run the command again. With ~--strict~ the
+exit status is 1 while any gratuitous difference remains, and the report is
+still printed:
+
+#+begin_src bash
+eb-stack recipe review pr/GSL-2.8-GCC-16.1.0.eb --easyconfigs-repo . --strict
+echo "status $?"
+#+end_src
+
+#+begin_example
+error: 3 gratuitous differences from the closest easyconfig
+status 1
+#+end_example
+
+* How the files are chosen
+
+The command applies the rules of the framework's ~find_related_easyconfigs~ to
+file names. For the second example no file has the exact version and the exact
+toolchain, so criterion i finds nothing; criterion ii finds the four GSL 2.8
+files built with ~GCC~, and the first by reverse path order is the closest. The
+order is a plain text sort, so ~GSL-2.8-GCC-15.2.0.eb~ comes before
+~GSL-2.8-GCC-14.3.0.eb~, and ~2.9.13~ sorts after ~2.15.1~. The
+[[file:../reference/cli.org][CLI reference]] lists every pattern in order.
+
+* Use the result in a script
+
+~--json~ prints the same data. These lines of the second example's report show
+the counts and the first gratuitous entry:
+
+#+begin_example
+      "counts": {
+        "expected": 2,
+        "structural": 0,
+        "gratuitous": 5
+      },
+        {
+          "kind": "comment-only change",
+          "param": "",
+          "line": 15,
+          "sibling_line": null,
+          "recipe": "# checksum from the upstream release",
+          "sibling": "",
+          "advice": "drop the comment; the sibling has none here"
+        },
+#+end_example
+
+~minimal~ is true when no difference is gratuitous. The Model Context
+Protocol (MCP) tool ~eb_recipe_review~ returns the same object, so an agent can check an
+easyconfig before it proposes the change.
+
+* A new package has no sibling
+
+When the tree has no easyconfig for the software, the command prints
+~no related easyconfig for NAME~ and exits with status 0, with ~--strict~ too.
+The reviewer sees a new package with nothing to diff against. Read the
+easyconfigs of a similar package on the same toolchain generation and easyblock,
+and follow their layout.
+
+* Limits
+
+- The diff covers the closest file. The reviewer sees every file in the *also
+  matched* list.
+- The classes come from the text of each parameter. A dependency whose version
+  changes is *expected* even when the new version is wrong for the toolchain;
+  ~recipe check~ and ~eb --check-contrib~ answer that.
+- The result depends on the checkout. Review against ~develop~ as of the day the
+  pull request opens: a sibling merged since then changes the closest file.

@@ -64,6 +64,7 @@ Read [[file:explanation/vs-stock-easybuild.org][Why eb-stack over stock EasyBuil
 | Install a prebuilt archive or build from crates.io | [[file:install.org][Installation]] |
 | Try bundled fixtures, sharding, and exit ~78~ in five minutes | [[file:get-started.org][Get started]] |
 | Walk through porting conda-forge ~eOn~ into a verified campaign | [[file:tutorial.org][Tutorial]] |
+| See an easyconfig as a maintainer's review will, before the pull request | [[file:howto/recipe-review.org][Recipe review]] |
 | Run an annual toolchain bump or port a new package | [[file:howto/run-annual-bump.org][Annual bump]], [[file:howto/new-package.org][New package]] |
 | Split a Jenkins or CI build list without filling scratch inodes | [[file:howto/stack-shard.org][Split a build list]], [[file:explanation/sharding-admission.org][Sharding and inode admission]] |
 | Check EESSI rebuild blast radius, PR overlap, or OOM risk | [[file:howto/rebuild-set.org][Rebuild set]], [[file:howto/pr-overlap.org][PR overlap]], [[file:howto/oom-profile.org][OOM profile]] |
@@ -130,6 +131,7 @@ These pages follow the four Diátaxis quadrants: tutorials for learning, how-to 
    howto/stack-gap
    howto/emit-reports
    howto/bump-recipe
+   howto/recipe-review
    howto/root-priority
    howto/easyblock-reach
    howto/pr-overlap

@@ -1017,6 +1017,7 @@ eb_recipe_templates
 eb_recipe_hierarchy
 eb_recipe_check
 eb_recipe_lint
+eb_recipe_review
 eb_dep_versions
 eb_recipe_format
 eb_module_lint

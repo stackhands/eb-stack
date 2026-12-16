@@ -111,6 +111,7 @@ name in the schema ~tools/list~ returns. The
 | ~recipe hierarchy~ | ~eb_recipe_hierarchy~ |
 | ~recipe check~ | ~eb_recipe_check~ |
 | ~recipe lint~ | ~eb_recipe_lint~ |
+| ~recipe review~ | ~eb_recipe_review~ |
 | ~recipe format~ | ~eb_recipe_format~ |
 | ~stack solve~ | ~eb_stack_solve~ |
 | ~stack sbom~ | ~eb_stack_sbom~ |
