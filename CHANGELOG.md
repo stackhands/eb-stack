@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.18.0 - 2026-12-16
+
+### Added
+
+- `recipe review` and the MCP tool `eb_recipe_review` show an easyconfig as a maintainer's `eb --review-pr` does. They select the related easyconfigs in `find_related_easyconfigs` order, print the diff against the closest, and class each differing line as expected, structural, or gratuitous, with the sibling's form for every gratuitous one. `--strict` exits 1 while a gratuitous difference remains.
+
+
 ## 0.17.1 - 2026-12-15
 
 ### Fixed
