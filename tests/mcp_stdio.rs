@@ -413,7 +413,7 @@ fn mcp_stdio_catalog_lists_the_overlap_and_reach_tools() {
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 71, "{names:?}");
+    assert_eq!(names.len(), 72, "{names:?}");
 }
 
 fn software_layer_prs() -> Vec<PrInput> {
