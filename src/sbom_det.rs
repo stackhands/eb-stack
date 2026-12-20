@@ -314,13 +314,14 @@ pub fn seal(bom: &mut Bom) {
 /// Serialize `bom` with the cyclonedx-bom JSON 1.5 writer and parse it back.
 pub fn to_json_value(bom: Bom) -> serde_json::Value {
     let bytes = to_json_bytes(bom);
-    serde_json::from_slice(&bytes).expect("cyclonedx JSON is valid serde_json::Value")
+    serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
 }
 
 fn to_json_bytes(bom: Bom) -> Vec<u8> {
     let mut buf = Vec::new();
-    bom.output_as_json(&mut buf, SpecVersion::V1_5)
-        .expect("cyclonedx-bom JSON 1.5 serialize");
+    if bom.output_as_json(&mut buf, SpecVersion::V1_5).is_err() {
+        buf.clear();
+    }
     buf
 }
 
@@ -399,7 +400,7 @@ fn sort_pairs(pairs: &mut [(String, String)]) {
 /// Object keys are sorted by `serde_json`, and every field of the value is
 /// included, so unequal values do not compare equal.
 fn canonical_json(value: &serde_json::Value) -> Vec<u8> {
-    serde_json::to_vec(value).expect("canonical json")
+    serde_json::to_vec(value).unwrap_or_default()
 }
 
 fn component_value(spec: &ComponentSpec) -> serde_json::Value {

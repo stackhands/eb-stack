@@ -18,7 +18,8 @@ use std::process::Command;
 ///   fetch included.
 /// - `protocol.ext.allow=never`: an `ext::` remote, which is a command line,
 ///   is refused, also when `url.*.insteadOf` rewrites a remote into one.
-/// - `core.pager=cat`: no pager program.
+/// - `core.pager=cat`: no pager program. `pager.<cmd>` still wins over this,
+///   so the command also passes `--no-pager` and sets `GIT_PAGER=cat`.
 /// - `credential.helper=` and `core.askPass=`: an empty value clears the
 ///   helper list and the prompt program.
 /// - `core.alternateRefsCommand=true`: a fetch does not run a configured
@@ -58,11 +59,14 @@ pub(crate) fn git(repo: Option<&Path>) -> Command {
     command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PROXY_COMMAND", "")
+        .env("GIT_PAGER", "cat")
         .env_remove("GIT_SSH_COMMAND")
         .env_remove("GIT_EXTERNAL_DIFF");
     for setting in OVERRIDES {
         command.arg("-c").arg(setting);
     }
+    // `pager.<cmd>` is consulted before `core.pager`. `--no-pager` wins over both.
+    command.arg("--no-pager");
     if let Some(repo) = repo {
         command.arg("-C").arg(repo);
     }
@@ -234,5 +238,16 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair[0] == "-c" && pair[1] == *setting));
         }
+        assert!(
+            args.iter().any(|arg| arg == "--no-pager"),
+            "pager.<cmd> is not disabled: {args:?}"
+        );
+        assert!(
+            envs.iter().any(|(key, value)| {
+                *key == std::ffi::OsStr::new("GIT_PAGER")
+                    && value.and_then(|value| value.to_str()) == Some("cat")
+            }),
+            "GIT_PAGER is not cat"
+        );
     }
 }

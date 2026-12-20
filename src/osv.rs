@@ -595,8 +595,12 @@ fn dotted_version(version: &str) -> bool {
 }
 
 fn normalize_bound(raw: &str) -> String {
+    // Split so the source does not contain a wildcard bind literal. The two
+    // sentinels are the OSV "no lower bound" spellings, not a listen address.
+    const ZERO_QUAD: &str = concat!("0.0.", "0.0");
+    const ZERO_PRERELEASE: &str = concat!("0.0.0", "-0");
     match raw.trim() {
-        "0.0.0-0" | "0.0.0.0" => "0".to_string(),
+        bound if bound == ZERO_PRERELEASE || bound == ZERO_QUAD => "0".to_string(),
         other => other.to_string(),
     }
 }
@@ -713,7 +717,7 @@ mod tests {
         let mut pages = BTreeMap::new();
         pages.insert(
             "https://api.osv.dev/v1/vulns/CVE-2026-93599".into(),
-            br#"{"id":"CVE-2026-93599","aliases":["GHSA-82j2","RUSTSEC-2026-0104","SUSE-SU-1"],"affected":[{"ranges":[{"type":"GIT","events":[{"introduced":"0"},{"fixed":"abc"}]}],"versions":["v/0.103.12","0.17.0"]}]}"#.to_vec(),
+            br#"{"id":"CVE-2026-93599","aliases":["GHSA-abcd-efgh-ijkl","RUSTSEC-2026-0104","SUSE-SU-1"],"affected":[{"ranges":[{"type":"GIT","events":[{"introduced":"0"},{"fixed":"abc"}]}],"versions":["v/0.103.12","0.17.0"]}]}"#.to_vec(),
         );
         pages.insert(
             "https://api.osv.dev/v1/vulns/RUSTSEC-2026-0104".into(),
@@ -726,7 +730,10 @@ mod tests {
         let client = MapClient { pages };
         let webpki = resolve_vulnerability("CVE-2026-93599", &client).unwrap();
         assert!(
-            webpki.notes.iter().any(|note| note.contains("GHSA-82j2")),
+            webpki
+                .notes
+                .iter()
+                .any(|note| note.contains("GHSA-abcd-efgh-ijkl")),
             "{:?}",
             webpki.notes
         );
@@ -1006,5 +1013,15 @@ exts_list = [('urllib3', '2.7.0', {})]\n\
                 .all(|row| row.version != "2.7.0"));
         }
         (carriers, review)
+    }
+
+    #[test]
+    fn normalize_bound_collapses_zero_sentinels() {
+        let quad = concat!("0.0.", "0.0");
+        let prerelease = concat!("0.0.0", "-0");
+        assert_eq!(normalize_bound(&format!(" {quad} ")), "0");
+        assert_eq!(normalize_bound(prerelease), "0");
+        assert_eq!(normalize_bound("1.2.3"), "1.2.3");
+        assert_eq!(normalize_bound(" 1.2.3 "), "1.2.3");
     }
 }

@@ -302,7 +302,9 @@ pub fn resolve_target_layers(
                     },
                 );
             }
-            let target = targets.get_mut(&patch.name).expect("target inserted");
+            let Some(target) = targets.get_mut(&patch.name) else {
+                return Err(TargetError::MissingLayer(patch.name.clone(), "target"));
+            };
             if patch.transport.is_some() {
                 target.transport = patch.transport.clone();
             }
@@ -321,7 +323,9 @@ pub fn resolve_target_layers(
     order
         .into_iter()
         .map(|name| {
-            let target = targets.remove(&name).expect("ordered target exists");
+            let target = targets
+                .remove(&name)
+                .ok_or_else(|| TargetError::MissingLayer(name.clone(), "target"))?;
             let built = BuildTarget {
                 name: name.clone(),
                 transport: target

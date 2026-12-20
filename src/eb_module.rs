@@ -110,8 +110,8 @@ fn finding(
     }
 }
 
-static OLD_SUPER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bsuper\(\s*[A-Za-z_]\w*\s*,\s*self\s*\)").expect("regex"));
+static OLD_SUPER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\bsuper\(\s*[A-Za-z_]\w*\s*,\s*self\s*\)").ok());
 
 /// The code part of a line: string literal contents blanked out, and
 /// everything from a `#` outside a string dropped.
@@ -154,18 +154,18 @@ fn has_word(text: &str, word: &str) -> bool {
     })
 }
 
-static CFG_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
+static CFG_ASSIGN: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
         r#"^\s*self\.cfg\[['"](\w+)['"]\]\s*=\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?|True|False)\s*(?:#.*)?$"#,
     )
-    .expect("regex")
+    .ok()
 });
-static BRANCH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(if|elif)\s+(.*):\s*(?:#.*)?$").expect("regex"));
-static ELSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*else\s*:\s*(?:#.*)?$").expect("regex"));
-static SCOPE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?:async\s+)?(?:def|class)\s").expect("regex"));
+static BRANCH: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^\s*(if|elif)\s+(.*):\s*(?:#.*)?$").ok());
+static ELSE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^\s*else\s*:\s*(?:#.*)?$").ok());
+static SCOPE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:async\s+)?(?:def|class)\s").ok());
 
 fn indent_of(line: &str) -> usize {
     line.len() - line.trim_start().len()
@@ -216,7 +216,7 @@ fn else_follows_set_test(lines: &[&str], index: usize, indent: usize, key: &str)
         if indent_of(line) < indent {
             return false;
         }
-        let Some(branch) = BRANCH.captures(line) else {
+        let Some(branch) = BRANCH.as_ref().and_then(|re| re.captures(line)) else {
             return false;
         };
         if tests_set(&branch[2], key) {
@@ -238,14 +238,16 @@ fn assignment_is_guarded(lines: &[&str], index: usize, key: &str) -> bool {
             continue;
         }
         current = indent_of(line);
-        if SCOPE.is_match(line) {
+        if SCOPE.as_ref().is_some_and(|re| re.is_match(line)) {
             return false;
         }
-        if let Some(branch) = BRANCH.captures(line) {
+        if let Some(branch) = BRANCH.as_ref().and_then(|re| re.captures(line)) {
             if tests_unset(&branch[2], key) {
                 return true;
             }
-        } else if ELSE.is_match(line) && else_follows_set_test(lines, back, current, key) {
+        } else if ELSE.as_ref().is_some_and(|re| re.is_match(line))
+            && else_follows_set_test(lines, back, current, key)
+        {
             return true;
         }
     }
@@ -258,7 +260,7 @@ fn assignment_is_guarded(lines: &[&str], index: usize, key: &str) -> bool {
 fn cfg_override_findings(lines: &[&str]) -> Vec<StyleFinding> {
     let mut out = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        let Some(found) = CFG_ASSIGN.captures(line) else {
+        let Some(found) = CFG_ASSIGN.as_ref().and_then(|re| re.captures(line)) else {
             continue;
         };
         let key = &found[1];
@@ -281,16 +283,16 @@ fn cfg_override_findings(lines: &[&str]) -> Vec<StyleFinding> {
 /// neither reads the `runtest` parameter nor calls the parent's test step,
 /// so an easyconfig can no longer change the tests or turn them off.
 fn test_step_findings(lines: &[&str]) -> Vec<StyleFinding> {
-    static TEST_STEP: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(\s*)def\s+test_step\s*\(").expect("regex"));
-    static READS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"self\.cfg(?:\[\s*['"]runtest['"]|\.get\(\s*['"]runtest['"])"#).expect("regex")
+    static TEST_STEP: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"^(\s*)def\s+test_step\s*\(").ok());
+    static READS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r#"self\.cfg(?:\[\s*['"]runtest['"]|\.get\(\s*['"]runtest['"])"#).ok()
     });
-    static PARENT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bsuper\([^)]*\)\.test_step\(").expect("regex"));
+    static PARENT: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"\bsuper\([^)]*\)\.test_step\(").ok());
     let mut out = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        let Some(found) = TEST_STEP.captures(line) else {
+        let Some(found) = TEST_STEP.as_ref().and_then(|re| re.captures(line)) else {
             continue;
         };
         let indent = found[1].len();
@@ -300,7 +302,10 @@ fn test_step_findings(lines: &[&str]) -> Vec<StyleFinding> {
             .copied()
             .collect::<Vec<_>>()
             .join("\n");
-        if body.contains("run_shell_cmd(") && !READS.is_match(&body) && !PARENT.is_match(&body) {
+        if body.contains("run_shell_cmd(")
+            && !READS.as_ref().is_some_and(|re| re.is_match(&body))
+            && !PARENT.as_ref().is_some_and(|re| re.is_match(&body))
+        {
             out.push(finding(
                 index + 1,
                 indent + 1,
@@ -336,20 +341,20 @@ fn threaded_variable(plain: &str) -> String {
 /// `openmp` option anywhere, so a recipe that turns the option on still gets
 /// the plain libraries. One finding, at the first such read.
 fn threaded_variant_findings(text: &str, lines: &[&str]) -> Vec<StyleFinding> {
-    static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
+    static PLAIN: LazyLock<Option<Regex>> = LazyLock::new(|| {
         Regex::new(r#"['"](LIB(?:BLAS|LAPACK|SCALAPACK|FFT|%s)|(?:BLAS|LAPACK|BLAS_LAPACK|SCALAPACK|FFTW?|%s)_(?:STATIC|SHARED)_LIBS)['"]"#)
-            .expect("regex")
+            .ok()
     });
-    static THREADED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"_MT\b|_MT_|['"]openmp['"]"#).expect("regex"));
-    if THREADED.is_match(text) {
+    static THREADED: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r#"_MT\b|_MT_|['"]openmp['"]"#).ok());
+    if THREADED.as_ref().is_some_and(|re| re.is_match(text)) {
         return Vec::new();
     }
     for (index, line) in lines.iter().enumerate() {
         if line.trim_start().starts_with('#') {
             continue;
         }
-        let Some(found) = PLAIN.captures(line) else {
+        let Some(found) = PLAIN.as_ref().and_then(|re| re.captures(line)) else {
             continue;
         };
         let plain = &found[1];
@@ -427,7 +432,7 @@ pub fn lint_module_text(text: &str, max_line: usize) -> Vec<StyleFinding> {
                 Severity::Error,
             ));
         }
-        if OLD_SUPER.is_match(&code) {
+        if OLD_SUPER.as_ref().is_some_and(|re| re.is_match(&code)) {
             out.push(finding(
                 number,
                 1,
@@ -463,9 +468,8 @@ pub fn lint_module_text(text: &str, max_line: usize) -> Vec<StyleFinding> {
 /// The `def` or `class` a 1-based line sits in, qualified by the classes
 /// around it (`EB_Foo.configure_step`). `None` at module level.
 pub fn enclosing_scope(text: &str, line: usize) -> Option<String> {
-    static DEF: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(\s*)(?:async\s+)?(def|class)\s+([A-Za-z_]\w*)").expect("regex")
-    });
+    static DEF: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"^(\s*)(?:async\s+)?(def|class)\s+([A-Za-z_]\w*)").ok());
     let lines: Vec<&str> = text.lines().collect();
     let start = line.checked_sub(1)?.min(lines.len().checked_sub(1)?);
     let indent_of = |text: &str| text.len() - text.trim_start().len();
@@ -473,7 +477,7 @@ pub fn enclosing_scope(text: &str, line: usize) -> Option<String> {
     let first = lines[start];
     let mut limit = if first.trim().is_empty() {
         usize::MAX
-    } else if let Some(found) = DEF.captures(first) {
+    } else if let Some(found) = DEF.as_ref().and_then(|re| re.captures(first)) {
         names.push(found[3].to_string());
         indent_of(first)
     } else {
@@ -491,7 +495,7 @@ pub fn enclosing_scope(text: &str, line: usize) -> Option<String> {
         if indent >= limit {
             continue;
         }
-        if let Some(found) = DEF.captures(current) {
+        if let Some(found) = DEF.as_ref().and_then(|re| re.captures(current)) {
             names.push(found[3].to_string());
         }
         // A less indented statement closes the block we were in; only a
@@ -563,10 +567,10 @@ pub fn run_flake8(path: &Path, config: Option<&Path>) -> (Flake8Report, Vec<Styl
 
 /// Parse `path:line:col: CODE message` lines.
 pub fn parse_flake8(text: &str) -> Vec<StyleFinding> {
-    static LINE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^.*?:(\d+):(\d+):\s+([A-Z]+\d+)\s+(.*)$").expect("regex"));
+    static LINE: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"^.*?:(\d+):(\d+):\s+([A-Z]+\d+)\s+(.*)$").ok());
     text.lines()
-        .filter_map(|line| LINE.captures(line))
+        .filter_map(|line| LINE.as_ref().and_then(|re| re.captures(line)))
         .map(|found| {
             let mut item = finding(
                 found[1].parse().unwrap_or(1),

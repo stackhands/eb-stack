@@ -50,7 +50,10 @@ use thiserror::Error;
 macro_rules! static_regex {
     ($pattern:expr) => {{
         static COMPILED: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-        COMPILED.get_or_init(|| Regex::new($pattern).expect("pattern is a literal in this file"))
+        COMPILED.get_or_init(|| match Regex::new($pattern) {
+            Ok(regex) => regex,
+            Err(error) => panic!("regex literal failed to compile: {error}"),
+        })
     }};
 }
 
@@ -609,9 +612,10 @@ pub(crate) fn guess_easyblock(recipe: &ForeignRecipe, warnings: &mut Vec<String>
 
 fn parse_conda_forge(text: &str) -> Result<ForeignRecipe, ForeignError> {
     let mut notes = Vec::new();
-    let (expanded, ctx_notes, mut residuals) = expand_conda_templates(text);
+    let (expanded, ctx_notes, mut residuals) = expand_conda_templates(text)?;
     notes.extend(ctx_notes);
-    let expanded = structure_conda_requirement_selectors(&expanded);
+    let expanded =
+        quote_unquoted_version_scalars(&structure_conda_requirement_selectors(&expanded));
 
     let yaml: YamlValue = serde_yaml::from_str(&expanded).map_err(|e| {
         ForeignError::Parse(format!(
@@ -631,10 +635,15 @@ fn parse_conda_forge(text: &str) -> Result<ForeignRecipe, ForeignError> {
         .and_then(|p| p.get(YamlValue::from("name")))
         .and_then(yaml_as_string)
         .ok_or_else(|| ForeignError::Parse("conda: missing package.name".into()))?;
-    let version = package
-        .and_then(|p| p.get(YamlValue::from("version")))
-        .and_then(yaml_as_string)
-        .ok_or_else(|| ForeignError::Parse("conda: missing package.version".into()))?;
+    let version = match package.and_then(|p| p.get(YamlValue::from("version"))) {
+        Some(YamlValue::String(version)) => version.clone(),
+        Some(YamlValue::Number(_) | YamlValue::Bool(_)) => {
+            return Err(ForeignError::Parse(
+                "conda: package.version must be a quoted string".into(),
+            ));
+        }
+        _ => return Err(ForeignError::Parse("conda: missing package.version".into())),
+    };
 
     if version.contains("{{") || version.contains("${{") {
         return Err(ForeignError::Parse(format!(
@@ -993,13 +1002,18 @@ fn conda_command_applies_to_linux(command: &str, expanded: &str) -> bool {
 }
 
 fn selector_applies_to_linux(selector: &str) -> bool {
-    let selector = selector.to_ascii_lowercase();
-    let selector = selector.trim();
-    if selector.contains("unix") || selector.contains("linux") {
-        return !selector.starts_with("not ");
+    let folded = selector.to_ascii_lowercase();
+    let folded = folded.trim();
+    if folded.contains("unix") || folded.contains("linux") {
+        return !folded.starts_with("not ");
     }
-    if selector.contains("win") || selector.contains("osx") {
-        return selector.starts_with("not ");
+    if folded.contains("win") || folded.contains("osx") {
+        return folded.starts_with("not ");
+    }
+    // A comparison this ingest cannot prove is not a linux value. Two
+    // conditional mapping keys would otherwise both look unconditional.
+    if selector.contains("==") || selector.contains("!=") {
+        return jinja_comparison(selector.trim(), &HashMap::new()).unwrap_or(false);
     }
     true
 }
@@ -1081,7 +1095,191 @@ fn collect_conda_source_patches(source: &YamlValue, patches: &mut Vec<String>) {
 
 /// Expand deterministic `{% set %}` expressions, `context:` scalars, and
 /// supported variable-filter expressions in `${{ ... }}` / `{{ ... }}`.
-fn expand_conda_templates(text: &str) -> (String, Vec<String>, Vec<ForeignResidual>) {
+fn jinja_condition_holds(
+    condition: &str,
+    vars: &HashMap<String, String>,
+) -> Result<bool, ForeignError> {
+    let condition = condition.trim();
+    match condition.to_ascii_lowercase().as_str() {
+        "linux" | "unix" | "true" => return Ok(true),
+        "osx" | "win" | "false" => return Ok(false),
+        "not linux" | "not unix" => return Ok(false),
+        "not osx" | "not win" => return Ok(true),
+        _ => {}
+    }
+    if let Some(holds) = jinja_comparison(condition, vars) {
+        return Ok(holds);
+    }
+    Err(ForeignError::Parse(format!(
+        "unevaluated Jinja condition: {}",
+        condition.to_ascii_lowercase()
+    )))
+}
+
+/// `mpi` is conda-forge's variant for the MPI implementation. A recipe that
+/// never sets it still writes `mpi != 'nompi'`; `nompi` is that variant's
+/// off value, so the MPI arm is not kept.
+fn conda_selector_default(name: &str) -> Option<&'static str> {
+    match name {
+        "mpi" => Some("nompi"),
+        _ => None,
+    }
+}
+
+fn jinja_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn jinja_int_token(token: &str) -> bool {
+    let token = token.strip_prefix('-').unwrap_or(token);
+    !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn jinja_literal(token: &str) -> Option<String> {
+    let bytes = token.as_bytes();
+    if bytes.len() >= 2 {
+        let quote = bytes[0];
+        if (quote == b'\'' || quote == b'"') && bytes[bytes.len() - 1] == quote {
+            return Some(token[1..token.len() - 1].to_string());
+        }
+    }
+    jinja_int_token(token).then(|| token.to_string())
+}
+
+fn jinja_values_equal(left: &str, right: &str) -> bool {
+    if jinja_int_token(left) && jinja_int_token(right) {
+        if let (Ok(left), Ok(right)) = (left.parse::<i64>(), right.parse::<i64>()) {
+            return left == right;
+        }
+    }
+    left == right
+}
+
+/// `name == literal` / `name != literal` when `name` was set or has a
+/// conda selector default. Anything else stays unevaluated.
+fn jinja_comparison(condition: &str, vars: &HashMap<String, String>) -> Option<bool> {
+    let (op, at) = if let Some(at) = condition.find("!=") {
+        ("!=", at)
+    } else {
+        let at = condition.find("==")?;
+        ("==", at)
+    };
+    let lhs = condition[..at].trim();
+    let rhs = condition[at + op.len()..].trim();
+    if !jinja_ident(lhs) {
+        return None;
+    }
+    let left = vars
+        .get(lhs)
+        .map(String::as_str)
+        .or_else(|| conda_selector_default(lhs))?;
+    let right = jinja_literal(rhs)?;
+    let equal = jinja_values_equal(left, &right);
+    Some(if op == "==" { equal } else { !equal })
+}
+
+fn jinja_set_binding(line: &str) -> Option<(String, String)> {
+    let set_re = static_regex!(
+        r#"^[ \t]*\{%\s*set\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*%\}[ \t]*(?:#.*)?$"#
+    );
+    let caps = set_re.captures(line)?;
+    Some((
+        caps.get(1)?.as_str().to_string(),
+        caps.get(2)?.as_str().to_string(),
+    ))
+}
+
+struct JinjaFrame {
+    parent_live: bool,
+    arm_live: bool,
+    taken: bool,
+}
+
+/// Keep the Linux arm of `{% if linux %}` / `{% else %}` and drop the rest,
+/// including `{% set %}` in the inactive arm. Any other condition is an error
+/// rather than a document that still contains both branches.
+fn select_jinja_branches(text: &str) -> Result<String, ForeignError> {
+    let control = static_regex!(r#"^[ \t]*\{%\s*(if|elif|else|endif)\b([^%]*)%\}[ \t]*(?:#.*)?$"#);
+    let mut stack: Vec<JinjaFrame> = Vec::new();
+    let mut vars: HashMap<String, String> = HashMap::new();
+    let mut dates: HashMap<String, NaiveDate> = HashMap::new();
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        if let Some(caps) = control.captures(line) {
+            let kind = &caps[1];
+            let expr = caps.get(2).map(|value| value.as_str()).unwrap_or("");
+            match kind {
+                "if" => {
+                    let parent_live = stack
+                        .last()
+                        .is_none_or(|frame| frame.parent_live && frame.arm_live);
+                    let holds = jinja_condition_holds(expr, &vars)?;
+                    stack.push(JinjaFrame {
+                        parent_live,
+                        arm_live: holds,
+                        taken: holds,
+                    });
+                }
+                "elif" => {
+                    let Some(frame) = stack.last_mut() else {
+                        return Err(ForeignError::Parse("Jinja elif without if".into()));
+                    };
+                    if frame.taken {
+                        frame.arm_live = false;
+                    } else {
+                        let holds = jinja_condition_holds(expr, &vars)?;
+                        frame.arm_live = holds;
+                        frame.taken = holds;
+                    }
+                }
+                "else" => {
+                    let Some(frame) = stack.last_mut() else {
+                        return Err(ForeignError::Parse("Jinja else without if".into()));
+                    };
+                    frame.arm_live = !frame.taken;
+                    frame.taken = true;
+                }
+                "endif" if stack.pop().is_none() => {
+                    return Err(ForeignError::Parse("Jinja endif without if".into()));
+                }
+                "endif" => {}
+                _ => {}
+            }
+            continue;
+        }
+        let live = stack
+            .last()
+            .is_none_or(|frame| frame.parent_live && frame.arm_live);
+        if live {
+            if let Some((name, expression)) = jinja_set_binding(line) {
+                if let Some(value) = eval_conda_set_expression(&expression, &vars, &dates) {
+                    match value {
+                        CondaTemplateValue::String(value) => {
+                            vars.insert(name, value);
+                        }
+                        CondaTemplateValue::Date(value) => {
+                            dates.insert(name, value);
+                        }
+                    }
+                }
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if !stack.is_empty() {
+        return Err(ForeignError::Parse("unclosed Jinja if".into()));
+    }
+    Ok(out)
+}
+
+fn expand_conda_templates(
+    text: &str,
+) -> Result<(String, Vec<String>, Vec<ForeignResidual>), ForeignError> {
+    let filtered = select_jinja_branches(text)?;
+    let text = filtered.as_str();
     let mut notes = Vec::new();
     let mut residuals = Vec::new();
     let mut vars: HashMap<String, String> = HashMap::new();
@@ -1177,10 +1375,12 @@ fn expand_conda_templates(text: &str) -> (String, Vec<String>, Vec<ForeignResidu
         notes.push("mapped conda compiler('rust') to the build requirement Rust".into());
     }
 
-    let pure_macro_requirement_re =
-        static_regex!(r#"(?m)^[ \t]*-[ \t]*(?:\$\{\{|\{\{)[^\r\n]*\}\}[ \t]*(?:#.*)?(?:\r?\n|$)"#);
-    let macro_requirement_count = pure_macro_requirement_re.find_iter(&out).count();
-    out = pure_macro_requirement_re.replace_all(&out, "").to_string();
+    out = expand_conda_variable_expressions(&out, &vars);
+    let toolchain_macro_re = static_regex!(
+        r#"(?m)^[ \t]*-[ \t]*(?:\$\{\{|\{\{)\s*(?:compiler|stdlib|cdt)\([^)\r\n]*\)\s*\}\}[ \t]*(?:#.*)?(?:\r?\n|$)"#
+    );
+    let macro_requirement_count = toolchain_macro_re.find_iter(&out).count();
+    out = toolchain_macro_re.replace_all(&out, "").to_string();
     let cross_python_requirement_re = static_regex!(
         r#"(?m)^[ \t]*-[ \t]*cross-python_(?:\$\{\{|\{\{)[^\r\n]*\}\}[ \t]*(?:#.*)?(?:\r?\n|$)"#
     );
@@ -1194,9 +1394,7 @@ fn expand_conda_templates(text: &str) -> (String, Vec<String>, Vec<ForeignResidu
             "skipped {toolchain_requirement_count} toolchain or cross-build template requirement(s)"
         ));
     }
-    out = remove_duplicate_selector_keys(&out, &mut notes);
-
-    out = expand_conda_variable_expressions(&out, &vars);
+    out = remove_duplicate_selector_keys(&out, &mut notes)?;
 
     if out.contains("{{") || out.contains("${{") {
         let summary =
@@ -1205,7 +1403,7 @@ fn expand_conda_templates(text: &str) -> (String, Vec<String>, Vec<ForeignResidu
         residuals.push(foreign_residual("template-evaluation", summary));
     }
 
-    (out, notes, residuals)
+    Ok((out, notes, residuals))
 }
 
 fn expand_conda_variable_expressions(text: &str, vars: &HashMap<String, String>) -> String {
@@ -1307,37 +1505,159 @@ fn eval_conda_set_expression(
         ));
     }
 
+    // The host environment is not a recipe input. Only the literal default
+    // of `environ.get` is used, so a parse does not change with the machine.
+    if let Some(value) = eval_environ_default(expression) {
+        return Some(CondaTemplateValue::String(value));
+    }
+
     None
 }
 
-fn remove_duplicate_selector_keys(text: &str, notes: &mut Vec<String>) -> String {
+/// `environ.get("name", "default")` and an optional `.split("sep")[n]|int`.
+///
+/// There is no default, or the tail is not that split, so the expression is
+/// left unevaluated. The process environment is never read.
+fn eval_environ_default(expression: &str) -> Option<String> {
+    let rest = expression.trim().strip_prefix("environ.get(")?;
+    let (_name, rest) = take_quoted(rest)?;
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix(',')?;
+    let (mut value, rest) = take_quoted(rest.trim_start())?;
+    let rest = rest.trim_start();
+    let mut rest = rest.strip_prefix(')')?.trim_start();
+    if let Some(split) = rest.strip_prefix(".split(") {
+        let (separator, after) = take_quoted(split.trim_start())?;
+        let after = after.trim_start().strip_prefix(')')?.trim_start();
+        let index_src = after.strip_prefix('[')?;
+        let end = index_src.find(']')?;
+        let index: usize = index_src[..end].trim().parse().ok()?;
+        value = value.split(&separator).nth(index)?.to_string();
+        rest = index_src[end + 1..].trim_start();
+    }
+    if let Some(filtered) = rest.strip_prefix('|') {
+        if filtered.trim() != "int" {
+            return None;
+        }
+        value = value.parse::<i64>().ok()?.to_string();
+        rest = "";
+    }
+    rest.is_empty().then_some(value)
+}
+
+fn take_quoted(text: &str) -> Option<(String, &str)> {
+    let text = text.trim_start();
+    let mut chars = text.char_indices();
+    let (_, quote) = chars.next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let mut out = String::new();
+    for (index, ch) in chars {
+        if ch == '\\' {
+            return None;
+        }
+        if ch == quote {
+            return Some((out, &text[index + ch.len_utf8()..]));
+        }
+        out.push(ch);
+    }
+    None
+}
+
+fn remove_duplicate_selector_keys(
+    text: &str,
+    notes: &mut Vec<String>,
+) -> Result<String, ForeignError> {
     let top_level_key = static_regex!(r"^([A-Za-z_][A-Za-z0-9_.-]*):");
-    let selector_key = static_regex!(r"^([ \t]+)([A-Za-z_][A-Za-z0-9_.-]*):[^#]*#\s*\[[^]]+\]\s*$");
+    let selector_key =
+        static_regex!(r"^([ \t]+)([A-Za-z_][A-Za-z0-9_.-]*)(:[^#]*)#\s*\[([^]]+)\]\s*$");
     let mut section = String::new();
     let mut seen = HashSet::new();
-    let mut duplicate_count = 0usize;
+    let mut skip_indent: Option<usize> = None;
+    let mut dropped = 0usize;
     let mut out = String::with_capacity(text.len());
 
     for line in text.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len().saturating_sub(trimmed.len());
+        if let Some(skip) = skip_indent {
+            if trimmed.is_empty() || indent > skip {
+                dropped += 1;
+                continue;
+            }
+            skip_indent = None;
+        }
+        if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            if trimmed == "-" || trimmed.starts_with("- ") || trimmed.starts_with("-\t") {
+                seen.retain(|(_, seen_indent, _)| *seen_indent < indent);
+            } else {
+                seen.retain(|(_, seen_indent, _)| *seen_indent <= indent);
+            }
+        }
         if let Some(capture) = top_level_key.captures(line) {
             section = capture[1].to_string();
+            seen.clear();
         }
-        let duplicate = selector_key.captures(line).is_some_and(|capture| {
-            let identity = (section.clone(), capture[1].len(), capture[2].to_string());
-            !seen.insert(identity)
-        });
-        if duplicate {
-            duplicate_count += 1;
-            continue;
+        if let Some(capture) = selector_key.captures(line) {
+            let key_indent = capture[1].len();
+            let key = capture[2].to_string();
+            let selector = &capture[4];
+            if !selector_applies_to_linux(selector) {
+                skip_indent = Some(key_indent);
+                dropped += 1;
+                continue;
+            }
+            let identity = (section.clone(), key_indent, key);
+            if !seen.insert(identity) {
+                return Err(ForeignError::Parse(format!(
+                    "conda selector left more than one linux value in {section}"
+                )));
+            }
         }
         out.push_str(line);
         out.push('\n');
     }
 
-    if duplicate_count > 0 {
+    if dropped > 0 {
         notes.push(format!(
-            "collapsed {duplicate_count} duplicate selector-gated mapping key(s)"
+            "dropped {dropped} selector line(s) that do not apply to linux"
         ));
+    }
+    Ok(out)
+}
+
+fn quote_unquoted_version_scalars(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let indent_len = line.len().saturating_sub(trimmed.len());
+        if let Some(rest) = trimmed.strip_prefix("version:") {
+            let rest = rest.trim();
+            let (value, comment) = rest
+                .split_once(" #")
+                .map(|(value, comment)| (value.trim(), Some(comment)))
+                .unwrap_or((rest, None));
+            let quoted = value.starts_with(['\'', '"', '|', '>']);
+            let numeric = value
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '+');
+            if !quoted && numeric && !value.is_empty() && !value.contains(['{', '}']) {
+                let comment = comment
+                    .map(|comment| format!(" #{comment}"))
+                    .unwrap_or_default();
+                out.push_str(&line[..indent_len]);
+                out.push_str("version: \"");
+                out.push_str(&value.replace('\\', "\\\\").replace('"', "\\\""));
+                out.push('"');
+                out.push_str(&comment);
+                out.push('\n');
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
     }
     out
 }
@@ -2119,29 +2439,96 @@ fn pick_preferred_spack_version(versions: &[SpackVersion]) -> Option<SpackVersio
         .cloned()
 }
 
+fn calver_archive_version(version: &str) -> bool {
+    let Some((date, update)) = version.split_once('.') else {
+        return version.len() == 8 && version.bytes().all(|byte| byte.is_ascii_digit());
+    };
+    date.len() == 8
+        && date.bytes().all(|byte| byte.is_ascii_digit())
+        && !update.is_empty()
+        && !update.contains('.')
+        && update.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// The `{...}` that opens after `marker`, respecting strings so a `}` inside
+/// a comment or a nested mapping does not end the block early.
+fn brace_block_after<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
+    let start = text.find(marker)?;
+    let bytes = text.as_bytes();
+    let mut index = start;
+    while index < bytes.len() && bytes[index] != b'{' {
+        index += 1;
+    }
+    if index >= bytes.len() {
+        return None;
+    }
+    let open = index;
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == active {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => quote = Some(byte),
+            b'#' => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            b'{' => {
+                depth += 1;
+                index += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                index += 1;
+                if depth == 0 {
+                    return Some(&text[open + 1..index - 1]);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
 fn materialize_spack_url_for_version(
     text: &str,
     version: &str,
     class_url: Option<&str>,
 ) -> Option<String> {
-    if !text.contains("datetime.strptime")
+    if !calver_archive_version(version)
+        || !text.contains("datetime.strptime")
         || !text.contains("stable_versions")
         || !text.contains("_update")
     {
         return None;
     }
 
-    let (date, update) = version
-        .split_once('.')
-        .map(|(date, update)| (date, format!("_update{update}")))
-        .unwrap_or((version, String::new()));
+    let (date, raw_update) = version.split_once('.').unwrap_or((version, ""));
+    // `calver_archive_version` already requires a digit suffix. The `_update`
+    // prefix is a constant we add; checking it would reject every real suffix.
+    if !raw_update.is_empty() && !raw_update.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let update = if raw_update.is_empty() {
+        String::new()
+    } else {
+        format!("_update{raw_update}")
+    };
     let date = NaiveDate::parse_from_str(date, "%Y%m%d").ok()?;
-    let stable_block = Regex::new(r"(?s)stable_versions\s*=\s*\{(.*?)\}")
-        .ok()?
-        .captures(text)?
-        .get(1)?
-        .as_str()
-        .to_string();
+    let stable_block = brace_block_after(text, "stable_versions")?;
     let quoted_version = format!("\"{version}\"");
     let single_quoted_version = format!("'{version}'");
     let release_kind = if stable_block.contains(&quoted_version)
@@ -2153,10 +2540,15 @@ fn materialize_spack_url_for_version(
     };
     let date = date.format("%d%b%Y").to_string();
     let date = date.trim_start_matches('0');
+    let filename = format!("{release_kind}_{date}{update}.tar.gz");
+    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
+        return None;
+    }
     let prefix = class_url?.split_once("/archive/")?.0;
-    Some(format!(
-        "{prefix}/archive/{release_kind}_{date}{update}.tar.gz"
-    ))
+    let built = format!("{prefix}/archive/{filename}");
+    built
+        .starts_with(&format!("{prefix}/archive/"))
+        .then_some(built)
 }
 
 fn parse_spack_depends_on(

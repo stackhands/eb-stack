@@ -218,10 +218,12 @@ pub fn detect_backend(ec: &ResolvedEasyconfig, ov: Option<&Override>) -> Option<
         }
         // gnuplot's source_urls is a (url, 'download') pair the parser does
         // not keep; its homepage names the SourceForge project.
-        let sf_home =
-            Regex::new(r"^https?://([a-z0-9][a-z0-9-]*)\.sourceforge\.(?:net|io)\b").unwrap();
         if source_urls.is_empty() {
-            if let Some(c) = sf_home.captures(home) {
+            if let Some(c) =
+                Regex::new(r"^https?://([a-z0-9][a-z0-9-]*)\.sourceforge\.(?:net|io)\b")
+                    .ok()
+                    .and_then(|re| re.captures(home))
+            {
                 return Some(sourceforge(&c[1], ec));
             }
         }
@@ -237,21 +239,21 @@ pub fn detect_backend(ec: &ResolvedEasyconfig, ov: Option<&Override>) -> Option<
 
 /// The registry backend the first matching URL names.
 fn backend_from_urls(urls: &[&str], ec: &ResolvedEasyconfig) -> Option<Backend> {
-    let gh = Regex::new(r"^https?://(?:www\.)?github\.com/([^/]+)/([^/#?]+)").unwrap();
-    let gl = Regex::new(r"^https?://(gitlab\.[^/]+)/(.+?)/(?:-/|archive|uploads|$)").unwrap();
+    let gh = Regex::new(r"^https?://(?:www\.)?github\.com/([^/]+)/([^/#?]+)").ok();
+    let gl = Regex::new(r"^https?://(gitlab\.[^/]+)/(.+?)/(?:-/|archive|uploads|$)").ok();
     // Any GitLab instance serves archives and releases under `/-/`
     // (jugit.fz-juelich.de/mlz/libcerf/-/archive/v3.3/).
     let gl_dash =
         Regex::new(r"^https?://([^/]+)/([^/].*?)/-/(?:archive|releases|tags|raw|package_files)/")
-            .unwrap();
+            .ok();
     let nvidia = Regex::new(
         r"^https?://developer\.download\.nvidia\.com/compute/([^/]+)/(?:redist/([^/]+)/)?",
     )
-    .unwrap();
+    .ok();
     let sf = Regex::new(
         r"^https?://(?:(?:download|downloads)\.sourceforge\.net/(?:project/)?|(?:www\.)?sourceforge\.net/projects/)([^/]+)",
     )
-    .unwrap();
+    .ok();
     for url in urls {
         if url.contains("pypi.python.org")
             || url.contains("files.pythonhosted.org")
@@ -277,22 +279,26 @@ fn backend_from_urls(urls: &[&str], ec: &ResolvedEasyconfig) -> Option<Backend> 
                 name: ec.name.to_lowercase(),
             });
         }
-        if let Some(c) = nvidia.captures(url) {
+        if let Some(c) = nvidia.as_ref().and_then(|re| re.captures(url)) {
             return Some(Backend::NvidiaRedist {
                 product: c[1].to_string(),
                 component: c.get(2).map(|m| m.as_str().to_string()),
             });
         }
-        if let Some(c) = sf.captures(url) {
+        if let Some(c) = sf.as_ref().and_then(|re| re.captures(url)) {
             return Some(sourceforge(&c[1], ec));
         }
-        if let Some(c) = gh.captures(url) {
+        if let Some(c) = gh.as_ref().and_then(|re| re.captures(url)) {
             return Some(Backend::Github {
                 owner: c[1].to_string(),
                 repo: c[2].trim_end_matches(".git").to_string(),
             });
         }
-        if let Some(c) = gl.captures(url).or_else(|| gl_dash.captures(url)) {
+        if let Some(c) = gl
+            .as_ref()
+            .and_then(|re| re.captures(url))
+            .or_else(|| gl_dash.as_ref().and_then(|re| re.captures(url)))
+        {
             return Some(Backend::Gitlab {
                 host: c[1].to_string(),
                 path: c[2].to_string(),
@@ -399,11 +405,10 @@ pub fn is_prerelease(version: &str) -> bool {
     // A word marker may stand alone ("2.0-beta", "1.0rc"); a single letter
     // needs a number after it ("1.0b1", "3.0a2"), because projects such as
     // libmad (0.15.1b) and tmux (3.6b) use a trailing letter for releases.
-    let re = Regex::new(
+    Regex::new(
         r"(?i)(?:\d|[.\-_+])(?:(?:alpha|beta|pre|preview|dev|canary|nightly|snapshot|rc)\d*|[abcm]\d+)(?:[.\-_+]|$)",
     )
-    .unwrap();
-    re.is_match(version)
+    .is_ok_and(|re| re.is_match(version))
 }
 
 /// Strip a tag down to the version: `v1.2.3`, `release-1.2.3`, `pkg-1.2.3`.
@@ -454,8 +459,172 @@ pub fn tag_version(tag: &str, name: &str) -> String {
 }
 
 fn get_json(client: &dyn RegistryClient, url: &str) -> Result<serde_json::Value> {
-    let body = client.get(url).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let body = fetch(client, url)?;
     serde_json::from_slice(&body).with_context(|| format!("parse {url}"))
+}
+
+/// Fetch `url` only when it is https, has no userinfo, and its host is not
+/// loopback, private, link-local, or a metadata address. Path segments of
+/// `.` or `..` are refused so a joined project name cannot change the host's
+/// resource. Query strings stay: registry APIs use them.
+fn fetch(client: &dyn RegistryClient, url: &str) -> Result<Vec<u8>> {
+    ensure_public_https(url)?;
+    client.get(url).map_err(|error| anyhow::anyhow!("{error}"))
+}
+
+fn ensure_public_https(url: &str) -> Result<()> {
+    if url
+        .chars()
+        .any(|c| c == '\r' || c == '\n' || c.is_control())
+    {
+        anyhow::bail!("{url}: refused, the URL contains a control character");
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        anyhow::bail!("{url}: refused, a registry URL is fetched over https only");
+    };
+    if rest.contains('#') {
+        anyhow::bail!("{url}: refused, a registry URL has no fragment");
+    }
+    let (authority, after) = rest.split_once('/').unwrap_or((rest, ""));
+    if authority.is_empty() || authority.contains('@') {
+        anyhow::bail!("{url}: refused, a registry URL has no userinfo and names a host");
+    }
+    let host = authority_host(authority);
+    if host.is_empty() || host_is_blocked(host) {
+        anyhow::bail!("{url}: refused, {host} is not a public registry host");
+    }
+    let path = after.split('?').next().unwrap_or(after);
+    for segment in path.split('/') {
+        if segment.is_empty() {
+            continue;
+        }
+        let decoded = percent_decode_segment(segment);
+        // GitLab's project id is one path segment with `%2F` between group
+        // and project. That decodes to a slash, which is not traversal:
+        // each component still has to be a real name. `%2e%2e%2f` decodes
+        // to `../` and still fails here.
+        if decoded_path_escapes(&decoded) {
+            anyhow::bail!("{url}: refused, the path escapes the host");
+        }
+    }
+    Ok(())
+}
+
+fn authority_host(authority: &str) -> &str {
+    if let Some(rest) = authority.strip_prefix('[') {
+        return rest.split_once(']').map(|(host, _)| host).unwrap_or(rest);
+    }
+    authority
+        .split_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(authority)
+}
+
+fn host_is_blocked(host: &str) -> bool {
+    let host = host.trim_matches(|c| c == '[' || c == ']');
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower == "metadata.google.internal"
+        || lower == "metadata.internal"
+    {
+        return true;
+    }
+    if let Some(ip) = parse_ipv4(&lower) {
+        return ipv4_blocked(ip);
+    }
+    if lower.contains(':') {
+        return ipv6_blocked(&lower);
+    }
+    false
+}
+
+fn parse_ipv4(host: &str) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut parts = host.split('.');
+    for slot in &mut out {
+        let part = parts.next()?;
+        if part.is_empty() || part.len() > 3 || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        *slot = part.parse().ok()?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(out)
+}
+
+fn ipv4_blocked(ip: [u8; 4]) -> bool {
+    match ip {
+        [0, ..] | [10, ..] | [127, ..] | [169, 254, ..] | [192, 168, ..] | [255, 255, 255, 255] => {
+            true
+        }
+        [172, second, ..] if (16..32).contains(&second) => true,
+        [100, second, ..] if (64..128).contains(&second) => true,
+        _ => false,
+    }
+}
+
+fn ipv6_blocked(host: &str) -> bool {
+    let host = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    if host == "::" || host == "::1" {
+        return true;
+    }
+    if let Some(mapped) = host.strip_prefix("::ffff:") {
+        if let Some(ip) = parse_ipv4(mapped) {
+            return ipv4_blocked(ip);
+        }
+    }
+    host.starts_with("fe80:")
+        || host.starts_with("fc")
+        || host.starts_with("fd")
+        || host.starts_with("::ffff:127.")
+        || host.starts_with("::ffff:10.")
+        || host.starts_with("::ffff:169.254.")
+}
+
+fn decoded_path_escapes(decoded: &str) -> bool {
+    if decoded.contains(['\\', '?', '#']) || decoded.chars().any(char::is_control) {
+        return true;
+    }
+    decoded
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+}
+
+fn percent_decode_segment(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && bytes[index + 1].is_ascii_hexdigit()
+            && bytes[index + 2].is_ascii_hexdigit()
+        {
+            let hi = match bytes[index + 1] {
+                b'0'..=b'9' => bytes[index + 1] - b'0',
+                b'a'..=b'f' => bytes[index + 1] - b'a' + 10,
+                b'A'..=b'F' => bytes[index + 1] - b'A' + 10,
+                _ => 0,
+            };
+            let lo = match bytes[index + 2] {
+                b'0'..=b'9' => bytes[index + 2] - b'0',
+                b'a'..=b'f' => bytes[index + 2] - b'a' + 10,
+                b'A'..=b'F' => bytes[index + 2] - b'A' + 10,
+                _ => 0,
+            };
+            out.push((hi << 4) | lo);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Every version the backend lists, before filtering. Already-dropped
@@ -555,7 +724,7 @@ pub fn list_candidates(
         }
         Backend::Cran { package } => {
             let url = format!("https://cran.r-project.org/web/packages/{package}/DESCRIPTION");
-            let body = client.get(&url).map_err(|e| anyhow::anyhow!("{e}"))?;
+            let body = fetch(client, &url)?;
             let text = String::from_utf8_lossy(&body);
             if let Some(v) = text.lines().find_map(|l| l.strip_prefix("Version:")) {
                 let v = v.trim().to_string();
@@ -590,7 +759,7 @@ pub fn list_candidates(
             // so the page without it is the listing, when it can be read.
             let base = url
                 .split_once('?')
-                .and_then(|(base, _)| client.get(base).ok());
+                .and_then(|(base, _)| fetch(client, base).ok());
             let mut pages = vec![match base {
                 Some(body) => String::from_utf8_lossy(&body).into_owned(),
                 None => read_listing(url, client)?,
@@ -642,9 +811,9 @@ pub fn list_candidates(
 /// (`.../tags/scorep-10.1/`, `.../hwloc/v2.13/downloads/`) often lists the
 /// same files one or two levels up.
 fn read_listing(url: &str, client: &dyn RegistryClient) -> Result<String> {
-    let err = match client.get(url) {
+    let err = match fetch(client, url) {
         Ok(body) => return Ok(String::from_utf8_lossy(&body).into_owned()),
-        Err(err) => anyhow::anyhow!("{err}"),
+        Err(err) => err,
     };
     let mut dir = url.trim_end_matches('/');
     for _ in 0..2 {
@@ -658,7 +827,7 @@ fn read_listing(url: &str, client: &dyn RegistryClient) -> Result<String> {
         {
             break;
         }
-        if let Ok(body) = client.get(&format!("{parent}/")) {
+        if let Ok(body) = fetch(client, &format!("{parent}/")) {
             return Ok(String::from_utf8_lossy(&body).into_owned());
         }
         dir = parent;
@@ -673,9 +842,11 @@ fn nvidia_candidates(
     client: &dyn RegistryClient,
 ) -> Result<Vec<Candidate>> {
     let base = format!("https://developer.download.nvidia.com/compute/{product}/redist/");
-    let body = client.get(&base).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let body = fetch(client, &base)?;
     let html = String::from_utf8_lossy(&body);
-    let re = Regex::new(r"redistrib_(\d+(?:\.\d+)+)\.json").unwrap();
+    let Some(re) = Regex::new(r"redistrib_(\d+(?:\.\d+)+)\.json").ok() else {
+        return Ok(Vec::new());
+    };
     let mut labels: Vec<String> = re.captures_iter(&html).map(|c| c[1].to_string()).collect();
     labels.sort_by(|a, b| cmp_version(b, a));
     labels.dedup();
@@ -730,13 +901,13 @@ fn no_backend_reason(ec: &ResolvedEasyconfig) -> &'static str {
 /// cannot be read.
 fn versioned_dirs(url: &str, client: &dyn RegistryClient) -> Vec<String> {
     let Some(c) = Regex::new(r"^(https?://.+/)([^/]*?)(\d+(?:\.\d+)+)([^/]*)/(.*)$")
-        .unwrap()
-        .captures(url)
+        .ok()
+        .and_then(|re| re.captures(url))
     else {
         return Vec::new();
     };
     let (parent, pre, post, tail) = (&c[1], &c[2], &c[4], &c[5]);
-    let Ok(body) = client.get(parent) else {
+    let Ok(body) = fetch(client, parent) else {
         return Vec::new();
     };
     let html = String::from_utf8_lossy(&body);
@@ -801,10 +972,14 @@ pub fn decide(
         .transpose()?;
     // A package revision on the tag (NCCL's v2.32.3-1) is not part of a
     // version written without a dash.
-    let revision = Regex::new(r"^([0-9][0-9.]*[0-9])-[0-9]+$").unwrap();
+    let revision = Regex::new(r"^([0-9][0-9.]*[0-9])-[0-9]+$").ok();
     for c in candidates.iter_mut().filter(|c| c.dropped.is_none()) {
         if !current.contains('-') {
-            if let Some(base) = revision.captures(&c.version).map(|m| m[1].to_string()) {
+            if let Some(base) = revision
+                .as_ref()
+                .and_then(|re| re.captures(&c.version))
+                .map(|m| m[1].to_string())
+            {
                 c.version = base;
             }
         }
@@ -1527,5 +1702,39 @@ mod tests {
             report.reason.as_deref(),
             Some("the core distribution ended")
         );
+    }
+
+    #[test]
+    fn a_metadata_or_loopback_url_is_not_fetched() {
+        for url in [
+            "http://169.254.169.254/latest/dynamic/instance-identity/document",
+            "https://127.0.0.1/foo/-/archive/1/x.tar.gz",
+            "https://gitlab.com@10.0.0.5/g/p/-/archive/1/f.tar.gz",
+            "https://api.github.com/repos/octocat/Hello-World/../../torvalds/linux/releases?per_page=100",
+            "https://gitlab.example/api/v4/projects/%2e%2e%2fsecret/releases",
+            "https://gitlab.example/api/v4/projects/mlz%2F..%2Flibcerf/releases",
+            "https://example.org/foo/%2e/%2e%2e/bar",
+        ] {
+            let error = ensure_public_https(url).expect_err(url);
+            let text = error.to_string();
+            assert!(
+                text.contains("refused"),
+                "{url}: {text}"
+            );
+        }
+        assert!(ensure_public_https("https://example.org/fasttree/").is_ok());
+        assert!(ensure_public_https(
+            "https://jugit.example.de/api/v4/projects/mlz%2Flibcerf/releases?per_page=100"
+        )
+        .is_ok());
+        let recipe = ec(
+            "Account",
+            "1.0",
+            &["http://169.254.169.254/latest/dynamic/instance-identity/"],
+        );
+        let report = latest(&recipe, &BTreeMap::new(), &MapClient::default()).expect("report");
+        assert_eq!(report.state, "unknown");
+        let reason = report.reason.unwrap_or_default();
+        assert!(reason.contains("refused"), "{reason}");
     }
 }

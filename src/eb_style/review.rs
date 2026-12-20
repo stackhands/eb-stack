@@ -653,11 +653,14 @@ fn parse_check_contrib_output(text: &str) -> Vec<ParsedContrib> {
             fail_path = None;
             continue;
         }
-        if let Some(captures) = PYCODESTYLE_LINE.captures(trimmed) {
+        if let Some(captures) = PYCODESTYLE_LINE
+            .as_ref()
+            .and_then(|re| re.captures(trimmed))
+        {
             parsed.push(parsed_style_line(&captures));
             continue;
         }
-        if let Some(captures) = ERROR_LINE.captures(trimmed) {
+        if let Some(captures) = ERROR_LINE.as_ref().and_then(|re| re.captures(trimmed)) {
             let message = captures
                 .get(1)
                 .map(|value| value.as_str().trim().to_string())
@@ -747,12 +750,11 @@ fn truncate_chars(text: &str, max: usize) -> String {
     out
 }
 
-static PYCODESTYLE_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(.+?):(\d+):(\d+):\s*([A-Z]\d+)\s+(.*)$").expect("pycodestyle regex")
-});
+static PYCODESTYLE_LINE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^(.+?):(\d+):(\d+):\s*([A-Z]\d+)\s+(.*)$").ok());
 
-static ERROR_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:ERROR|Error):\s*(.+)$").expect("error regex"));
+static ERROR_LINE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)^(?:ERROR|Error):\s*(.+)$").ok());
 
 /// String templates EasyBuild resolves (`%(name)s` and the rest).
 ///

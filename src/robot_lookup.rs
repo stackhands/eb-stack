@@ -106,18 +106,22 @@ pub fn candidate_paths(root: &Path, name: &str, full_version: &str) -> [PathBuf;
 pub fn versionprefix_of(text: &str) -> Result<String, String> {
     use regex::Regex;
     use std::sync::LazyLock;
-    static ASSIGNED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^versionprefix\s*=").expect("versionprefix regex"));
-    static LITERAL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m)^versionprefix\s*=\s*(?:'([^'\\]*)'|"([^"\\]*)")\s*(?:#.*)?$"#)
-            .expect("versionprefix literal regex")
+    static ASSIGNED: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?m)^versionprefix\s*=").ok());
+    static LITERAL: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r#"(?m)^versionprefix\s*=\s*(?:'([^'\\]*)'|"([^"\\]*)")\s*(?:#.*)?$"#).ok()
     });
-    let assignments = ASSIGNED.find_iter(text).count();
+    let assignments = ASSIGNED
+        .as_ref()
+        .map(|re| re.find_iter(text).count())
+        .unwrap_or(0);
     if assignments == 0 {
         return Ok(String::new());
     }
     let literals: Vec<String> = LITERAL
-        .captures_iter(text)
+        .as_ref()
+        .into_iter()
+        .flat_map(|re| re.captures_iter(text))
         .map(|c| {
             c.get(1)
                 .or_else(|| c.get(2))

@@ -483,15 +483,13 @@ impl Facts {
                 evidence,
             );
         }
-        let test_failures = self.test.as_ref().is_some_and(|test| {
+        if let Some(test) = self.test.as_ref().filter(|test| {
             test.reframe_failed == Some(true)
                 || test
                     .reason
                     .as_deref()
                     .is_some_and(|reason| reason.contains("produced failures"))
-        });
-        if test_failures {
-            let test = self.test.as_ref().expect("test row");
+        }) {
             let mut evidence = test.failed_items.clone();
             evidence.extend(
                 test.reason
@@ -636,16 +634,24 @@ fn tarball_line(row: &Row) -> String {
 /// `eessi-2025.06-software-linux-x86_64-amd-zen2-17931241740.tar.zst` is
 /// `x86_64/amd/zen2`. Target names use `_`, never `-`.
 fn target_from_tarball(name: &str) -> Option<String> {
-    static TARBALL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"eessi-[0-9.]+-[a-z]+-linux-([A-Za-z0-9_-]+)-[0-9]+\.tar").expect("regex")
-    });
+    static TARBALL: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"eessi-[0-9.]+-[a-z]+-linux-([A-Za-z0-9_-]+)-[0-9]+\.tar"));
     TARBALL
+        .as_ref()?
         .captures(name)
         .map(|captures| captures[1].replace('-', "/"))
 }
 
+fn compiled(pattern: &str) -> Option<Regex> {
+    Regex::new(pattern).ok()
+}
+
 fn capture(pattern: &Regex, text: &str) -> Option<String> {
     pattern.captures(text).map(|c| c[1].to_string())
+}
+
+fn capture_ready(pattern: &LazyLock<Option<Regex>>, text: &str) -> Option<String> {
+    capture(pattern.as_ref()?, text)
 }
 
 fn parse_input(input: &BotInput) -> Vec<Facts> {
@@ -678,11 +684,10 @@ fn parse_input(input: &BotInput) -> Vec<Facts> {
 const MERGE_FAILED: &str =
     "Unable to download or merge changes between the source branch and the destination branch";
 
-static JOB_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"job id `([0-9]+)`").expect("regex"));
-static SLURM_OUT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"slurm-([0-9]+)\.out").expect("regex"));
-static RESULT_NAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"_bot_job([0-9]+)\.(?:result|test)").expect("regex"));
+static JOB_ID: LazyLock<Option<Regex>> = LazyLock::new(|| compiled(r"job id `([0-9]+)`"));
+static SLURM_OUT: LazyLock<Option<Regex>> = LazyLock::new(|| compiled(r"slurm-([0-9]+)\.out"));
+static RESULT_NAME: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compiled(r"_bot_job([0-9]+)\.(?:result|test)"));
 
 fn parse_comment(name: &str, text: &str) -> Vec<Facts> {
     let mut jobs = Vec::new();
@@ -716,24 +721,25 @@ fn parse_comment(name: &str, text: &str) -> Vec<Facts> {
 }
 
 fn parse_job_segment(name: &str, text: &str) -> Facts {
-    static INSTANCE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"New job on instance `([^`]+)`").expect("regex"));
-    static REPOSITORY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"for repository `([^`]+)`").expect("regex"));
-    static TARGET: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"Building for: `([^`]+)`").expect("regex"));
-    static ROW: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^\|[^|]*\|(finished|test result)\|(.*)\|\s*$").expect("regex")
-    });
+    static INSTANCE: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"New job on instance `([^`]+)`"));
+    static REPOSITORY: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"for repository `([^`]+)`"));
+    static TARGET: LazyLock<Option<Regex>> = LazyLock::new(|| compiled(r"Building for: `([^`]+)`"));
+    static ROW: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"(?m)^\|[^|]*\|(finished|test result)\|(.*)\|\s*$"));
     let mut facts = Facts {
         sources: vec![name.into()],
-        job_id: capture(&JOB_ID, text).or_else(|| capture(&SLURM_OUT, text)),
-        instance: capture(&INSTANCE, text),
-        repository: capture(&REPOSITORY, text),
-        target: capture(&TARGET, text),
+        job_id: capture_ready(&JOB_ID, text).or_else(|| capture_ready(&SLURM_OUT, text)),
+        instance: capture_ready(&INSTANCE, text),
+        repository: capture_ready(&REPOSITORY, text),
+        target: capture_ready(&TARGET, text),
         ..Facts::default()
     };
-    for row in ROW.captures_iter(text) {
+    let Some(row_re) = ROW.as_ref() else {
+        return facts;
+    };
+    for row in row_re.captures_iter(text) {
         let parsed = parse_description(&row[2]);
         if &row[1] == "finished" {
             facts.build = Some(parsed);
@@ -748,14 +754,14 @@ fn parse_job_segment(name: &str, text: &str) -> Facts {
 /// ``- handling command `build architecture:... instance:...` resulted in:``
 /// followed by `- no jobs were submitted`.
 fn parse_bot_update(name: &str, text: &str) -> Vec<Facts> {
-    static HANDLING: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"handling command `([^`]+)` resulted in").expect("regex"));
-    static FIELD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(architecture|repository|instance):(\S+)").expect("regex"));
+    static HANDLING: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"handling command `([^`]+)` resulted in"));
+    static FIELD: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"(architecture|repository|instance):(\S+)"));
     let mut jobs = Vec::new();
     let mut command: Option<(String, String)> = None;
     for line in text.lines() {
-        if let Some(captures) = HANDLING.captures(line) {
+        if let Some(captures) = HANDLING.as_ref().and_then(|regex| regex.captures(line)) {
             command = Some((
                 captures[1].to_string(),
                 line.trim().trim_start_matches("- ").into(),
@@ -771,7 +777,11 @@ fn parse_bot_update(name: &str, text: &str) -> Vec<Facts> {
                 no_jobs: Some(line),
                 ..Facts::default()
             };
-            for field in FIELD.captures_iter(&command) {
+            let Some(field_re) = FIELD.as_ref() else {
+                jobs.push(facts);
+                continue;
+            };
+            for field in field_re.captures_iter(&command) {
                 let value = Some(field[2].to_string());
                 match &field[1] {
                     "architecture" => facts.target = value,
@@ -788,69 +798,78 @@ fn parse_bot_update(name: &str, text: &str) -> Vec<Facts> {
 /// The bot's job result description, the HTML `bot/check-build.sh` and
 /// `bot/check-test.sh` write into `comment_description`.
 fn parse_description(html: &str) -> Row {
-    static SUMMARY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"<summary>([^<]*)").expect("regex"));
-    static REASON: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"_Reason_</dt><dd>(.*?)</dd>").expect("regex"));
-    static ITEM: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(:white_check_mark:|:x:) (.*?)<br/>").expect("regex"));
-    static ENTRIES: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"entries: ([0-9]+)").expect("regex"));
-    static TARBALL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"<summary><code>([^<]*\.tar[^<]*)</code></summary>").expect("regex")
-    });
+    static SUMMARY: LazyLock<Option<Regex>> = LazyLock::new(|| compiled(r"<summary>([^<]*)"));
+    static REASON: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"_Reason_</dt><dd>(.*?)</dd>"));
+    static ITEM: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"(:white_check_mark:|:x:) (.*?)<br/>"));
+    static ENTRIES: LazyLock<Option<Regex>> = LazyLock::new(|| compiled(r"entries: ([0-9]+)"));
+    static TARBALL: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"<summary><code>([^<]*\.tar[^<]*)</code></summary>"));
     let mut row = Row {
-        success: SUMMARY.captures(html).and_then(|c| {
-            if c[1].contains("SUCCESS") {
-                Some(true)
-            } else if c[1].contains("FAILURE") {
-                Some(false)
-            } else {
-                None
-            }
-        }),
-        reason: REASON.captures(html).map(|c| strip_tags(&c[1])),
-        entries: capture(&ENTRIES, html).and_then(|n| n.parse().ok()),
+        success: SUMMARY
+            .as_ref()
+            .and_then(|regex| regex.captures(html))
+            .and_then(|c| {
+                if c[1].contains("SUCCESS") {
+                    Some(true)
+                } else if c[1].contains("FAILURE") {
+                    Some(false)
+                } else {
+                    None
+                }
+            }),
+        reason: REASON
+            .as_ref()
+            .and_then(|regex| regex.captures(html))
+            .map(|c| strip_tags(&c[1])),
+        entries: capture_ready(&ENTRIES, html).and_then(|n| n.parse().ok()),
         no_artefacts: html.contains("No artefacts were created or found"),
-        tarball: capture(&TARBALL, html),
+        tarball: capture_ready(&TARBALL, html),
         ..Row::default()
     };
-    for item in ITEM.captures_iter(html) {
-        let ok = &item[1] == ":white_check_mark:";
-        let text = strip_tags(&item[2]);
-        let found = text.starts_with("found");
-        let slot = if text.contains("job output file") {
-            Some((&mut row.output_found, ok))
-        } else if text.contains("FATAL:") {
-            Some((&mut row.fatal, found))
-        } else if text.contains("ERROR:") {
-            Some((&mut row.error, found))
-        } else if text.contains("FAILED:") {
-            Some((&mut row.failed, found))
-        } else if text.contains("required modules missing:") {
-            Some((&mut row.req_missing, found))
-        } else if text.contains("No missing installations") {
-            Some((&mut row.no_missing, found))
-        } else if text.contains("created!") {
-            Some((&mut row.tarball_created, found))
-        } else if text.contains("test case") {
-            Some((&mut row.reframe_failed, found))
-        } else {
-            None
-        };
-        if let Some((slot, value)) = slot {
-            *slot = Some(value);
-        }
-        if !ok {
-            row.failed_items.push(text);
+    if let Some(item_re) = ITEM.as_ref() {
+        for item in item_re.captures_iter(html) {
+            let ok = &item[1] == ":white_check_mark:";
+            let text = strip_tags(&item[2]);
+            let found = text.starts_with("found");
+            let slot = if text.contains("job output file") {
+                Some((&mut row.output_found, ok))
+            } else if text.contains("FATAL:") {
+                Some((&mut row.fatal, found))
+            } else if text.contains("ERROR:") {
+                Some((&mut row.error, found))
+            } else if text.contains("FAILED:") {
+                Some((&mut row.failed, found))
+            } else if text.contains("required modules missing:") {
+                Some((&mut row.req_missing, found))
+            } else if text.contains("No missing installations") {
+                Some((&mut row.no_missing, found))
+            } else if text.contains("created!") {
+                Some((&mut row.tarball_created, found))
+            } else if text.contains("test case") {
+                Some((&mut row.reframe_failed, found))
+            } else {
+                None
+            };
+            if let Some((slot, value)) = slot {
+                *slot = Some(value);
+            }
+            if !ok {
+                row.failed_items.push(text);
+            }
         }
     }
     row
 }
 
 fn strip_tags(html: &str) -> String {
-    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").expect("regex"));
-    TAG.replace_all(html, "")
+    static TAG: LazyLock<Option<Regex>> = LazyLock::new(|| compiled(r"<[^>]*>"));
+    let stripped = match TAG.as_ref() {
+        Some(tag) => tag.replace_all(html, "").into_owned(),
+        None => html.to_string(),
+    };
+    stripped
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -887,7 +906,7 @@ fn parse_result_file(name: &str, text: &str) -> Facts {
     let test = text.lines().any(|line| line.trim() == "[TEST]");
     let mut facts = Facts {
         sources: vec![name.into()],
-        job_id: capture(&RESULT_NAME, name).or_else(|| capture(&SLURM_OUT, text)),
+        job_id: capture_ready(&RESULT_NAME, name).or_else(|| capture_ready(&SLURM_OUT, text)),
         ..Facts::default()
     };
     if test {
@@ -947,10 +966,10 @@ const BOT_MARKERS: &[&str] = &[
 const MAX_EVIDENCE: usize = 12;
 
 fn parse_log(name: &str, text: &str) -> Facts {
-    static TARBALL_CREATED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\.tar.* created!").expect("regex"));
-    static TARBALL_NAME: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(eessi-[^/ ]*\.tar[^/ ]*) created!").expect("regex"));
+    static TARBALL_CREATED: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"\.tar.* created!"));
+    static TARBALL_NAME: LazyLock<Option<Regex>> =
+        LazyLock::new(|| compiled(r"(eessi-[^/ ]*\.tar[^/ ]*) created!"));
     let lines = text
         .lines()
         .filter(|line| !line.starts_with(">> searching for "))
@@ -964,8 +983,14 @@ fn parse_log(name: &str, text: &str) -> Facts {
             failed: has("FAILED: "),
             req_missing: has(" required modules missing:"),
             no_missing: has("No missing installations"),
-            tarball_created: Some(lines.iter().any(|line| TARBALL_CREATED.is_match(line))),
-            tarball: lines.iter().find_map(|line| capture(&TARBALL_NAME, line)),
+            tarball_created: Some(lines.iter().any(|line| {
+                TARBALL_CREATED
+                    .as_ref()
+                    .is_some_and(|regex| regex.is_match(line))
+            })),
+            tarball: lines
+                .iter()
+                .find_map(|line| capture_ready(&TARBALL_NAME, line)),
             ..Row::default()
         },
         empty_tarball: has(">> Creating tarball") == Some(true)
@@ -1011,8 +1036,23 @@ fn parse_log(name: &str, text: &str) -> Facts {
     }
     Facts {
         sources: vec![name.into()],
-        job_id: capture(&SLURM_OUT, name),
+        job_id: capture_ready(&SLURM_OUT, name),
         log: Some(log),
         ..Facts::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tarball_target_uses_the_compiled_pattern() {
+        assert_eq!(
+            target_from_tarball("eessi-2025.06-software-linux-x86_64-amd-zen2-17931241740.tar.zst")
+                .as_deref(),
+            Some("x86_64/amd/zen2")
+        );
+        assert_eq!(target_from_tarball("not-a-tarball"), None);
     }
 }

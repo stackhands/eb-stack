@@ -747,10 +747,9 @@ pub fn llvm_site_layer_warnings(
     groups
         .into_values()
         .map(|group| {
-            let version = if group.versions.len() == 1 {
-                group.versions.iter().next().expect("one version").clone()
-            } else {
-                "<version>".to_string()
+            let version = match group.versions.iter().next() {
+                Some(version) if group.versions.len() == 1 => version.clone(),
+                _ => "<version>".to_string(),
             };
             let flag = format!("{family}/{version}", family = group.family);
             if group.from_easystack {

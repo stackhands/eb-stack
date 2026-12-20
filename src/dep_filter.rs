@@ -150,7 +150,13 @@ fn split_name_version(spec: &str) -> Result<Option<(&str, &str)>, FilterDepsErro
             reason: "Incorrect specification for dependency to filter".into(),
         });
     }
-    Ok(Some(spec.split_once('=').expect("one separator")))
+    let Some(pair) = spec.split_once('=') else {
+        return Err(FilterDepsError {
+            spec: spec.to_string(),
+            reason: "Incorrect specification for dependency to filter".into(),
+        });
+    };
+    Ok(Some(pair))
 }
 
 fn parse_version_range(version_spec: &str) -> Result<VersionRange, FilterDepsError> {

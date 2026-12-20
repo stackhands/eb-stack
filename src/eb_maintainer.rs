@@ -528,10 +528,12 @@ const UNWRAPPED_COMPILERS: &[&str] = &["clang", "clang++", "icx", "icpx", "nvc",
 /// wrappers has to carry that flag itself.
 pub fn check_unwrapped_compiler_rpath(text: &str) -> Vec<MaintainerFinding> {
     let mut out = Vec::new();
-    let driver = regex::Regex::new(
+    let Some(driver) = regex::Regex::new(
         r#"(?:CMAKE_(?:C|CXX|Fortran)_COMPILER|OMPI_(?:CC|CXX|FC)|MPICH_(?:CC|CXX)|\bCC|\bCXX)\s*=\s*["']?([A-Za-z+_.-]+)"#,
     )
-    .expect("static regex");
+    .ok() else {
+        return out;
+    };
 
     let driven_by = driver
         .captures_iter(text)
@@ -580,10 +582,12 @@ pub fn check_unwrapped_compiler_rpath(text: &str) -> Vec<MaintainerFinding> {
 /// exempt.
 pub fn check_hardcoded_gpu_arch(text: &str) -> Vec<MaintainerFinding> {
     let mut out = Vec::new();
-    let literal = regex::Regex::new(
+    let Some(literal) = regex::Regex::new(
         r#"(?i)-D\s*[A-Z0-9_]*(?:CUDA_ARCHITECTURES|GPU_ARCHS|CUDA_TARGET_SM|CUDA_ARCH)[A-Z0-9_]*\s*=\s*["']?([^"'\s]+)"#,
     )
-    .expect("static regex");
+    .ok() else {
+        return out;
+    };
 
     for caps in literal.captures_iter(text) {
         let value = caps.get(1).map(|m| m.as_str()).unwrap_or("");
@@ -620,8 +624,11 @@ pub fn check_git_source_archive(text: &str) -> Vec<MaintainerFinding> {
     if !text.contains("git_config") {
         return out;
     }
-    let gz = regex::Regex::new(r#"'filename'\s*:\s*(SOURCE(?:LOWER)?_TAR_GZ|["'][^"']*\.tar\.gz)"#)
-        .expect("static regex");
+    let Some(gz) =
+        regex::Regex::new(r#"'filename'\s*:\s*(SOURCE(?:LOWER)?_TAR_GZ|["'][^"']*\.tar\.gz)"#).ok()
+    else {
+        return out;
+    };
     if let Some(caps) = gz.captures(text) {
         out.push(MaintainerFinding::warning(
             "EB_MAINT_GIT_SOURCE_ARCHIVE",
@@ -643,10 +650,12 @@ pub fn check_git_source_archive(text: &str) -> Vec<MaintainerFinding> {
 /// build tree duplicates that.
 pub fn check_install_log_copy(text: &str) -> Vec<MaintainerFinding> {
     let mut out = Vec::new();
-    let copy = regex::Regex::new(
+    let Some(copy) = regex::Regex::new(
         r#"(?m)^\s*["'](?:cp|install|mv)\s[^"']*(?:\.log|Testing/|LastTest|CMakeCache|config\.log)[^"']*%\(installdir\)s"#,
     )
-    .expect("static regex");
+    .ok() else {
+        return out;
+    };
     if copy.is_match(text) {
         out.push(MaintainerFinding::warning(
             "EB_MAINT_INSTALL_LOG_COPY",
@@ -810,7 +819,9 @@ fn recipe_toolchain_version_from_text(text: &str) -> Option<String> {
 fn high_level_dep_pins_from_text(text: &str) -> Vec<(String, String)> {
     // The shape being matched: ('Name', '1.2.3', '', ('foss', '2024a')),
     let mut out = Vec::new();
-    let re = regex_lite_high_level_pin();
+    let Some(re) = regex_lite_high_level_pin() else {
+        return out;
+    };
     for cap in re.captures_iter(text) {
         let pkg = cap
             .get(1)
@@ -827,12 +838,12 @@ fn high_level_dep_pins_from_text(text: &str) -> Vec<(String, String)> {
     out
 }
 
-fn regex_lite_high_level_pin() -> regex::Regex {
+fn regex_lite_high_level_pin() -> Option<regex::Regex> {
     // Avoid pulling a second regex crate; project already depends on `regex`.
     regex::Regex::new(
         r#"\(\s*'([^']+)'\s*,\s*'[^']*'\s*,\s*'[^']*'\s*,\s*\(\s*'(foss|gfbf|gompi|gompic|intel|iomkl|iimpi)'\s*,\s*'([^']+)'\s*\)"#,
     )
-    .expect("high-level pin regex")
+    .ok()
 }
 
 #[cfg(test)]

@@ -163,6 +163,10 @@ pub struct SbomFacts<'a> {
     /// different flags is a different binary, and an SBOM that omits it
     /// describes something nobody can reproduce (doi:10.1109/ms.2021.3073045).
     pub build_environment: Option<&'a BTreeMap<String, String>>,
+    /// Recipe paths whose parsed name, version, versionsuffix, or toolchain
+    /// did not match the lock row. Recorded so a checksum from that file is
+    /// not attested under the locked purl.
+    pub identity_mismatches: Option<&'a [String]>,
 }
 
 /// Build-environment metadata from the current host for SBOM/test qualification.
@@ -254,6 +258,7 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
         unresolved,
         input_hashes,
         build_environment,
+        identity_mismatches,
     } = facts;
     let toolchain_label = lock.toolchain.label();
     let mut package_refs: HashMap<String, String> = HashMap::new();
@@ -272,10 +277,9 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
 
     for p in &lock.packages {
         let package_toolchain = p.toolchain.label();
-        let r = package_refs
-            .get(&package_identity(p))
-            .expect("every locked package was just keyed")
-            .clone();
+        let Some(r) = package_refs.get(&package_identity(p)).cloned() else {
+            continue;
+        };
 
         let mut properties = vec![
             ("easybuild:toolchain".to_string(), package_toolchain),
@@ -347,10 +351,9 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
 
     let mut dependencies = Vec::new();
     for p in &lock.packages {
-        let r = package_refs
-            .get(&package_identity(p))
-            .expect("every locked package was just keyed")
-            .clone();
+        let Some(r) = package_refs.get(&package_identity(p)).cloned() else {
+            continue;
+        };
         let mut depends_on = Vec::new();
         if let Some(map) = runtime_dep_map {
             for token in mapped(map, p, &package_refs).into_iter().flatten() {
@@ -393,6 +396,14 @@ pub fn lock_to_bom_with_facts(lock: &StackLock, facts: SbomFacts<'_>) -> Bom {
     if let Some(missing) = unresolved {
         for req in missing {
             metadata_properties.push(("eb_stack:unresolved_requirement".to_string(), req.clone()));
+        }
+    }
+    if let Some(paths) = identity_mismatches {
+        for path in paths {
+            metadata_properties.push((
+                "eb_stack:recipe_identity_mismatch".to_string(),
+                path.clone(),
+            ));
         }
     }
     let mut bom = Document {
@@ -886,11 +897,14 @@ pub struct SbomReadStats {
 
 /// Where a lock's `easyconfig_path` is on disk.
 ///
-/// An absolute path is used as written. A relative path is the file next to
-/// the lock when that file exists, and otherwise the path against the
-/// process directory. A solve run from the repository root still finds
-/// `fixtures/...` paths; a later `stack sbom` whose working directory is
-/// elsewhere still finds paths stored relative to the lock.
+/// An absolute path is used as written. A relative path resolves next to
+/// the lock when that file exists; otherwise against the process working
+/// directory when that file exists (so `stack solve --easyconfigs rel/...
+/// --lock-out /tmp/stack.lock.json` followed by `stack sbom --lock
+/// /tmp/stack.lock.json` still resolves the same tree, with
+/// `recipe_matches_lock` verifying package identity and MCP `confine_read`
+/// confining every path). When absent in both places, the path beside the
+/// lock is returned so missing-recipe diagnostics stay anchored to the lock.
 pub fn resolve_lock_easyconfig(lock_dir: &Path, easyconfig_path: &str) -> PathBuf {
     let path = std::path::Path::new(easyconfig_path);
     if easyconfig_path.is_empty() || path.is_absolute() {
@@ -899,8 +913,10 @@ pub fn resolve_lock_easyconfig(lock_dir: &Path, easyconfig_path: &str) -> PathBu
     let beside_lock = lock_dir.join(path);
     if beside_lock.is_file() {
         beside_lock
-    } else {
+    } else if path.is_file() {
         path.to_path_buf()
+    } else {
+        beside_lock
     }
 }
 
@@ -923,6 +939,8 @@ pub fn lock_to_cyclonedx_from_recipes(
             build_dep_map: Some(&read.build),
             artifacts: Some(&read.artifacts),
             build_environment: Some(&build_environment),
+            unresolved: Some(&read.unresolved),
+            identity_mismatches: Some(&read.identity_mismatches),
             ..SbomFacts::default()
         },
     );
@@ -933,7 +951,20 @@ struct LockRecipeRead {
     artifacts: HashMap<String, ArtifactFacts>,
     runtime: HashMap<String, Vec<String>>,
     build: HashMap<String, Vec<String>>,
+    unresolved: Vec<String>,
+    identity_mismatches: Vec<String>,
     stats: SbomReadStats,
+}
+
+fn recipe_matches_lock(
+    package: &crate::domain::LockPackage,
+    resolved: &crate::eb_parse::ResolvedEasyconfig,
+) -> bool {
+    resolved.name == package.name
+        && resolved.version == package.version
+        && resolved.versionsuffix.as_deref().unwrap_or("")
+            == package.versionsuffix.as_deref().unwrap_or("")
+        && crate::hierarchy::toolchains_match(&resolved.toolchain, &package.toolchain)
 }
 
 fn lock_directory(lock_file: &Path) -> &Path {
@@ -1041,24 +1072,33 @@ fn read_lock_recipes(lock: &StackLock, lock_dir: &Path) -> LockRecipeRead {
     let mut artifacts = HashMap::new();
     let mut runtime = HashMap::new();
     let mut build = HashMap::new();
+    let mut unresolved = Vec::new();
+    let mut identity_mismatches = Vec::new();
     let mut stats = SbomReadStats::default();
     for package in &lock.packages {
         let key = package_identity(package);
+        let path = resolve_lock_easyconfig(lock_dir, &package.easyconfig_path);
         let Some(resolved) = (!package.easyconfig_path.is_empty())
-            .then(|| {
-                crate::eb_parse::resolve_easyconfig_file(&resolve_lock_easyconfig(
-                    lock_dir,
-                    &package.easyconfig_path,
-                ))
-                .ok()
-            })
+            .then(|| crate::eb_parse::resolve_easyconfig_file(&path).ok())
             .flatten()
         else {
             stats.recipes_unreadable += 1;
-            runtime.insert(key.clone(), Vec::new());
-            build.insert(key, Vec::new());
+            // Absent means unknown. An empty vector would mean the recipe
+            // declared no dependencies and the composition could say complete.
+            unresolved.push(if package.easyconfig_path.is_empty() {
+                format!("{key}: missing easyconfig")
+            } else {
+                path.display().to_string()
+            });
             continue;
         };
+        if !recipe_matches_lock(package, &resolved) {
+            stats.recipes_unreadable += 1;
+            let shown = path.display().to_string();
+            identity_mismatches.push(shown.clone());
+            unresolved.push(format!("recipe_identity_mismatch:{shown}"));
+            continue;
+        }
         stats.recipes_read += 1;
         if !resolved.checksums.is_empty() || !resolved.source_urls.is_empty() {
             stats.with_artifact_facts += 1;
@@ -1085,6 +1125,8 @@ fn read_lock_recipes(lock: &StackLock, lock_dir: &Path) -> LockRecipeRead {
         artifacts,
         runtime,
         build,
+        unresolved,
+        identity_mismatches,
         stats,
     }
 }
@@ -1420,7 +1462,7 @@ mod artifact_facts_tests {
     use super::*;
     use crate::domain::*;
 
-    fn one_package_lock() -> StackLock {
+    pub(super) fn one_package_lock() -> StackLock {
         StackLock {
             schema_version: 1,
             toolchain: Toolchain {
@@ -1866,5 +1908,56 @@ mod build_environment_tests {
                 .unwrap_or_else(|| panic!("{key} missing from {props:?}"));
             assert_eq!(found["value"], host[key]);
         }
+    }
+
+    #[test]
+    fn resolve_lock_easyconfig_stays_beside_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let resolved = resolve_lock_easyconfig(dir.path(), "recipes/zlib-1.2.13.eb");
+        assert_eq!(resolved, dir.path().join("recipes/zlib-1.2.13.eb"));
+    }
+
+    #[test]
+    fn a_missing_recipe_is_not_a_complete_inventory() {
+        let dir = tempfile::tempdir().unwrap();
+        let (json, stats) = lock_to_cyclonedx_from_recipes(
+            &artifact_facts_tests::one_package_lock(),
+            &dir.path().join("stack.lock.json"),
+        );
+        assert_eq!(stats.recipes_unreadable, 1);
+        assert_eq!(json["compositions"][0]["aggregate"], "incomplete");
+        let text = json.to_string();
+        assert!(text.contains("eb_stack:unresolved_requirement"), "{text}");
+        assert!(!text.contains("\"aggregate\":\"complete\""));
+    }
+
+    #[test]
+    fn a_recipe_identity_mismatch_is_not_attested() {
+        let dir = tempfile::tempdir().unwrap();
+        let recipe = dir.path().join("e/Example/Example-1.2.3-foss-2025a.eb");
+        std::fs::create_dir_all(recipe.parent().unwrap()).unwrap();
+        std::fs::write(
+            &recipe,
+            "easyblock = 'ConfigureMake'\n\
+             name = 'Example'\n\
+             version = '9.9.9'\n\
+             homepage = 'https://example.invalid/example'\n\
+             description = 'Example'\n\
+             toolchain = {'name': 'foss', 'version': '2025a'}\n",
+        )
+        .unwrap();
+        let (json, stats) = lock_to_cyclonedx_from_recipes(
+            &artifact_facts_tests::one_package_lock(),
+            &dir.path().join("stack.lock.json"),
+        );
+        assert_eq!(stats.recipes_unreadable, 1);
+        assert_eq!(stats.recipes_read, 0);
+        assert_eq!(json["compositions"][0]["aggregate"], "incomplete");
+        let text = json.to_string();
+        assert!(
+            text.contains("eb_stack:recipe_identity_mismatch")
+                || text.contains("recipe_identity_mismatch"),
+            "{text}"
+        );
     }
 }

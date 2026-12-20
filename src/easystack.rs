@@ -170,7 +170,9 @@ pub fn parse_easystack_written(
         let (name, options) = match item {
             Value::String(name) => (name.as_str(), None),
             Value::Mapping(map) if map.len() == 1 => {
-                let (key, value) = map.iter().next().expect("one key");
+                let Some((key, value)) = map.iter().next() else {
+                    continue;
+                };
                 let Some(name) = key.as_str() else { continue };
                 (name, value.get("options"))
             }
@@ -268,9 +270,9 @@ fn llvm_family_version_rest<'a>(label: &'a str, family: &str) -> Option<&'a str>
 
 /// Toolchain names whose presence in a filename means it is not a system
 /// recipe, followed by the toolchain version up to the next dash.
-static TOOLCHAIN_IN_FILENAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+static TOOLCHAIN_IN_FILENAME: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
     regex::Regex::new(r"-(GCCcore|GCC|foss|gompi|gfbf|intel|iimpi|iimkl|intel-compilers|lfoss|lompi|lfbf|llvm-compilers|nvompi|nvofbf|NVHPC|nvidia-compilers|iccifort|fosscuda|gcccuda)-([0-9][^-]*)")
-        .expect("static pattern")
+        .ok()
 });
 
 /// An easyconfig filename split at its toolchain.
@@ -294,7 +296,7 @@ pub struct FilenameToolchain {
 pub fn filename_toolchain(file: &str) -> Option<FilenameToolchain> {
     let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
     let stem = base.strip_suffix(".eb").unwrap_or(base);
-    let found = TOOLCHAIN_IN_FILENAME.captures(stem)?;
+    let found = TOOLCHAIN_IN_FILENAME.as_ref()?.captures(stem)?;
     let whole = found.get(0)?;
     let toolchain = format!("{}-{}", &found[1], &found[2]);
     let parts: Vec<&str> = stem[..whole.start()].split('-').collect();
@@ -350,7 +352,10 @@ impl EessiLayout {
             .any(|m| file.contains(&format!("-{m}.eb")) || file.contains(&format!("-{m}-")));
         let tail = if in_generation {
             self.generation.clone()
-        } else if TOOLCHAIN_IN_FILENAME.is_match(file) {
+        } else if TOOLCHAIN_IN_FILENAME
+            .as_ref()
+            .is_some_and(|re| re.is_match(file))
+        {
             return Err(format!(
                 "{file} uses a toolchain outside generation {} ({})",
                 self.generation,

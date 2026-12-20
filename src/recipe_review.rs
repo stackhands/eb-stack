@@ -126,7 +126,9 @@ pub fn criterion_text(numeral: &str) -> &'static str {
 /// Components of a version as `LooseVersion` splits it: runs of digits (read
 /// as integers), runs of lowercase letters, and any other text between them.
 fn loose_version_parts(version: &str) -> Vec<String> {
-    let re = Regex::new(r"\d+|[a-z]+|\.").expect("static pattern");
+    let Some(re) = Regex::new(r"\d+|[a-z]+|\.").ok() else {
+        return vec![version.to_string()];
+    };
     let mut parts: Vec<String> = Vec::new();
     let mut last = 0;
     for found in re.find_iter(version) {
@@ -506,11 +508,13 @@ fn differs_by_version_only(sibling: &str, recipe: &str, old: &str, new: &str) ->
 /// Name and the text after the version of a dependency tuple on one line,
 /// which may follow `param = [`.
 fn dependency_entry(line: &str) -> Option<(String, String)> {
-    static ENTRY: OnceLock<Regex> = OnceLock::new();
-    let re = ENTRY.get_or_init(|| {
-        Regex::new(r#"^\s*(?:\w+\s*\+?=\s*\[\s*)?\(\s*(?:'([^']+)'|"([^"]+)")\s*,\s*(.*)$"#)
-            .expect("static pattern")
-    });
+    static ENTRY: OnceLock<Option<Regex>> = OnceLock::new();
+    let re = ENTRY
+        .get_or_init(|| {
+            Regex::new(r#"^\s*(?:\w+\s*\+?=\s*\[\s*)?\(\s*(?:'([^']+)'|"([^"]+)")\s*,\s*(.*)$"#)
+                .ok()
+        })
+        .as_ref()?;
     let caps = re.captures(line)?;
     let name = caps.get(1).or_else(|| caps.get(2))?.as_str().to_string();
     let rest = caps.get(3)?.as_str();
@@ -557,9 +561,10 @@ const VERSIONED_PARAMS: [&str; 5] = [
 ];
 
 fn toolchain_name(text: &str) -> Option<String> {
-    static NAME: OnceLock<Regex> = OnceLock::new();
+    static NAME: OnceLock<Option<Regex>> = OnceLock::new();
     let re = NAME
-        .get_or_init(|| Regex::new(r#"['"]name['"]\s*:\s*['"]([^'"]+)"#).expect("static pattern"));
+        .get_or_init(|| Regex::new(r#"['"]name['"]\s*:\s*['"]([^'"]+)"#).ok())
+        .as_ref()?;
     re.captures(text).map(|caps| caps[1].to_string())
 }
 
@@ -604,14 +609,14 @@ impl Analysis {
         if text.trim().is_empty() {
             return None;
         }
-        static HEX: OnceLock<Regex> = OnceLock::new();
-        let hex = HEX.get_or_init(|| Regex::new(r"[0-9a-f]{64}").expect("static pattern"));
+        static HEX: OnceLock<Option<Regex>> = OnceLock::new();
+        let hex = HEX.get_or_init(|| Regex::new(r"[0-9a-f]{64}").ok());
         let block = own.owner[index].map(|at| &own.blocks[at]);
         let param = block.map(|b| b.param.clone()).unwrap_or_default();
         if text.trim_start().starts_with('#') {
             return Some((Class::Gratuitous, "comment-only change".into(), param));
         }
-        if hex.is_match(text) {
+        if hex.as_ref().is_some_and(|re| re.is_match(text)) {
             return Some((Class::Expected, "checksum".into(), param));
         }
         let Some(block) = block else {

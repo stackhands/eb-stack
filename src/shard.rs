@@ -415,9 +415,9 @@ pub fn plan_with(
     let mut load: Vec<(u64, usize)> = vec![(0, 0); k];
     let mut shard_groups: Vec<Vec<usize>> = vec![Vec::new(); k];
     for g in by_weight {
-        let target = (0..k)
-            .min_by_key(|&s| (load[s].0, load[s].1, s))
-            .expect("at least one shard");
+        let Some(target) = (0..k).min_by_key(|&s| (load[s].0, load[s].1, s)) else {
+            continue;
+        };
         load[target].0 += group_weight[g];
         load[target].1 += 1;
         shard_groups[target].push(g);

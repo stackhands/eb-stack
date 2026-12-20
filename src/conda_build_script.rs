@@ -29,8 +29,8 @@ const SUMMARY_STEPS: usize = 5;
 /// Longest step text kept in a summary.
 const STEP_WIDTH: usize = 72;
 
-fn regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
-    cell.get_or_init(|| Regex::new(pattern).expect("pattern is a literal in this file"))
+fn regex<'a>(cell: &'a OnceLock<Option<Regex>>, pattern: &str) -> Option<&'a Regex> {
+    cell.get_or_init(|| Regex::new(pattern).ok()).as_ref()
 }
 
 /// Raise the build-script and Meson wrap overlay residuals for a
@@ -94,12 +94,16 @@ fn build_script(
 
 /// The recipe-directory file a one-line `script:` runs, if it names one.
 fn named_script_file(line: &str, recipe_dir: &Path) -> Option<String> {
-    static CELL: OnceLock<Regex> = OnceLock::new();
+    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     let named = regex(
         &CELL,
         r#"^(?:(?:bash|sh|call|cmd\s+/c)\s+)?["']?(?:(?:\$\{?RECIPE_DIR\}?|%RECIPE_DIR%)[/\\])?([A-Za-z0-9_.\-]+\.(?:sh|bat))["']?$"#,
     );
-    let file = named.captures(line.trim())?.get(1)?.as_str().to_string();
+    let file = named
+        .and_then(|re| re.captures(line.trim()))?
+        .get(1)?
+        .as_str()
+        .to_string();
     recipe_dir.join(&file).is_file().then_some(file)
 }
 
@@ -283,10 +287,10 @@ fn logical_lines(lines: &[String]) -> Vec<String> {
 }
 
 fn heredoc_terminator(line: &str) -> Option<String> {
-    static CELL: OnceLock<Regex> = OnceLock::new();
+    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     let heredoc = regex(&CELL, r#"<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?"#);
     heredoc
-        .captures(line)
+        .and_then(|re| re.captures(line))
         .and_then(|caps| caps.get(1))
         .map(|word| word.as_str().to_string())
 }
@@ -326,19 +330,19 @@ fn first_word(command: &str) -> &str {
 }
 
 fn names_platform(condition: &str) -> bool {
-    static CELL: OnceLock<Regex> = OnceLock::new();
+    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     regex(
         &CELL,
         r"(?i)darwin|osx|macos|\bwin(32|64)?\b|\bwindows\b|linux|uname|OSTYPE|target_platform",
     )
-    .is_match(condition)
+    .is_some_and(|re| re.is_match(condition))
 }
 
 /// Whether a platform condition holds on Linux.
 fn applies_to_linux(condition: &str) -> bool {
-    static NEGATED: OnceLock<Regex> = OnceLock::new();
+    static NEGATED: OnceLock<Option<Regex>> = OnceLock::new();
     let lower = condition.to_ascii_lowercase();
-    let negated = regex(&NEGATED, r"!=|!\s*\[|\bnot\b").is_match(&lower);
+    let negated = regex(&NEGATED, r"!=|!\s*\[|\bnot\b").is_some_and(|re| re.is_match(&lower));
     let names_linux = lower.contains("linux");
     let names_other = lower.contains("darwin")
         || lower.contains("osx")
@@ -401,22 +405,22 @@ fn unreproduced_step(command: &str, kind: ScriptKind) -> Option<String> {
 
 /// `sed -i`, `sed --in-place` and `perl -pi` edit source files in place.
 fn is_in_place_edit(command: &str) -> bool {
-    static CELL: OnceLock<Regex> = OnceLock::new();
+    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     regex(
         &CELL,
         r"^(?:g?sed\s+(?:-[A-Za-z]*\s+)*(?:-[A-Za-z]*i|--in-place)|perl\s+(?:-[A-Za-z]*\s+)*-[A-Za-z]*i)",
     )
-    .is_match(command)
+    .is_some_and(|re| re.is_match(command))
 }
 
 /// Leading `NAME=value` assignments are environment for the command.
 fn strip_assignments(command: &str) -> &str {
-    static CELL: OnceLock<Regex> = OnceLock::new();
+    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     let assignment = regex(
         &CELL,
         r#"^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+"#,
     );
-    match assignment.find(command) {
+    match assignment.and_then(|re| re.find(command)) {
         Some(found) => &command[found.end()..],
         None => command,
     }
@@ -424,13 +428,13 @@ fn strip_assignments(command: &str) -> &str {
 
 /// The file a command runs or reads from the recipe directory.
 fn recipe_dir_helper(command: &str) -> Option<String> {
-    static CELL: OnceLock<Regex> = OnceLock::new();
+    static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     let helper = regex(
         &CELL,
         r"(?:\$\{RECIPE_DIR\}|\$RECIPE_DIR|%RECIPE_DIR%)[/\\]([A-Za-z0-9_.\-/\\]+)",
     );
     helper
-        .captures(command)
+        .and_then(|re| re.captures(command))
         .and_then(|caps| caps.get(1))
         .map(|file| file.as_str().to_string())
 }

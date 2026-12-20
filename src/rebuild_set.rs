@@ -880,7 +880,9 @@ fn collapse_review(rows: Vec<RebuildRow>) -> Vec<RebuildRow> {
     }
     for mut group in grouped.into_values() {
         if group.len() == 1 {
-            rest.push(group.pop().expect("review row"));
+            if let Some(row) = group.pop() {
+                rest.push(row);
+            }
             continue;
         }
         rest.push(merge_review(group));

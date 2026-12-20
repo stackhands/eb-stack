@@ -168,9 +168,9 @@ fn merge_inventory(into: &mut ModuleInventory, from: ModuleInventory) {
             .cloned();
         match key {
             Some(key) => {
-                into.get_mut(&key)
-                    .expect("key was just found in the inventory")
-                    .extend(versions);
+                if let Some(slot) = into.get_mut(&key) {
+                    slot.extend(versions);
+                }
             }
             None => {
                 into.insert(name, versions);

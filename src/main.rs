@@ -4252,11 +4252,20 @@ fn run_recipe(command: RecipeCommand) -> Result<()> {
                         continue;
                     }
                 };
-                let candidate = by_canon
+                let Some(candidate) = by_canon
                     .get(&canon_target)
                     .copied()
                     .or(candidate_owned.as_ref())
-                    .expect("resolved candidate");
+                else {
+                    recipes.push(serde_json::json!({
+                        "rel": rel,
+                        "ok": false,
+                        "error": "resolved candidate missing",
+                        "dropped_exts": false,
+                        "skipped_statements": [],
+                    }));
+                    continue;
+                };
                 let dropped_exts = skipped_statements.iter().any(|statement| {
                     statement.text.contains("exts_list") || statement.message.contains("exts_list")
                 });

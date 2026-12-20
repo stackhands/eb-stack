@@ -133,8 +133,10 @@ impl TreeSources<'_> {
         fill(cache, &entry, |tmp| {
             for (path, text) in &files {
                 let dst = tmp.join(safe_relative(path)?);
-                std::fs::create_dir_all(dst.parent().expect("a file has a parent"))
-                    .map_err(|error| error.to_string())?;
+                let Some(parent) = dst.parent() else {
+                    return Err(format!("path has no parent: {}", dst.display()));
+                };
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                 std::fs::write(&dst, text).map_err(|error| error.to_string())?;
             }
             Ok(files.len())
@@ -159,10 +161,10 @@ fn fill(
     write: impl FnOnce(&Path) -> Result<usize, String>,
 ) -> Result<(), String> {
     std::fs::create_dir_all(cache).map_err(|error| format!("{}: {error}", cache.display()))?;
-    let name = entry
-        .file_name()
-        .expect("a cache entry has a name")
-        .to_string_lossy();
+    let Some(file_name) = entry.file_name() else {
+        return Err(format!("cache entry has no name: {}", entry.display()));
+    };
+    let name = file_name.to_string_lossy();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -224,8 +226,10 @@ pub fn extract_easyconfigs(archive: &[u8], dest: &Path) -> Result<usize, String>
             continue;
         }
         let dst = dest.join(safe_relative(inner)?);
-        std::fs::create_dir_all(dst.parent().expect("a file has a parent"))
-            .map_err(|error| error.to_string())?;
+        let Some(parent) = dst.parent() else {
+            return Err(format!("path has no parent: {}", dst.display()));
+        };
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         let mut bytes = Vec::new();
         entry
             .read_to_end(&mut bytes)

@@ -48,7 +48,7 @@ pub struct InputHash {
 fn hex(digest: &[u8]) -> String {
     let mut out = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        write!(&mut out, "{byte:02x}").expect("writing a digest to String cannot fail");
+        let _ = write!(&mut out, "{byte:02x}");
     }
     out
 }

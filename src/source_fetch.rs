@@ -101,14 +101,73 @@ pub fn source_download_urls(recipe: &ResolvedEasyconfig, file: &SourceFile) -> V
     bases
         .iter()
         .filter(|base| !base.contains("%("))
-        .map(|base| {
-            if base.ends_with('/') {
+        .filter_map(|base| {
+            let url = if base.ends_with('/') {
                 format!("{base}{}", file.download_filename)
             } else {
                 format!("{base}/{}", file.download_filename)
-            }
+            };
+            (!artifact_url_unsafe(&url)).then_some(url)
         })
         .collect()
+}
+
+/// `..`, `?`, `#`, or a control character in a joined artifact URL changes
+/// which object is fetched, so the digest would pin the wrong bytes.
+fn artifact_url_unsafe(url: &str) -> bool {
+    if url
+        .chars()
+        .any(|c| c == '?' || c == '#' || c == '\\' || c == '\r' || c == '\n' || c.is_control())
+    {
+        return true;
+    }
+    let Some((_, rest)) = url.split_once("://") else {
+        return true;
+    };
+    let path = rest.split_once('/').map(|(_, path)| path).unwrap_or("");
+    path.split('/').any(|segment| {
+        if segment.is_empty() {
+            return false;
+        }
+        let decoded = percent_decode_segment(segment);
+        decoded == "."
+            || decoded == ".."
+            || decoded.contains('/')
+            || decoded.contains('\\')
+            || decoded.contains('?')
+            || decoded.contains('#')
+    })
+}
+
+fn percent_decode_segment(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && bytes[index + 1].is_ascii_hexdigit()
+            && bytes[index + 2].is_ascii_hexdigit()
+        {
+            let hi = hex_nibble(bytes[index + 1]);
+            let lo = hex_nibble(bytes[index + 2]);
+            out.push((hi << 4) | lo);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_nibble(byte: u8) -> u8 {
+    match byte {
+        b'0'..=b'9' => byte - b'0',
+        b'a'..=b'f' => byte - b'a' + 10,
+        b'A'..=b'F' => byte - b'A' + 10,
+        _ => 0,
+    }
 }
 
 /// `PythonPackage.extra_options` sets `source_urls` to `[PYPI_SOURCE]` when
@@ -133,6 +192,11 @@ fn pypi_source_base(name: &str) -> Option<String> {
         .find(|(key, _)| *key == "PYPI_SOURCE")
         .map(|(_, value)| *value)?;
     let letter = name.chars().next()?;
+    if artifact_url_unsafe(&format!("https://pypi.example/{name}"))
+        || artifact_url_unsafe(&format!("https://pypi.example/{letter}"))
+    {
+        return None;
+    }
     Some(
         pattern
             .replace("%(nameletter)s", &letter.to_string())
@@ -144,7 +208,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
     for byte in digest {
-        write!(&mut out, "{byte:02x}").expect("writing to String cannot fail");
+        let _ = write!(&mut out, "{byte:02x}");
     }
     out
 }
@@ -162,6 +226,11 @@ fn get_https(client: &dyn RegistryClient, url: &str) -> Result<Vec<u8>, String> 
     if !https {
         return Err(format!(
             "{url}: not fetched, a source is downloaded over https only"
+        ));
+    }
+    if artifact_url_unsafe(url) {
+        return Err(format!(
+            "{url}: not fetched, the artifact path escapes the host named in the recipe"
         ));
     }
     client.get(url).map_err(|error| error.to_string())
@@ -566,6 +635,47 @@ fn rebased_patch_dirs(request: &BumpPackageRequest, name: &str) -> Vec<std::path
     dirs
 }
 
+fn github_segment(value: &str) -> Result<String, String> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.contains('/')
+        || value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '?' | '#' | '\\' | ' '))
+    {
+        return Err(format!("refused GitHub path {value:?}"));
+    }
+    let mut out = String::new();
+    for c in value.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') {
+            out.push(c);
+        } else {
+            let mut buf = [0u8; 4];
+            for byte in c.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One or more GitHub path segments. `.` and `..` are refused; other
+/// characters outside the unreserved set are percent-encoded.
+fn github_path(value: &str) -> Result<String, String> {
+    if value.is_empty() {
+        return Err("refused GitHub path \"\"".into());
+    }
+    let mut out = String::new();
+    for (index, segment) in value.split('/').enumerate() {
+        if index > 0 {
+            out.push('/');
+        }
+        out.push_str(&github_segment(segment)?);
+    }
+    Ok(out)
+}
+
 /// The commit a GitHub ref names, from the commits endpoint.
 fn github_commit(
     client: &dyn RegistryClient,
@@ -573,8 +683,10 @@ fn github_commit(
     repo: &str,
     reference: &str,
 ) -> Result<String, String> {
-    let encoded = reference.replace('+', "%2B");
-    let url = format!("https://api.github.com/repos/{owner}/{repo}/commits/{encoded}");
+    let owner = github_segment(owner)?;
+    let repo = github_segment(repo)?;
+    let reference = github_path(reference)?;
+    let url = format!("https://api.github.com/repos/{owner}/{repo}/commits/{reference}");
     let body = client
         .get(&url)
         .map_err(|error| format!("{url}: {error}"))?;
@@ -702,7 +814,22 @@ pub fn bump_release_commits(
             continue;
         }
         let new_commit = match github_commit(client, &owner, &repo, &new_ref) {
-            Ok(commit) => commit,
+            Ok(commit)
+                if commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+            {
+                commit
+            }
+            Ok(commit) => {
+                record(
+                    ResidualSeverity::Blocking,
+                    format!(
+                        "{variable} pins the old release's commit, and the commit of \
+                         {owner}/{repo} {new_ref} was not a 40-digit sha ({commit})"
+                    ),
+                    None,
+                );
+                continue;
+            }
             Err(error) => {
                 record(
                     ResidualSeverity::Blocking,
@@ -1419,6 +1546,30 @@ moduleclass = 'tools'
         assert!(get_https(&MapClient::default(), "http")
             .expect_err("not a URL")
             .contains("https only"));
+    }
+
+    #[test]
+    fn an_artifact_url_with_dotdot_or_a_query_is_not_fetched() {
+        let text = RECIPE.replace(
+            "source_urls = ['https://mirror-a.example.org/src', 'https://mirror-b.example.org/src/']",
+            "source_urls = ['https://github.com/real/repo/archive/']",
+        );
+        let text = text.replace(
+            "sources = [SOURCELOWER_TAR_GZ,",
+            "sources = ['x-1/../../evil/v9.tar.gz',",
+        );
+        let recipe = resolve_easyconfig_str(&text).unwrap();
+        let urls = source_download_urls(&recipe, &recipe.source_files[0]);
+        assert!(urls.is_empty(), "{urls:?}");
+        let error = get_https(
+            &MapClient::default(),
+            "https://github.com/real/repo/archive/x/../../evil/v9.tar.gz",
+        )
+        .expect_err("dotdot");
+        assert!(error.contains("escapes the host"), "{error}");
+        assert!(github_segment("..").is_err());
+        assert!(github_path("v1.2.3/../../git/commits/bbbb").is_err());
+        assert_eq!(github_path("v1.2.3").expect("tag"), "v1.2.3");
     }
 
     #[test]

@@ -53,20 +53,21 @@ impl TestSelector {
         }
     }
 
-    fn regex(self) -> &'static Regex {
-        static R6: OnceLock<Regex> = OnceLock::new();
-        static R7: OnceLock<Regex> = OnceLock::new();
+    fn regex(self) -> Option<&'static Regex> {
+        static R6: OnceLock<Option<Regex>> = OnceLock::new();
+        static R7: OnceLock<Option<Regex>> = OnceLock::new();
         let cell = match self {
             Self::R6 => &R6,
             Self::R7 => &R7,
         };
-        cell.get_or_init(|| Regex::new(self.pattern()).expect("test selector regex"))
+        cell.get_or_init(|| Regex::new(self.pattern()).ok())
+            .as_ref()
     }
 
     /// The make target `line` runs (`tests` or `lapack-test`), or `None`
     /// when the line is not a test command for this selector.
     pub fn target(self, line: &str) -> Option<&str> {
-        self.regex()
+        self.regex()?
             .captures(line)
             .and_then(|found| found.get(1))
             .map(|target| target.as_str())
@@ -74,7 +75,7 @@ impl TestSelector {
 
     /// Whether `line` is a test command for this selector.
     pub fn is_match(self, line: &str) -> bool {
-        self.regex().is_match(line)
+        self.regex().is_some_and(|re| re.is_match(line))
     }
 }
 

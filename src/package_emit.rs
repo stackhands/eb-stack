@@ -56,6 +56,9 @@ pub enum PackageEmitError {
     #[error("invalid EasyBuild parameter name {0:?}")]
     /// A raw parameter is not a name EasyBuild recognises.
     InvalidEasyconfigParameter(String),
+    #[error("{0}")]
+    /// The recipe could not be rendered.
+    Render(String),
 }
 
 /// Render one easyconfig per profile, using each profile's lock.
@@ -107,7 +110,7 @@ pub fn emit_profile_easyconfigs(
                 (!materialized.versionsuffix.is_empty())
                     .then_some(materialized.versionsuffix.as_str()),
             ),
-            text: render_easyconfig(plan, lock, &materialized),
+            text: render_easyconfig(plan, lock, &materialized)?,
         });
     }
     Ok(emitted)
@@ -117,12 +120,14 @@ fn render_easyconfig(
     plan: &PackagePlan,
     lock: &ProfileLock,
     materialized: &crate::package::MaterializedProfile,
-) -> String {
+) -> Result<String, PackageEmitError> {
     let profile = plan
         .profiles
         .iter()
         .find(|profile| profile.name == lock.profile)
-        .expect("profile validated during materialization");
+        .ok_or_else(|| {
+            PackageEmitError::Render(format!("profile {} is not on the plan", lock.profile))
+        })?;
     // A software-specific easyblock is found by name, and EasyBuild's own
     // easyconfigs never spell it out, so the class derived from the name is
     // written as no easyblock line at all.
@@ -151,7 +156,7 @@ fn render_easyconfig(
     } else {
         format!("versionsuffix = '{}'\n", escape_single(versionsuffix))
     };
-    let toolchain_options = render_toolchain_options(&profile.toolchain_options);
+    let toolchain_options = render_toolchain_options(&profile.toolchain_options)?;
     let toolchain_options_line = if toolchain_options.is_empty() {
         String::new()
     } else {
@@ -163,7 +168,7 @@ fn render_easyconfig(
         &materialized.sources,
         &materialized.build.patches,
         materialized.build.source_root.as_deref(),
-    );
+    )?;
     let patch_line = if materialized.build.patches.is_empty() {
         String::new()
     } else {
@@ -211,6 +216,11 @@ fn render_easyconfig(
         .map(|dependency| render_dependency(dependency, &lock.toolchain))
         .collect::<Vec<_>>();
     let moduleclass = plan.build.moduleclass.as_deref().unwrap_or("lib");
+    if !is_py_name(moduleclass) {
+        return Err(PackageEmitError::Render(format!(
+            "invalid moduleclass {moduleclass:?}"
+        )));
+    }
 
     // A CRAN plan with leftovers has to become a Bundle: the extensions are in
     // the plan either way, and the single-RPackage rendering has nowhere to put
@@ -247,7 +257,7 @@ fn render_easyconfig(
         None
     };
     if let Some(kind) = language_bundle {
-        return render_language_bundle(
+        return Ok(render_language_bundle(
             plan,
             materialized,
             kind,
@@ -264,10 +274,10 @@ fn render_easyconfig(
                 runtime_dependencies: &runtime_dependencies,
                 moduleclass,
             },
-        );
+        ));
     }
     if plan.origin == crate::package::PackageOrigin::Cran {
-        return render_language_bundle(
+        return Ok(render_language_bundle(
             plan,
             materialized,
             LanguageBundleKind::R,
@@ -284,7 +294,7 @@ fn render_easyconfig(
                 runtime_dependencies: &runtime_dependencies,
                 moduleclass,
             },
-        );
+        ));
     }
 
     let rendered = format!(
@@ -303,6 +313,7 @@ toolchain = {{'name': '{toolchain_name}', 'version': '{toolchain_version}'}}\n\
 {easyconfig_parameter_lines}\
 {dependency_block}\
 moduleclass = '{moduleclass}'\n",
+        moduleclass = escape_single(moduleclass),
         name = escape_single(&plan.package.name),
         version = escape_single(&plan.package.version),
         homepage = escape_single(homepage),
@@ -314,7 +325,7 @@ moduleclass = '{moduleclass}'\n",
         checksum_lines = source_block.checksums,
         dependency_block = render_dependency_block(&build_dependencies, &runtime_dependencies),
     );
-    crate::eb_style::format_style(&rendered).text
+    Ok(crate::eb_style::format_style(&rendered).text)
 }
 
 #[derive(Clone, Copy)]
@@ -398,7 +409,7 @@ fn render_language_bundle(
 version = '{version}'\n\
 {versionsuffix_line}\n\
 homepage = '{homepage}'\n\
-description = \"\"\"{description}\"\"\"\n\n\
+description = \"\"\"{escaped_description}\"\"\"\n\n\
 toolchain = {{'name': '{toolchain_name}', 'version': '{toolchain_version}'}}\n\
 {toolchain_options_line}\n\
 {easyconfig_parameter_lines}\
@@ -411,10 +422,11 @@ exts_list = {exts}\n\n\
 {build_dependencies}\
 {runtime_dependencies}\
 moduleclass = '{moduleclass}'\n",
+        moduleclass = escape_single(moduleclass),
+        escaped_description = escape_triple(description),
         name = escape_single(&plan.package.name),
         version = escape_single(&plan.package.version),
         homepage = escape_single(homepage),
-        description = description.replace("\"\"\"", "\\\"\\\"\\\""),
         toolchain_name = escape_single(&plan.build.toolchain.name),
         toolchain_version = escape_single(&plan.build.toolchain.version),
         build_dependencies = render_dependency_field("builddependencies", build_dependencies),
@@ -548,7 +560,13 @@ fn render_plain_ext(name: &str, version: &str, checksum: Option<&str>) -> String
 }
 
 /// Prefer conventional EasyBuild key order for common toolchainopts.
-fn render_toolchain_options(options: &BTreeMap<String, bool>) -> String {
+fn is_py_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn render_toolchain_options(options: &BTreeMap<String, bool>) -> Result<String, PackageEmitError> {
     const PREFERRED: &[&str] = &["usempi", "openmp", "pic", "opt", "debug"];
     let mut names = options.keys().cloned().collect::<Vec<_>>();
     names.sort_by(|left, right| {
@@ -562,15 +580,23 @@ fn render_toolchain_options(options: &BTreeMap<String, bool>) -> String {
             .unwrap_or(PREFERRED.len());
         left_rank.cmp(&right_rank).then_with(|| left.cmp(right))
     });
-    names
-        .into_iter()
-        .filter_map(|name| {
-            options
-                .get(&name)
-                .map(|enabled| format!("'{name}': {}", python_bool(*enabled)))
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    let mut rendered = Vec::with_capacity(names.len());
+    for name in names {
+        if !is_py_name(&name) {
+            return Err(PackageEmitError::Render(format!(
+                "invalid toolchainopts key {name:?}"
+            )));
+        }
+        let Some(enabled) = options.get(&name) else {
+            continue;
+        };
+        rendered.push(format!(
+            "'{}': {}",
+            escape_single(&name),
+            python_bool(*enabled)
+        ));
+    }
+    Ok(rendered.join(", "))
 }
 
 struct SourceBlock {
@@ -670,8 +696,9 @@ fn render_sources(
     source_artifacts: &[crate::package::SourceArtifact],
     patches: &[crate::package::PatchArtifact],
     source_root: Option<&str>,
-) -> SourceBlock {
+) -> Result<SourceBlock, PackageEmitError> {
     let mut git_entries: Vec<(&crate::package::SourceArtifact, String)> = Vec::new();
+    let mut missing = Vec::new();
     let resolved = source_artifacts
         .iter()
         .filter_map(|source| {
@@ -696,40 +723,72 @@ fn render_sources(
                         ))
                     }
                     _ => None,
-                })?;
+                });
+            let Some(url) = url else {
+                // A version pin with only a digest is not a fetch. A named
+                // file, tag, commit, checkout, or target without a URL is.
+                let located = source.git.is_some()
+                    || source.filename.is_some()
+                    || source.tag.is_some()
+                    || source.commit.is_some()
+                    || source.target_directory.is_some();
+                if located {
+                    missing.push(
+                        source
+                            .filename
+                            .clone()
+                            .unwrap_or_else(|| "<unnamed source>".into()),
+                    );
+                }
+                return None;
+            };
             Some((source, url))
         })
         .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(PackageEmitError::Render(format!(
+            "source has no url or git: {}",
+            missing.join(", ")
+        )));
+    }
 
     let checksums = git_entries
         .iter()
-        .map(|(source, _)| *source)
-        .chain(resolved.iter().map(|(source, _)| *source))
-        .filter_map(|source| source.sha256.as_ref())
-        .chain(patches.iter().filter_map(|patch| patch.sha256.as_ref()))
-        .map(|checksum| format!("'{}'", escape_single(checksum)))
+        .map(|(source, _)| checksum_slot(source.sha256.as_deref()))
+        .chain(
+            resolved
+                .iter()
+                .map(|(source, _)| checksum_slot(source.sha256.as_deref())),
+        )
+        .chain(
+            patches
+                .iter()
+                .map(|patch| checksum_slot(patch.sha256.as_deref())),
+        )
         .collect::<Vec<_>>();
     let checksum_lines = format!("checksums = {}", render_multiline_list(&checksums));
 
-    if let [(source, url)] = resolved.as_slice() {
-        if source.target_directory.is_none() {
-            if let Some(sources) =
-                try_render_pypi_primary(package_name, package_version, source, url)
-            {
-                return SourceBlock {
-                    prelude: String::new(),
-                    sources,
-                    checksums: checksum_lines,
-                };
-            }
-            if let Some(block) =
-                try_render_github_primary(package_name, package_version, source, url)
-            {
-                return SourceBlock {
-                    prelude: block.prelude,
-                    sources: block.sources,
-                    checksums: checksum_lines,
-                };
+    if git_entries.is_empty() {
+        if let [(source, url)] = resolved.as_slice() {
+            if source.target_directory.is_none() {
+                if let Some(sources) =
+                    try_render_pypi_primary(package_name, package_version, source, url)
+                {
+                    return Ok(SourceBlock {
+                        prelude: String::new(),
+                        sources,
+                        checksums: checksum_lines,
+                    });
+                }
+                if let Some(block) =
+                    try_render_github_primary(package_name, package_version, source, url)
+                {
+                    return Ok(SourceBlock {
+                        prelude: block.prelude,
+                        sources: block.sources,
+                        checksums: checksum_lines,
+                    });
+                }
             }
         }
     }
@@ -740,11 +799,11 @@ fn render_sources(
             .iter()
             .map(|(source, url)| render_source(source, url, source_root)),
     );
-    SourceBlock {
+    Ok(SourceBlock {
         prelude: String::new(),
         sources: format!("sources = {}", render_multiline_list(&sources)),
         checksums: checksum_lines,
-    }
+    })
 }
 
 fn render_git_config(
@@ -835,7 +894,10 @@ fn try_render_github_primary(
         } else if let Some(filename) = source.filename.as_deref() {
             format!("'{}'", escape_single(filename))
         } else {
-            format!("'{repo}-{package_version}.tar.gz'")
+            format!(
+                "'{}'",
+                escape_single(&format!("{repo}-{package_version}.tar.gz"))
+            )
         };
 
     // GITHUB_SOURCE expands to github.com/%(github_account)s/%(name)s/archive.
@@ -858,7 +920,10 @@ fn try_render_github_primary(
     // and review tooling see conventional indentation.
     let dict = [
         "{".to_string(),
-        format!("    'download_filename': '{download_filename}',"),
+        format!(
+            "    'download_filename': '{}',",
+            escape_single(&download_filename)
+        ),
         format!("    'filename': {filename_expr},"),
         "}".to_string(),
     ]
@@ -958,15 +1023,38 @@ fn safe_relative_target(target: &str) -> bool {
 }
 
 fn safe_relative_source_root(root: &str) -> bool {
-    !root.is_empty()
-        && !root.starts_with('/')
-        && root.split('/').all(|component| {
-            !matches!(component, "" | "." | "..")
-                && component.chars().all(|ch| {
-                    ch.is_ascii_alphanumeric()
-                        || matches!(ch, '-' | '_' | '.' | '+' | '%' | '(' | ')')
-                })
-        })
+    !root.is_empty() && !root.starts_with('/') && root.split('/').all(source_root_component_ok)
+}
+
+/// A path component, or one EasyBuild `%(name)s` token plus those characters.
+///
+/// `%(name)s-%(version)s` is the source root EasyBuild expands. A quote, a
+/// slash, or `..` is not a template and is rejected.
+fn source_root_component_ok(component: &str) -> bool {
+    if matches!(component, "" | "." | "..") {
+        return false;
+    }
+    let mut rest = component;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("%(") {
+            let Some((ident, tail)) = after.split_once(")s") else {
+                return false;
+            };
+            if !is_py_name(ident) {
+                return false;
+            }
+            rest = tail;
+            continue;
+        }
+        let Some(ch) = rest.chars().next() else {
+            return false;
+        };
+        if !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '+')) {
+            return false;
+        }
+        rest = &rest[ch.len_utf8()..];
+    }
+    true
 }
 
 fn is_tar_archive(filename: &str) -> bool {
@@ -1071,12 +1159,9 @@ fn dependency_requires_explicit_toolchain(
 fn render_description(description: &str) -> String {
     let trimmed = description.trim();
     if !trimmed.contains('\n') && !trimmed.contains('"') && trimmed.len() <= 100 {
-        return format!("description = \"{trimmed}\"\n");
+        return format!("description = \"{}\"\n", escape_double(trimmed));
     }
-    format!(
-        "description = \"\"\"{}\"\"\"\n",
-        trimmed.replace("\"\"\"", "\\\"\\\"\\\"")
-    )
+    format!("description = \"\"\"{}\"\"\"\n", escape_triple(trimmed))
 }
 
 /// The two dependency fields as upstream lays them out: adjacent, with one
@@ -1147,7 +1232,48 @@ fn render_multiline_list(values: &[String]) -> String {
 }
 
 fn escape_single(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('\'', "\\'")
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                out.push_str(&format!("\\x{:02x}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_double(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c if ((c as u32) < 0x20 && c != '\n') || c == '\u{7f}' => {
+                out.push_str(&format!("\\x{:02x}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_triple(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn python_bool(value: bool) -> &'static str {

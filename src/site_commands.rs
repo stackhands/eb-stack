@@ -1739,7 +1739,17 @@ pub fn run_stack_batch(args: &StackBatchRequest) -> Result<StackBatchRun> {
         let mut pins = BTreeMap::new();
         if let Some(repo) = &args.easyconfigs_repo {
             for root in &batch.roots {
-                if let Some(commit) = release_pin(repo, &args.easybuild_version, root)? {
+                let Some(candidate) = by_file.get(root.as_str()) else {
+                    anyhow::bail!(
+                        "batch root {root} is not an easyconfig in --easyconfigs; refusing to pin from-commit"
+                    );
+                };
+                if let Some(commit) = release_pin(
+                    repo,
+                    &args.easybuild_version,
+                    root,
+                    Path::new(&candidate.easyconfig_path),
+                )? {
                     options
                         .entry(root.clone())
                         .or_default()
@@ -2044,9 +2054,31 @@ pub fn run_stack_batch(args: &StackBatchRequest) -> Result<StackBatchRun> {
     })
 }
 
-/// The `from-commit` pin a root needs: none when the EasyBuild release tag
-/// already carries its file, else the last commit on `HEAD` that touched it.
-fn release_pin(repo: &Path, easybuild_version: &str, file: &str) -> Result<Option<String>> {
+fn easybuild_version_token(version: &str) -> bool {
+    let mut chars = version.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+}
+
+/// The `from-commit` pin a root needs.
+///
+/// `None` only when the release tag's blob equals the parsed file. Otherwise
+/// the pin is `HEAD` when that commit's blob is the parsed file. A missing
+/// path, more than one path, or bytes that differ from both the tag and
+/// `HEAD` is an error: the lock must not name a commit that does not contain
+/// the easyconfig it was built from.
+fn release_pin(
+    repo: &Path,
+    easybuild_version: &str,
+    file: &str,
+    parsed_path: &Path,
+) -> Result<Option<String>> {
+    if !easybuild_version_token(easybuild_version) {
+        anyhow::bail!("--easybuild-version {easybuild_version:?} is not a release token");
+    }
     let git = |args: &[&str]| -> Result<String> {
         let out = crate::git_cmd::git(Some(repo))
             .args(args)
@@ -2062,36 +2094,82 @@ fn release_pin(repo: &Path, easybuild_version: &str, file: &str) -> Result<Optio
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
+    let blob = |spec: &str| -> Result<Option<Vec<u8>>> {
+        let probe = crate::git_cmd::git(Some(repo))
+            .args(["cat-file", "-e", "--end-of-options", spec])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .with_context(|| format!("git cat-file -e {spec} in {}", repo.display()))?;
+        if !probe.status.success() {
+            return Ok(None);
+        }
+        let out = crate::git_cmd::git(Some(repo))
+            .args(["cat-file", "blob", "--end-of-options", spec])
+            .output()
+            .with_context(|| format!("git cat-file blob {spec} in {}", repo.display()))?;
+        if !out.status.success() {
+            anyhow::bail!(
+                "git cat-file blob {spec} in {}: {}",
+                repo.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(Some(out.stdout))
+    };
     let first = file.chars().next().unwrap_or('_').to_ascii_lowercase();
     let listed = git(&[
         "ls-tree",
+        "-z",
         "-r",
         "--name-only",
+        "--end-of-options",
         "HEAD",
+        "--",
         &format!("easybuild/easyconfigs/{first}"),
     ])?;
-    let Some(path) = listed.lines().find(|p| p.ends_with(&format!("/{file}"))) else {
-        return Ok(None);
+    let needle = format!("/{file}");
+    let paths: Vec<&str> = listed
+        .split('\0')
+        .filter(|path| !path.is_empty() && path.ends_with(&needle))
+        .collect();
+    let path = match paths.as_slice() {
+        [one] => *one,
+        [] => anyhow::bail!(
+            "{file} is not in HEAD; refusing a from-commit pin for bytes the lock was not built from"
+        ),
+        many => anyhow::bail!(
+            "{file} matches more than one path in HEAD: {}",
+            many.join(", ")
+        ),
     };
-    let tag = format!("easybuild-easyconfigs-v{easybuild_version}");
+    let parsed = std::fs::read(parsed_path)
+        .with_context(|| format!("read easyconfig {}", parsed_path.display()))?;
+    let tag = format!("refs/tags/easybuild-easyconfigs-v{easybuild_version}");
     git(&[
         "rev-parse",
         "--verify",
-        "--quiet",
+        "--end-of-options",
         &format!("{tag}^{{commit}}"),
     ])
-    .with_context(|| format!("--easyconfigs-repo has no tag {tag}; fetch the tags first"))?;
-    let in_release = crate::git_cmd::git(Some(repo))
-        .args(["cat-file", "-e", &format!("{tag}:{path}")])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if in_release {
+    .with_context(|| {
+        format!(
+            "--easyconfigs-repo has no tag easybuild-easyconfigs-v{easybuild_version}; fetch the tags first"
+        )
+    })?;
+    if blob(&format!("{tag}:{path}"))?.as_deref() == Some(parsed.as_slice()) {
         return Ok(None);
     }
-    let commit = git(&["log", "-1", "--format=%H", "HEAD", "--", path])?;
-    Ok((!commit.is_empty()).then_some(commit))
+    let head_bytes = blob(&format!("HEAD:{path}"))?;
+    if head_bytes.as_deref() != Some(parsed.as_slice()) {
+        anyhow::bail!(
+            "{file} in HEAD is not the easyconfig the lock was built from; refusing to pin from-commit"
+        );
+    }
+    let commit = git(&["rev-parse", "--verify", "--end-of-options", "HEAD"])?;
+    if commit.is_empty() {
+        anyhow::bail!("HEAD has no commit in {}", repo.display());
+    }
+    Ok(Some(commit))
 }
 
 fn load_robot_trees(
@@ -2158,7 +2236,9 @@ fn installed_architectures(
         }
         return Ok(lists);
     }
-    let modules = installed.expect("software-layer checks --installed");
+    let Some(modules) = installed else {
+        return Err(usage("software-layer checks require --installed"));
+    };
     Ok(vec![(args.installed_label.clone(), modules)])
 }
 
@@ -5053,5 +5133,61 @@ mod tests {
             );
             assert!(!root.join("out").exists());
         }
+    }
+
+    #[test]
+    fn release_pin_binds_the_commit_that_holds_the_parsed_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let rel = "easybuild/easyconfigs/z/zlib-1.2.13.eb";
+        std::fs::create_dir_all(repo.join("easybuild/easyconfigs/z")).unwrap();
+        let v1 = b"name = 'zlib'\nversion = '1.2.13'\n";
+        std::fs::write(repo.join(rel), v1).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .expect("git");
+            assert!(status.success(), "{args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", rel]);
+        git(&["commit", "-q", "-m", "add zlib"]);
+        git(&["tag", "easybuild-easyconfigs-v4.9.4"]);
+        let parsed = dir.path().join("parsed.eb");
+        std::fs::write(&parsed, v1).unwrap();
+        assert_eq!(
+            release_pin(&repo, "4.9.4", "zlib-1.2.13.eb", &parsed).unwrap(),
+            None
+        );
+        let v2 = b"name = 'zlib'\nversion = '1.3'\n";
+        std::fs::write(repo.join(rel), v2).unwrap();
+        git(&["add", rel]);
+        git(&["commit", "-q", "-m", "bump zlib"]);
+        std::fs::write(&parsed, v2).unwrap();
+        let pin = release_pin(&repo, "4.9.4", "zlib-1.2.13.eb", &parsed)
+            .unwrap()
+            .expect("HEAD holds the parsed bytes");
+        assert_eq!(pin.len(), 40);
+        let other = dir.path().join("other.eb");
+        std::fs::write(&other, b"name = 'zlib'\nversion = '9'\n").unwrap();
+        let error = release_pin(&repo, "4.9.4", "zlib-1.2.13.eb", &other)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("not the easyconfig") || error.contains("HEAD"),
+            "{error}"
+        );
+        let error = release_pin(&repo, "4.9.4~1", "zlib-1.2.13.eb", &parsed)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("release token"), "{error}");
     }
 }

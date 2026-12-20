@@ -84,21 +84,93 @@ pub struct EmitResult {
 /// declares none. A recipe whose `versionsuffix` still contains an unresolved
 /// `%(...)s` template cannot be named from text alone, so callers pass `None`
 /// and warn instead of emitting a filename with a literal template in it.
+fn filename_piece(label: &str, value: &str, allow_empty: bool) -> Result<(), EmitError> {
+    let unsafe_piece = (!allow_empty && value.is_empty())
+        || value.contains(['/', '\\', '\0'])
+        || value
+            .split(['/', '\\'])
+            .any(|part| part == "." || part == "..");
+    if unsafe_piece {
+        return Err(EmitError::Rewrite(format!(
+            "{label} is not a single filename segment"
+        )));
+    }
+    Ok(())
+}
+
 pub fn easyconfig_filename(
     name: &str,
     version: &str,
     toolchain: &Toolchain,
     versionsuffix: Option<&str>,
-) -> String {
+) -> Result<String, EmitError> {
+    filename_piece("name", name, false)?;
+    filename_piece("version", version, false)?;
+    filename_piece("toolchain", &toolchain.name, false)?;
+    filename_piece("toolchain version", &toolchain.version, true)?;
     let suffix = versionsuffix.unwrap_or("");
+    if !suffix.is_empty() {
+        filename_piece("versionsuffix", suffix, false)?;
+    }
     if crate::hierarchy::is_system_toolchain(toolchain) {
-        format!("{name}-{version}{suffix}.eb")
+        Ok(format!("{name}-{version}{suffix}.eb"))
     } else {
-        format!(
+        Ok(format!(
             "{name}-{version}-{}-{}{suffix}.eb",
             toolchain.name, toolchain.version
-        )
+        ))
     }
+}
+
+fn escape_py(text: &str, quote: char) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(quote);
+            }
+            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                out.push_str(&format!("\\x{:02x}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn py_single(text: &str) -> String {
+    format!("'{}'", escape_py(text, '\''))
+}
+
+fn version_is_delimited(key: &str, version: &str) -> bool {
+    if version.is_empty() {
+        return false;
+    }
+    let bytes = key.as_bytes();
+    let needle = version.as_bytes();
+    let mut from = 0usize;
+    while let Some(rel) = key[from..].find(version) {
+        let at = from + rel;
+        let before_ok = at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
+        let after = at + needle.len();
+        let next = bytes.get(after).copied();
+        let dotted_longer =
+            next == Some(b'.') && bytes.get(after + 1).is_some_and(|c| c.is_ascii_digit());
+        let after_ok = next.is_none_or(|byte| !byte.is_ascii_alphanumeric());
+        if before_ok && after_ok && !dotted_longer {
+            return true;
+        }
+        from = at + needle.len().max(1);
+        if from >= key.len() {
+            break;
+        }
+    }
+    false
 }
 
 /// Whether a raw easyconfig value still holds an EasyBuild `%(key)s` template.
@@ -134,7 +206,7 @@ fn dependency_version(text: &str, name: &str) -> Option<String> {
     );
     let re = regex::Regex::new(&pattern).ok()?;
     re.captures(text)
-        .map(|caps| caps.get(1).expect("version group").as_str().to_string())
+        .and_then(|caps| caps.get(1).map(|group| group.as_str().to_string()))
 }
 
 struct RepeatedArtifactRewrite {
@@ -165,16 +237,46 @@ fn rewrite_repeated_artifact_checksums(
         );
         let re = regex::Regex::new(&pattern).map_err(|e| EmitError::Rewrite(e.to_string()))?;
         let mut replaced = 0usize;
+        let package_name = assign_string_raw(&text, "name").unwrap_or_default();
         let out = re.replace_all(&text, |caps: &regex::Captures| {
+            let Some(key_match) = caps.name("key") else {
+                return caps
+                    .get(0)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
+            };
+            let Some(sep_match) = caps.name("sep") else {
+                return caps
+                    .get(0)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
+            };
+            let key = key_match.as_str();
+            let lower_name = package_name.to_ascii_lowercase();
+            let file = key.rsplit(['/', '\\']).next().unwrap_or(key);
+            let owns_key = file
+                .to_ascii_lowercase()
+                .starts_with(&format!("{lower_name}-"))
+                || file
+                    .to_ascii_lowercase()
+                    .starts_with(&format!("{lower_name}_"))
+                || key.contains("%(name)s")
+                || key.contains("%(namelower)s");
+            if !owns_key || !version_is_delimited(key, old_version) {
+                return caps
+                    .get(0)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
+            }
             replaced += 1;
-            let key =
-                caps.name("key")
-                    .expect("key group")
-                    .as_str()
-                    .replacen(old_version, new_version, 1);
+            let key = key.replacen(old_version, new_version, 1);
             let hash = new_checksum.unwrap_or("");
-            let sep = caps.name("sep").expect("sep group").as_str();
-            format!("{quote}{key}{quote}{sep}{quote}{hash}{quote}")
+            let sep = sep_match.as_str();
+            format!(
+                "{quote}{}{quote}{sep}{quote}{}{quote}",
+                escape_py(&key, quote),
+                escape_py(hash, quote)
+            )
         });
         text = out.into_owned();
         count += replaced;
@@ -324,7 +426,7 @@ pub fn emit_next_generation(source: &str, params: &EmitParams) -> Result<EmitRes
         }
         other => other,
     };
-    let filename = easyconfig_filename(&name, &app_version, &params.toolchain, filename_suffix);
+    let filename = easyconfig_filename(&name, &app_version, &params.toolchain, filename_suffix)?;
     Ok(EmitResult {
         text,
         filename,
@@ -475,7 +577,7 @@ pub fn insert_runtime_dependency(
     if already {
         return Ok(src.to_string());
     }
-    let line = format!("    ('{name}', '{version}'),\n");
+    let line = format!("    ({}, {}),\n", py_single(name), py_single(version));
     if let Some(span) = find_list_span(src, "dependencies")? {
         return Ok(append_list_entry(src, span, &line));
     }
@@ -503,7 +605,7 @@ pub fn insert_build_dependency(src: &str, name: &str, version: &str) -> Result<S
     if already {
         return Ok(src.to_string());
     }
-    let line = format!("    ('{name}', '{version}'),\n");
+    let line = format!("    ({}, {}),\n", py_single(name), py_single(version));
     if let Some((open, close)) = find_list_span(src, "builddependencies")? {
         let body = &src[open..close];
         let entries = body.trim().trim_end_matches(',').trim();
@@ -849,13 +951,13 @@ pub fn append_configopts(src: &str, options: &[String]) -> Result<String, EmitEr
     let Some(last) = re.find_iter(src).last() else {
         let fragments: Vec<String> = options.iter().map(|option| format!("{option} ")).collect();
         let joined = fragments.concat();
-        let rhs = format!("'{}'", joined.trim_end().replace('\'', "\\'"));
+        let rhs = py_single(joined.trim_end());
         return upsert_raw_assignment(src, "configopts", &rhs);
     };
     let end = statement_end(src, last.end());
     let lines: String = options
         .iter()
-        .map(|option| format!("configopts += ' {}'\n", option.replace('\'', "\\'")))
+        .map(|option| format!("configopts += {}\n", py_single(&format!(" {option}"))))
         .collect();
     let mut out = String::with_capacity(src.len() + lines.len() + 1);
     out.push_str(&src[..end]);
@@ -1067,13 +1169,13 @@ fn rewrite_string_assign(src: &str, key: &str, new_val: &str) -> Result<String, 
 
     if re_s.is_match(src) {
         let out = re_s.replace(src, |caps: &regex::Captures| {
-            format!("{}'{}'", &caps["prefix"], new_val)
+            format!("{}{}", &caps["prefix"], py_single(new_val))
         });
         return Ok(out.into_owned());
     }
     if re_d.is_match(src) {
         let out = re_d.replace(src, |caps: &regex::Captures| {
-            format!("{}\"{}\"", &caps["prefix"], new_val)
+            format!("{}\"{}\"", &caps["prefix"], escape_py(new_val, '"'))
         });
         return Ok(out.into_owned());
     }
@@ -1150,11 +1252,15 @@ fn rewrite_toolchain(src: &str, tc: &Toolchain) -> Result<String, EmitError> {
             }
             // Promote SYSTEM to a real toolchain dict in place, preserving the
             // rest of the line (indentation, trailing comment).
-            let in_line = lines[start_line]
-                .find("SYSTEM")
-                .expect("rhs == SYSTEM implies the token is present");
+            let Some(in_line) = lines[start_line].find("SYSTEM") else {
+                return Ok(src.to_string());
+            };
             let abs = line_offsets[start_line] + in_line;
-            let replacement = format!("{{'name': '{}', 'version': '{}'}}", tc.name, tc.version);
+            let replacement = format!(
+                "{{'name': {}, 'version': {}}}",
+                py_single(&tc.name),
+                py_single(&tc.version)
+            );
             let mut out = String::with_capacity(src.len() + replacement.len());
             out.push_str(&src[..abs]);
             out.push_str(&replacement);
@@ -1236,26 +1342,26 @@ fn rewrite_toolchain(src: &str, tc: &Toolchain) -> Result<String, EmitError> {
     let dict = if name_s.is_match(dict) {
         name_s
             .replace(dict, |caps: &regex::Captures| {
-                format!("{}'{}'", &caps[1], tc.name)
+                format!("{}{}", &caps[1], py_single(&tc.name))
             })
             .into_owned()
     } else {
         name_d
             .replace(dict, |caps: &regex::Captures| {
-                format!("{}\"{}\"", &caps[1], tc.name)
+                format!("{}\"{}\"", &caps[1], escape_py(&tc.name, '"'))
             })
             .into_owned()
     };
     let dict = if ver_s.is_match(&dict) {
         ver_s
             .replace(&dict, |caps: &regex::Captures| {
-                format!("{}'{}'", &caps[1], tc.version)
+                format!("{}{}", &caps[1], py_single(&tc.version))
             })
             .into_owned()
     } else {
         ver_d
             .replace(&dict, |caps: &regex::Captures| {
-                format!("{}\"{}\"", &caps[1], tc.version)
+                format!("{}\"{}\"", &caps[1], escape_py(&tc.version, '"'))
             })
             .into_owned()
     };
@@ -1418,7 +1524,15 @@ fn pin_in_patch_literals(body: &str, old_version: &str, patch_names_only: bool) 
             if patch_names_only && !names_patch {
                 quoted.to_string()
             } else {
-                quoted.replace("%(version)s", old_version)
+                let quote = quoted.chars().next().unwrap_or('\'');
+                let inner = quoted
+                    .strip_prefix(quote)
+                    .and_then(|rest| rest.strip_suffix(quote))
+                    .unwrap_or(quoted);
+                format!(
+                    "{quote}{}{quote}",
+                    escape_py(&inner.replace("%(version)s", old_version), quote)
+                )
             }
         })
         .into_owned()
@@ -1647,7 +1761,7 @@ fn rewrite_checksum_value(
     if first == '\'' || first == '"' {
         return Ok(match new_checksum {
             Some(sha) => ValueRewrite {
-                text: rebuild(format!("{first}{sha}{first}")),
+                text: rebuild(format!("{first}{}{first}", escape_py(sha, first))),
                 stale: false,
                 note: None,
             },
@@ -1678,7 +1792,7 @@ fn rewrite_checksum_value(
                     let mut body = String::with_capacity(trimmed.len() + 16);
                     body.push_str(&trimmed[..vstart]);
                     body.push(vquote);
-                    body.push_str(sha);
+                    body.push_str(&escape_py(sha, vquote));
                     body.push(vquote);
                     body.push_str(&trimmed[vend..]);
                     ValueRewrite {
@@ -1718,7 +1832,7 @@ fn rewrite_checksum_value(
                     "checksums that all had to match"
                 };
                 ValueRewrite {
-                    text: rebuild(format!("'{sha}'")),
+                    text: rebuild(py_single(sha)),
                     stale: false,
                     note: Some(format!(
                         "source checksum entry held {} {kind} and was replaced by the single \
@@ -1759,11 +1873,12 @@ struct ChecksumDictPair {
 
 /// Rewrite every filename key of a checksum dict, and each value on its own.
 ///
-/// The stated checksum, when there is one, replaces the first value: that is
-/// the primary source, the same entry `--source-checksum` already names.
-/// Another key whose filename contains the old version, or `%(version)s`, is
-/// a different file of the same release, so its digest is cleared rather than
-/// reused. A key that does not mention the version is left as written.
+/// The stated checksum, when there is one, replaces the first versioned
+/// value: that is the primary source, the same entry `--source-checksum`
+/// already names. Another key whose filename contains the old version, or
+/// `%(version)s`, is a different file of the same release, so its digest is
+/// cleared rather than reused. A key that does not mention the version is
+/// left as written.
 fn rewrite_checksum_dict(
     elem: &str,
     old_version: &str,
@@ -1781,13 +1896,18 @@ fn rewrite_checksum_dict(
     let mut cursor = 0usize;
     let mut stale = false;
     let mut note = None;
-    for (index, pair) in pairs.iter().enumerate() {
+    // One stated digest is the primary source. Later versioned filenames are
+    // other files of that release, so their digests are cleared.
+    let mut stated_checksum = new_checksum;
+    for pair in pairs.iter() {
         let key = &elem[pair.key_start..pair.key_end];
         // A literal old version in the filename, or `%(version)s`, both name
         // the artifact the version bump replaces. The template keeps its
         // spelling; the assignment `version =` is what changes underneath it.
-        let versioned = key.contains(old_version) || key.contains("%(version)s");
-        let new_key = if versioned {
+        let patch = key.contains(".patch") || key.contains(".diff");
+        let versioned =
+            !patch && (version_is_delimited(key, old_version) || key.contains("%(version)s"));
+        let new_key = if versioned && version_is_delimited(key, old_version) {
             key.replacen(old_version, new_version, 1)
         } else {
             key.to_string()
@@ -1795,8 +1915,9 @@ fn rewrite_checksum_dict(
         out.push_str(&elem[cursor..pair.key_start]);
         out.push_str(&new_key);
         out.push_str(&elem[pair.key_end..pair.value_start]);
-        if index == 0 || versioned {
-            let stated = if index == 0 { new_checksum } else { None };
+        if versioned {
+            let stated = stated_checksum;
+            stated_checksum = None;
             let value = rewrite_checksum_value(&elem[pair.value_start..pair.value_end], stated)?;
             stale |= value.stale;
             if note.is_none() {
@@ -1998,6 +2119,14 @@ fn rewrite_source_checksum(
     new_version: &str,
     new_checksum: Option<&str>,
 ) -> Result<ChecksumRewrite, EmitError> {
+    if new_version
+        .chars()
+        .any(|c| c == '\n' || c == '\r' || c == '\0')
+    {
+        return Err(EmitError::Rewrite(
+            "version contains a line break or NUL".into(),
+        ));
+    }
     let Some((list_open_end, list_close_start)) = find_list_span(src, "checksums")? else {
         // No checksums list — nothing to rewrite (not an error).
         return Ok(ChecksumRewrite {
@@ -2131,7 +2260,12 @@ fn dependency_tuple_spans(body: &str) -> Result<Vec<(usize, usize)>, EmitError> 
                 }
                 depth -= 1;
                 if depth == 0 {
-                    spans.push((start.take().expect("tuple start"), index + 1));
+                    let Some(opened) = start.take() else {
+                        return Err(EmitError::Rewrite(
+                            "dependency tuple opener was not recorded".into(),
+                        ));
+                    };
+                    spans.push((opened, index + 1));
                 }
             }
             _ => {}
@@ -2143,6 +2277,53 @@ fn dependency_tuple_spans(body: &str) -> Result<Vec<(usize, usize)>, EmitError> 
         ));
     }
     Ok(spans)
+}
+
+fn tuple_has_trailing_comma(tuple: &str) -> bool {
+    let bytes = tuple.as_bytes();
+    let mut index = bytes.len();
+    while index > 0 && bytes[index - 1].is_ascii_whitespace() {
+        index -= 1;
+    }
+    if index == 0 || bytes[index - 1] != b')' {
+        return false;
+    }
+    index -= 1;
+    while index > 0 && bytes[index - 1].is_ascii_whitespace() {
+        index -= 1;
+    }
+    index > 0 && bytes[index - 1] == b','
+}
+
+fn depth1_paren_groups(tuple: &str) -> usize {
+    let mut depth = 0i32;
+    let mut groups = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    for byte in tuple.bytes() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == active {
+                quote = None;
+            }
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => quote = Some(byte),
+            b'(' => {
+                if depth == 1 {
+                    groups += 1;
+                }
+                depth += 1;
+            }
+            b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    groups
 }
 
 fn rewrite_dependency_tuple(
@@ -2169,18 +2350,20 @@ fn rewrite_dependency_tuple(
         return Ok(tuple.to_string());
     }
 
+    let trailing_comma = tuple_has_trailing_comma(tuple);
+    let separating = outer_commas.saturating_sub(usize::from(trailing_comma));
     let mut edits = Vec::new();
     // A selected build whose versionsuffix the tuple does not state: append it
     // to a two-element tuple, or replace a literal suffix. A suffix written as
     // a variable or a template is the recipe's own choice and stays.
     let mut appended_suffix: Option<&String> = None;
     if let Some(suffix) = suffix_override {
-        if top.len() == 2 && outer_commas == 1 {
+        if top.len() == 2 && separating == 1 {
             appended_suffix = Some(suffix);
         } else if top.len() >= 3 && top[2].depth == 1 {
             let stated = &tuple[top[2].start..top[2].end];
             if !has_unresolved_template(stated) && stated != suffix {
-                edits.push((top[2].start, top[2].end, suffix.clone()));
+                edits.push((top[2].start, top[2].end, escape_py(suffix, top[2].quote)));
             }
         }
     }
@@ -2194,7 +2377,7 @@ fn rewrite_dependency_tuple(
             edits.push((
                 top[1].start,
                 top[1].end,
-                apply_version_override(stated, version),
+                escape_py(&apply_version_override(stated, version), top[1].quote),
             ));
         }
     }
@@ -2203,27 +2386,43 @@ fn rewrite_dependency_tuple(
             .iter()
             .filter(|token| token.depth == 2)
             .collect::<Vec<_>>();
-        if nested.len() >= 2 {
-            edits.push((nested[0].start, nested[0].end, toolchain.name.clone()));
-            edits.push((nested[1].start, nested[1].end, toolchain.version.clone()));
+        let groups = depth1_paren_groups(tuple);
+        if groups > 1 || (groups == 1 && nested.len() != 2) {
+            return Err(EmitError::Rewrite(format!(
+                "dependency {name} has an unsupported explicit toolchain expression"
+            )));
+        }
+        if groups == 1 && nested.len() == 2 {
+            edits.push((
+                nested[0].start,
+                nested[0].end,
+                escape_py(&toolchain.name, nested[0].quote),
+            ));
+            edits.push((
+                nested[1].start,
+                nested[1].end,
+                escape_py(&toolchain.version, nested[1].quote),
+            ));
         } else if dependency_toolchain_must_be_explicit(toolchain, target_toolchain, hierarchy) {
-            if outer_commas >= 3 {
+            if top.len() > 3 {
                 return Err(EmitError::Rewrite(format!(
                     "dependency {name} has an unsupported explicit toolchain expression"
                 )));
             }
             let quote = top[0].quote;
-            let suffix = if outer_commas == 1 {
-                let versionsuffix = appended_suffix.take().map(String::as_str).unwrap_or("");
+            let lead = if trailing_comma { "" } else { ", " };
+            let name_lit = escape_py(&toolchain.name, quote);
+            let version_lit = escape_py(&toolchain.version, quote);
+            let suffix = if separating == 1 {
+                let versionsuffix = appended_suffix
+                    .take()
+                    .map(|suffix| escape_py(suffix, quote))
+                    .unwrap_or_default();
                 format!(
-                    ", {quote}{versionsuffix}{quote}, ({quote}{}{quote}, {quote}{}{quote})",
-                    toolchain.name, toolchain.version
+                    "{lead}{quote}{versionsuffix}{quote}, ({quote}{name_lit}{quote}, {quote}{version_lit}{quote})"
                 )
             } else {
-                format!(
-                    ", ({quote}{}{quote}, {quote}{}{quote})",
-                    toolchain.name, toolchain.version
-                )
+                format!("{lead}({quote}{name_lit}{quote}, {quote}{version_lit}{quote})")
             };
             edits.push((tuple.len() - 1, tuple.len() - 1, suffix));
         }
@@ -2231,10 +2430,11 @@ fn rewrite_dependency_tuple(
 
     if let Some(suffix) = appended_suffix {
         let quote = top[0].quote;
+        let lead = if trailing_comma { "" } else { ", " };
         edits.push((
             tuple.len() - 1,
             tuple.len() - 1,
-            format!(", {quote}{suffix}{quote}"),
+            format!("{lead}{quote}{}{quote}", escape_py(suffix, quote)),
         ));
     }
 
@@ -2310,6 +2510,12 @@ fn dependency_toolchain_must_be_explicit(
         .any(|member| crate::hierarchy::toolchains_match(selected, member))
     {
         return false;
+    }
+    // A hierarchy the caller actually computed is the whole answer. Falling
+    // through to the naming-rule table would hide a toolchain this tree does
+    // not provide.
+    if !hierarchy.is_empty() {
+        return true;
     }
     if crate::hierarchy::is_system_toolchain(target) {
         return !crate::hierarchy::is_system_toolchain(selected);
@@ -2548,7 +2754,7 @@ builddependencies = [
     #[test]
     fn filename_helper_matches_fixture_shape() {
         assert_eq!(
-            easyconfig_filename("GROMACS", "2025.0", &foss("2025b"), None),
+            easyconfig_filename("GROMACS", "2025.0", &foss("2025b"), None).expect("filename"),
             "GROMACS-2025.0-foss-2025b.eb"
         );
     }
@@ -2556,7 +2762,8 @@ builddependencies = [
     #[test]
     fn filename_helper_appends_versionsuffix() {
         assert_eq!(
-            easyconfig_filename("VASP6", "6.6.1", &nvofbf("2025.10"), Some("-ACC")),
+            easyconfig_filename("VASP6", "6.6.1", &nvofbf("2025.10"), Some("-ACC"))
+                .expect("filename"),
             "VASP6-6.6.1-nvofbf-2025.10-ACC.eb"
         );
     }
@@ -2568,11 +2775,11 @@ builddependencies = [
             version: "system".into(),
         };
         assert_eq!(
-            easyconfig_filename("Pkg", "1.2.3", &system, None),
+            easyconfig_filename("Pkg", "1.2.3", &system, None).expect("filename"),
             "Pkg-1.2.3.eb"
         );
         assert_eq!(
-            easyconfig_filename("Pkg", "1.2.3", &system, Some("-extra")),
+            easyconfig_filename("Pkg", "1.2.3", &system, Some("-extra")).expect("filename"),
             "Pkg-1.2.3-extra.eb"
         );
         // `dummy` is the pre-rename spelling of the system toolchain.
@@ -2581,9 +2788,40 @@ builddependencies = [
             version: String::new(),
         };
         assert_eq!(
-            easyconfig_filename("Pkg", "1.2.3", &dummy, None),
+            easyconfig_filename("Pkg", "1.2.3", &dummy, None).expect("filename"),
             "Pkg-1.2.3.eb"
         );
+    }
+
+    #[test]
+    fn a_version_quote_stays_inside_the_literal() {
+        let src = "name = 'Pkg'\nversion = '1.0'\ntoolchain = SYSTEM\n";
+        let out = rewrite_string_assign(src, "version", "1'; import os; os.system('id'); x=")
+            .expect("rewrite");
+        assert!(out.contains("version = '1\\'; import os; os.system(\\'id\\'); x='"));
+        assert!(!out.contains("os.system('id')"));
+    }
+
+    #[test]
+    fn a_checksum_comment_rejects_a_line_break_in_the_version() {
+        let src = "checksums = ['abcd']  # numpy-1.0.tar.gz\n";
+        let err = rewrite_source_checksum(src, "1.0", "1.1\nimport os\n#", None);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn configopts_escape_backslashes_before_quotes() {
+        let src = "name = 'Pkg'\nversion = '1.0'\ntoolchain = SYSTEM\n";
+        let out = append_configopts(src, &[r"\'; import os; os.system('id'); #".to_string()])
+            .expect("append");
+        assert!(out.contains("\\\\'"));
+        assert!(!out.contains("os.system('id')"));
+    }
+
+    #[test]
+    fn a_path_segment_cannot_leave_the_output_directory() {
+        let err = easyconfig_filename("Pkg", "../../.ssh/authorized_keys", &foss("2025b"), None);
+        assert!(err.is_err());
     }
 
     #[test]

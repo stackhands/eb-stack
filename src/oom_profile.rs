@@ -1632,6 +1632,63 @@ pub struct OomCheckReport {
 
 /// Estimate each plan build's peak on each bot node and warn where it
 /// reaches the job's memory.
+/// Partitions the OOM scan uses.
+///
+/// `--node` without `:TARGET` is stamped onto every bot partition selected
+/// for the arches (every partition when no arch is given), using that
+/// partition's real target. `"*"` is not a CPU target: a memory row scoped
+/// to `x86_64/amd/zen4` would miss it and the check would print `oom=0`.
+fn partitions_for_oom(
+    nodes: &[NodeSize],
+    arches: &[String],
+    resources: &BotResources,
+) -> (Vec<Partition>, Vec<String>) {
+    let (selected, mut unknown) = resources.select(arches);
+    if nodes.is_empty() {
+        return (selected.into_iter().cloned().collect(), unknown);
+    }
+    let mut custom = Vec::new();
+    for node in nodes {
+        let targets = if let Some(target) = &node.target {
+            let matched: Vec<&str> = resources
+                .partitions
+                .iter()
+                .filter(|partition| {
+                    partition.target == *target || in_family(&partition.target, target, &['/'])
+                })
+                .map(|partition| partition.target.as_str())
+                .collect();
+            if matched.is_empty() {
+                unknown.push(target.clone());
+                vec![target.clone()]
+            } else {
+                matched.into_iter().map(str::to_string).collect()
+            }
+        } else if selected.is_empty() {
+            unknown.push(format!("{}c-{}MiB", node.cores, node.memory_mib));
+            Vec::new()
+        } else {
+            selected
+                .iter()
+                .map(|partition| partition.target.clone())
+                .collect()
+        };
+        for target in targets {
+            custom.push(Partition {
+                instance: "node".to_string(),
+                node: format!("{}c-{}MiB", node.cores, node.memory_mib),
+                target,
+                accel: None,
+                cores: node.cores,
+                memory_gib: node.memory_mib as f64 / 1024.0,
+                sources: vec!["--node".to_string()],
+            });
+        }
+    }
+    (custom, unknown)
+}
+
+/// Evaluate OOM risks and parallelism budgets for easystacks, node sizes, and hooks.
 pub fn run_oom_check(request: &OomCheckRequest) -> Result<OomCheckReport> {
     if request.easystacks.is_empty() && request.nodes.is_empty() && request.hooks.is_none() {
         return Err(usage(
@@ -1746,40 +1803,7 @@ pub fn run_oom_check(request: &OomCheckRequest) -> Result<OomCheckReport> {
             .candidates
     };
     let builds = plan_builds(&candidates, &starts, &installed);
-    let custom_partitions: Vec<Partition> = if !nodes.is_empty() {
-        let default_target = if request.arches.len() == 1 {
-            request.arches[0].as_str()
-        } else {
-            "*"
-        };
-        nodes
-            .iter()
-            .map(|node| Partition {
-                instance: "node".to_string(),
-                node: format!("{}c-{}MiB", node.cores, node.memory_mib),
-                target: node
-                    .target
-                    .clone()
-                    .unwrap_or_else(|| default_target.to_string()),
-                accel: None,
-                cores: node.cores,
-                memory_gib: node.memory_mib as f64 / 1024.0,
-                sources: vec!["--node".to_string()],
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let (selected_partitions, unknown_arches) = if custom_partitions.is_empty() {
-        resources.select(&request.arches)
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    let partitions: Vec<&Partition> = if custom_partitions.is_empty() {
-        selected_partitions
-    } else {
-        custom_partitions.iter().collect()
-    };
+    let (partitions, unknown_arches) = partitions_for_oom(&nodes, &request.arches, &resources);
 
     let mut warnings = Vec::new();
     let mut fits = 0;
@@ -2443,5 +2467,40 @@ note = "to be filled in later"
             Some("software-layer-scripts #70")
         );
         assert_eq!(cite("https://example.org/x"), None);
+    }
+
+    #[test]
+    fn node_without_a_target_keeps_real_cpu_targets() {
+        let resources = BotResources::bundled().expect("bundled bot resources");
+        let node = parse_node_size("64:32768").expect("node");
+        let (parts, unknown) = partitions_for_oom(&[node], &[], &resources);
+        assert!(unknown.is_empty(), "{unknown:?}");
+        assert!(parts.iter().any(|part| part.target == "x86_64/amd/zen4"));
+        assert!(parts.iter().all(|part| part.target != "*"));
+        assert!(parts
+            .iter()
+            .all(|part| (part.memory_gib - 32.0).abs() < 0.01));
+
+        let profile = MemoryProfile::parse(
+            r#"
+[[entry]]
+name = "Big"
+targets = ["x86_64/amd/zen4"]
+per_process_gib = 8
+reason = "measured"
+"#,
+        )
+        .expect("profile");
+        let zen4 = parts
+            .iter()
+            .find(|part| part.target == "x86_64/amd/zen4")
+            .expect("zen4");
+        let build = BuildId {
+            name: "Big".into(),
+            version: "1.0".into(),
+            toolchain: "foss-2025a".into(),
+        };
+        assert!(profile.estimate(&build, &zen4.target, 8).is_some());
+        assert!(profile.estimate(&build, "*", 8).is_none());
     }
 }

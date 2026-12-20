@@ -80,7 +80,7 @@ layer. The public files contain reusable package intent and target topology.
 
 ## Releasing
 
-Version source of truth: `version` in root `Cargo.toml` (currently **0.17.1**).
+Version source of truth: `version` in root `Cargo.toml` (currently **0.18.0**).
 
 `cog bump` cuts a release. `cog.toml` runs `tools/release-prepare` before the
 bump commit, which builds `CHANGELOG.md` from `changelog.d/` with towncrier,
@@ -102,8 +102,8 @@ published citation.
 Then sign the tag cog made and push it:
 
 ```bash
-git tag -s -f v0.17.1 -m "eb-stack 0.17.1" 'v0.17.1^{}'
-git push origin v0.17.1
+git tag -s -f v0.18.0 -m "eb-stack 0.18.0" 'v0.18.0^{}'
+git push origin v0.18.0
 # .github/workflows/release.yml (cargo-dist) builds the installers and
 # archives, attests the build provenance of every asset and opens a DRAFT
 # GitHub Release. Check the assets and an attestation
@@ -114,7 +114,7 @@ git push origin v0.17.1
 # version already on crates.io. Until crates.io lists stackhands/eb-stack as a
 # Trusted Publisher, publish by hand from the tagged checkout, then run the
 # mcp-registry workflow from the tag (gh workflow run mcp_registry.yml
-# --ref v0.17.1); it does nothing on a branch:
+# --ref v0.18.0); it does nothing on a branch:
 cargo publish --locked
 ```
 
@@ -144,5 +144,5 @@ Verify the binary surface:
 ```bash
 cargo build --release
 ./target/release/eb-stack --version
-# prints eb-stack 0.17.1
+# prints eb-stack 0.18.0
 ```

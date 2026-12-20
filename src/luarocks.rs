@@ -396,10 +396,12 @@ fn lua_table_entries(body: &str) -> Vec<LuaEntry> {
             collect_body.push('\n');
             collect_depth += lua_brace_delta(trimmed);
             if collect_depth <= 0 {
-                entries.push(LuaEntry::Table {
-                    key: collecting_key.take().expect("collecting_key is some"),
-                    body: std::mem::take(&mut collect_body),
-                });
+                if let Some(key) = collecting_key.take() {
+                    entries.push(LuaEntry::Table {
+                        key,
+                        body: std::mem::take(&mut collect_body),
+                    });
+                }
             }
             continue;
         }

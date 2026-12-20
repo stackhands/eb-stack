@@ -435,7 +435,12 @@ pub(crate) fn parse_footprint_document(text: &str, path: &Path) -> Result<Footpr
         .get("footprints")
         .unwrap_or(&value)
         .as_object()
-        .expect("validated footprint object");
+        .ok_or_else(|| {
+            anyhow!(
+                "--inode-footprints {}: footprint document is not an object",
+                path.display()
+            )
+        })?;
     let requires_real_disk = table
         .iter()
         .filter(|(_, row)| row.get("requires_real_disk").and_then(Value::as_bool) == Some(true))

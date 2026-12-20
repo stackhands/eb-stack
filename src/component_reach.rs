@@ -771,7 +771,7 @@ fn component_language(
     recipe: Option<&'static str>,
 ) -> Option<&'static str> {
     for tuple in top_tuples(body) {
-        let Some(cap) = pair_re().captures(&tuple) else {
+        let Some(cap) = pair_re().and_then(|re| re.captures(&tuple)) else {
             continue;
         };
         if !same(&cap[1], name) {
@@ -939,7 +939,7 @@ fn wheel_ext_hits(body: &str, query: &ReachQuery<'_>) -> Vec<(&'static str, Stri
         .into_iter()
         .filter(|tuple| tuple.contains(".whl"))
         .filter_map(|tuple| {
-            let cap = pair_re().captures(&tuple)?;
+            let cap = pair_re()?.captures(&tuple)?;
             if !same(&cap[1], query.component) {
                 return None;
             }
@@ -1035,8 +1035,10 @@ fn pair_hits(
     query: &ReachQuery<'_>,
     own: &str,
 ) -> Vec<(&'static str, String)> {
-    pair_re()
-        .captures_iter(body)
+    let Some(re) = pair_re() else {
+        return Vec::new();
+    };
+    re.captures_iter(body)
         .filter_map(|cap| {
             if !same(&cap[1], query.component) {
                 return None;
@@ -1066,12 +1068,12 @@ fn file_hits(
         .collect()
 }
 
-fn pair_re() -> &'static regex::Regex {
-    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+fn pair_re() -> Option<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r#"(?s)\(\s*['"]([^'"]+)['"]\s*,\s*(?:['"]([^'"]+)['"]|version\b)"#)
-            .expect("pair pattern")
+        regex::Regex::new(r#"(?s)\(\s*['"]([^'"]+)['"]\s*,\s*(?:['"]([^'"]+)['"]|version\b)"#).ok()
     })
+    .as_ref()
 }
 
 fn field_list(text: &str, field: &str) -> Option<String> {

@@ -160,14 +160,41 @@ impl ShardInventory {
                 .then_with(|| a.version.cmp(&b.version))
                 .then_with(|| a.path.cmp(&b.path))
         });
-        self.modules
-            .dedup_by(|a, b| a.module == b.module && a.version == b.version && a.path == b.path);
+        // Full equality only. Dropping a later row that shares the path but
+        // carries another digest would let a signature cover one digest while
+        // `where` reports the other.
+        self.modules.dedup();
 
         self.aliases
             .sort_by(|a, b| a.alias.cmp(&b.alias).then_with(|| a.full.cmp(&b.full)));
-        self.aliases
-            .dedup_by(|a, b| a.alias == b.alias && a.full == b.full);
+        self.aliases.dedup();
     }
+}
+
+fn conflicting_module_rows(inv: &ShardInventory) -> Result<()> {
+    let mut modules = inv.modules.clone();
+    modules.sort_by(|a, b| {
+        a.module
+            .cmp(&b.module)
+            .then_with(|| a.version.cmp(&b.version))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    for pair in modules.windows(2) {
+        let same_path = pair[0].module == pair[1].module
+            && pair[0].version == pair[1].version
+            && pair[0].path == pair[1].path;
+        if same_path && (pair[0].digest != pair[1].digest || pair[0].kind != pair[1].kind) {
+            bail!(
+                "shard inventory {}/{} has conflicting records for {} {} at {}",
+                inv.target,
+                inv.shard,
+                pair[0].module,
+                pair[0].version,
+                pair[0].path
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Optional target metadata loaded from `targets.toml`.
@@ -299,6 +326,7 @@ fn signing_message(payload_sha256_hex: &str) -> Vec<u8> {
 /// Sign `inv` in place with `key` under [`SIGNATURE_DOMAIN`].
 pub fn sign_inventory(inv: &mut ShardInventory, key: &SigningKey) -> Result<()> {
     inv.canonicalize();
+    conflicting_module_rows(inv)?;
     let payload = canonical_payload_json(inv)?;
     let digest = encode_hex(&Sha256::digest(payload.as_bytes()));
     let msg = signing_message(&digest);
@@ -322,6 +350,7 @@ pub fn verify_inventory(
     if inv.schema != SCHEMA_VERSION {
         bail!("unsupported inventory schema '{}'", inv.schema);
     }
+    conflicting_module_rows(inv)?;
     if !is_valid_component(&inv.target) || !is_valid_component(&inv.shard) {
         bail!(
             "invalid inventory target/shard component ('{}' / '{}')",
@@ -740,6 +769,10 @@ fn load_shard_file(path: &Path, opts: &LoadOptions, out: &mut Vec<ShardInventory
     }
     verify_inventory(&inv, opts.trusted_key.as_ref(), opts.require_signature)
         .with_context(|| format!("verify {}", path.display()))?;
+    // Keep the rows the signature hashed, so `where` cannot report a digest
+    // that canonicalize dropped.
+    let mut inv = inv;
+    inv.canonicalize();
     out.push(inv);
     Ok(())
 }
@@ -1468,6 +1501,50 @@ mod tests {
         assert_eq!(q2.matches.len(), 1);
         assert!(q2.matches[0].noarch);
         assert!(q2.matches[0].missing.is_empty());
+    }
+
+    #[test]
+    fn a_second_digest_for_the_same_path_does_not_verify() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mod_root = tmp.path().join("modules/all/HDF5");
+        fs::create_dir_all(&mod_root).unwrap();
+        fs::write(mod_root.join("1.14.6.lua"), "help([[hdf5]])\n").unwrap();
+        let key = SigningKey::from_bytes(&[0x11u8; 32]);
+        let modules = tmp.path().join("modules/all");
+        let mut inv = scan_modules_dirs(
+            std::slice::from_ref(&modules),
+            &ScanOptions {
+                target: "x86_64-zen4".into(),
+                shard: "shard-01".into(),
+                scope: None,
+                tree: None,
+                generated_at: Some("2026-12-15T10:00:00Z".into()),
+                producer: "eb-stack/test".into(),
+                only_filter: None,
+            },
+        )
+        .unwrap();
+        sign_inventory(&mut inv, &key).unwrap();
+        let signed_digest = inv.modules[0].digest.clone();
+        let mut evil = inv.modules[0].clone();
+        evil.digest =
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into();
+        inv.modules.push(evil);
+        assert!(verify_inventory(&inv, Some(&key.verifying_key()), true).is_err());
+
+        inv.modules.pop();
+        inv.canonicalize();
+        let loaded = vec![inv];
+        let found = query_where(
+            tmp.path(),
+            &loaded,
+            &[],
+            "HDF5/1.14.6",
+            QueryOptions::default(),
+            None,
+        );
+        assert_eq!(found.matches.len(), 1);
+        assert_eq!(found.matches[0].hits[0].digest, signed_digest);
     }
 
     #[test]
