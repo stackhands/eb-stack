@@ -697,13 +697,6 @@ fn provider_name_for_foreign(name: &str, layers: &[PackageConfigLayer]) -> Strin
         }) {
             provider = alias.provider().to_string();
         }
-        if let Some(name) = layer
-            .package
-            .as_ref()
-            .and_then(|package| package.name.as_ref())
-        {
-            provider.clone_from(name);
-        }
     }
     provider
 }
@@ -726,13 +719,26 @@ fn foreign_checksums(
     primary: &Option<String>,
     sources: &[crate::foreign::ForeignSource],
 ) -> Vec<String> {
-    if !sources.is_empty() {
-        return sources
-            .iter()
-            .filter_map(|source| source.sha256.clone())
+    if sources.is_empty() {
+        return primary.iter().cloned().collect();
+    }
+    // One source with no digest of its own still has the recipe's primary pin.
+    // A later digest must not slide into an earlier empty slot.
+    if sources.len() == 1 {
+        return sources[0]
+            .sha256
+            .clone()
+            .or_else(|| primary.clone())
+            .into_iter()
             .collect();
     }
-    primary.iter().cloned().collect()
+    if sources.iter().any(|source| source.sha256.is_none()) {
+        return Vec::new();
+    }
+    sources
+        .iter()
+        .filter_map(|source| source.sha256.clone())
+        .collect()
 }
 
 fn collect_cargo_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), std::io::Error> {
@@ -1080,9 +1086,9 @@ fn select_easybuild_providers(
                     .unwrap_or(""),
             )
         });
-        let selected = version_candidates
-            .last()
-            .expect("non-empty version candidates");
+        let Some(selected) = version_candidates.last() else {
+            continue;
+        };
         let selected_generation = selected
             .toolchain
             .as_ref()
@@ -1194,6 +1200,25 @@ pub fn package_identity(name: &str) -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn foreign_checksums_do_not_shift_when_the_first_slot_is_empty() {
+        let primary = Some("primary".to_string());
+        let one = crate::foreign::ForeignSource {
+            sha256: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            foreign_checksums(&primary, &[one]),
+            vec!["primary".to_string()]
+        );
+        let missing = crate::foreign::ForeignSource::default();
+        let later = crate::foreign::ForeignSource {
+            sha256: Some("later".into()),
+            ..Default::default()
+        };
+        assert!(foreign_checksums(&primary, &[missing, later]).is_empty());
+    }
 
     fn write(path: &Path, body: &str) {
         if let Some(parent) = path.parent() {

@@ -320,8 +320,8 @@ fn open_synced(entries: &[Entry], dir: &Path) -> Result<(Store<PosixStore>, Sync
         store = open_split(dir)?;
         rebuilt_from = Some(stale);
     }
-    let start =
-        usize::try_from(store.size()).expect("a synced tile log is not longer than the ledger");
+    let start = usize::try_from(store.size())
+        .map_err(|_| anyhow!("a synced tile log is not longer than the ledger"))?;
     let appended = store
         .append_batch(
             entries[start..]
@@ -567,7 +567,7 @@ pub fn audit(
     if index_dir(dir).is_dir() {
         read_index_checkpoint(dir, origin, trusted)?;
     }
-    let width = usize::try_from(TILE_WIDTH).expect("256 fits");
+    let width = usize::try_from(TILE_WIDTH).map_err(|_| anyhow!("tile width does not fit"))?;
     let mut index = 0usize;
     while index < size {
         let bundle = reader

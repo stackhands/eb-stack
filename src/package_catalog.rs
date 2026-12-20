@@ -377,7 +377,12 @@ pub fn resolve_package_catalog_layers(
                     },
                 );
             }
-            let entry = merged.get_mut(&key).expect("entry inserted");
+            let Some(entry) = merged.get_mut(&key) else {
+                return Err(PackageCatalogError::IncompleteProvider {
+                    name: patch.name.clone(),
+                    reason: "catalog entry was not recorded".into(),
+                });
+            };
             entry.name = patch.name.clone();
             if let Some(provider) = patch.provider {
                 let switching_to_bump = provider == CatalogProviderKind::EasyBuildBump
@@ -458,7 +463,12 @@ pub fn resolve_package_catalog_layers(
 
     let mut providers = Vec::with_capacity(order.len());
     for key in order {
-        let entry = merged.remove(&key).expect("merged entry");
+        let Some(entry) = merged.remove(&key) else {
+            return Err(PackageCatalogError::IncompleteProvider {
+                name: key,
+                reason: "catalog entry was not recorded".into(),
+            });
+        };
         providers.push(entry.into_provider()?);
     }
 

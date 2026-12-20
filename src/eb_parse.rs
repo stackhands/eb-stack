@@ -250,6 +250,65 @@ fn system_toolchain_value() -> Value {
 
 // --- comment strip (line-oriented, quote-aware) -----------------------------------
 
+/// Physical lines the way Python's universal newlines split them: `\n`,
+/// `\r\n`, and a lone `\r`. `str::lines` keeps a lone `\r` inside the line,
+/// so a `#` then deletes every later assignment on that "line".
+fn python_physical_lines(src: &str) -> Vec<&str> {
+    if src.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let mut chunks = src.split('\n').peekable();
+    while let Some(chunk) = chunks.next() {
+        if chunk.is_empty() && chunks.peek().is_none() && src.ends_with('\n') {
+            break;
+        }
+        let chunk = chunk.strip_suffix('\r').unwrap_or(chunk);
+        if !chunk.contains('\r') {
+            lines.push(chunk);
+            continue;
+        }
+        let mut rest = chunk;
+        while let Some(at) = rest.find('\r') {
+            lines.push(&rest[..at]);
+            rest = &rest[at + 1..];
+        }
+        lines.push(rest);
+    }
+    lines
+}
+
+/// A newline that ends a logical line. A backslash-newline continuation does not.
+fn logical_line_break(bytes: &[u8]) -> bool {
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' && matches!(bytes.get(index + 1), Some(b'\n' | b'\r')) {
+            index += 2;
+            if bytes.get(index.wrapping_sub(1)) == Some(&b'\r') && bytes.get(index) == Some(&b'\n')
+            {
+                index += 1;
+            }
+            continue;
+        }
+        if bytes[index] == b'\n' || bytes[index] == b'\r' {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn odd_trailing_backslashes(text: &str) -> bool {
+    let mut count = 0usize;
+    for byte in text.as_bytes().iter().rev() {
+        if *byte != b'\\' {
+            break;
+        }
+        count += 1;
+    }
+    count % 2 == 1
+}
+
 /// Strip full-line and trailing `#` comments outside quotes (best-effort).
 ///
 /// Quote state carries across lines, because a `description` is triple-quoted
@@ -257,14 +316,23 @@ fn system_toolchain_value() -> Value {
 /// `#` as a comment removes the closing `"""` along with the rest of the line,
 /// so the toolchain assignment below it lands inside a string that never ends
 /// and the recipe reads as having no toolchain at all.
+///
+/// A deleted comment or blank line is still a physical line. Dropping it lets
+/// a trailing `\` join the following literal into the same expression.
+/// A backslash that continues a short string carries that quote onto the next
+/// line, so a `#` in the continued literal stays data.
 fn strip_comments(src: &str) -> String {
     let mut out = String::with_capacity(src.len());
     let mut triple: Option<u8> = None;
-    for line in src.lines() {
+    let mut carry_single = false;
+    let mut carry_double = false;
+    for line in python_physical_lines(src) {
         let opened_before = triple.is_some();
         let b = line.as_bytes();
-        let mut in_s = false;
-        let mut in_d = false;
+        let mut in_s = carry_single;
+        let mut in_d = carry_double;
+        carry_single = false;
+        carry_double = false;
         let mut cut = line.len();
         let mut i = 0usize;
         while i < b.len() {
@@ -296,10 +364,6 @@ fn strip_comments(src: &str) -> String {
                         i += 3;
                         continue;
                     }
-                    if c == b'\\' && (in_s || in_d) {
-                        i += 2;
-                        continue;
-                    }
                     if c == b'\'' && !in_d {
                         in_s = !in_s;
                     } else if c == b'"' && !in_s {
@@ -312,23 +376,27 @@ fn strip_comments(src: &str) -> String {
             }
             i += 1;
         }
-        // Inside a multi-line string the line is content, so it is kept as it
-        // stands, blank or not. If the string closed on this line before a
-        // trailing `#`, drop only that comment.
-        if opened_before {
-            if cut < line.len() {
-                out.push_str(line[..cut].trim_end());
+        if triple.is_none() && (in_s || in_d) && odd_trailing_backslashes(&line[..cut]) {
+            carry_single = in_s;
+            carry_double = in_d;
+        }
+        // A line that is string content keeps its trailing spaces. Everywhere
+        // else, trailing spaces before a comment are insignificant, except a
+        // space after `\` which would turn a syntax error into a continuation.
+        let raw = &line[..cut];
+        let preserve_raw = opened_before || triple.is_some() || carry_single || carry_double;
+        let piece = if preserve_raw {
+            raw
+        } else {
+            let trimmed = raw.trim_end_matches([' ', '\t']);
+            if trimmed.ends_with('\\') && trimmed.len() != raw.len() {
+                raw
             } else {
-                out.push_str(line);
+                trimmed
             }
-            out.push('\n');
-            continue;
-        }
-        let piece = line[..cut].trim_end();
-        if !piece.is_empty() {
-            out.push_str(piece);
-            out.push('\n');
-        }
+        };
+        out.push_str(piece);
+        out.push('\n');
     }
     out
 }
@@ -430,6 +498,106 @@ struct Parser<'a> {
     /// Bytes of values copied and produced so far. Bounded by
     /// [`MAX_EVALUATED_BYTES`].
     evaluated: usize,
+    /// Unknown names become `None` instead of failing. Set only while
+    /// consuming the arm of `and`/`or`/`if` that Python would not evaluate.
+    forgiving: bool,
+}
+
+#[derive(Clone, Copy)]
+enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    In,
+    NotIn,
+}
+
+fn eval_cmp(left: &Value, op: CmpOp, right: &Value) -> Result<bool, String> {
+    match op {
+        CmpOp::Eq => Ok(left == right),
+        CmpOp::Ne => Ok(left != right),
+        CmpOp::In => value_in(left, right),
+        CmpOp::NotIn => Ok(!value_in(left, right)?),
+        CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge => {
+            let ordering = match (left, right) {
+                (Value::Int(a), Value::Int(b)) => a.cmp(b),
+                (Value::Str(a), Value::Str(b)) => a.cmp(b),
+                _ => {
+                    return Err(format!(
+                        "cannot compare {left:?} and {right:?} with a relational operator"
+                    ))
+                }
+            };
+            Ok(match op {
+                CmpOp::Lt => ordering.is_lt(),
+                CmpOp::Le => ordering.is_le(),
+                CmpOp::Gt => ordering.is_gt(),
+                CmpOp::Ge => ordering.is_ge(),
+                _ => false,
+            })
+        }
+    }
+}
+
+fn split_header_colon(header: &str) -> Option<(&str, &str)> {
+    let bytes = header.as_bytes();
+    let mut in_s = false;
+    let mut in_d = false;
+    let mut escape = false;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if in_s {
+            if byte == b'\\' {
+                escape = true;
+            } else if byte == b'\'' {
+                in_s = false;
+            }
+            continue;
+        }
+        if in_d {
+            if byte == b'\\' {
+                escape = true;
+            } else if byte == b'"' {
+                in_d = false;
+            }
+            continue;
+        }
+        match byte {
+            b'\'' => in_s = true,
+            b'"' => in_d = true,
+            b':' => return Some((header[..index].trim(), header[index + 1..].trim())),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn header_inline_suite(header: &str) -> String {
+    split_header_colon(strip_trailing_py_comment(header).trim())
+        .map(|(_, suite)| suite.to_string())
+        .unwrap_or_default()
+}
+
+/// List parameters EasyBuild starts as `[]`. A recipe may `.append` to one
+/// before any assignment, which is how an `if` builds `dependencies`.
+fn easyconfig_list_defaults_empty(name: &str) -> bool {
+    matches!(
+        name,
+        "builddependencies"
+            | "checksums"
+            | "dependencies"
+            | "exts_list"
+            | "hiddendependencies"
+            | "patches"
+            | "postinstallpatches"
+            | "sources"
+    )
 }
 
 impl<'a> Parser<'a> {
@@ -448,6 +616,7 @@ impl<'a> Parser<'a> {
             depth: 0,
             nest: 0,
             evaluated: 0,
+            forgiving: false,
         }
     }
 
@@ -508,11 +677,25 @@ impl<'a> Parser<'a> {
     }
 
     fn skip_ws(&mut self) {
-        while let Some(c) = self.peek() {
-            if c.is_ascii_whitespace() {
-                self.pos += 1;
-            } else {
-                break;
+        loop {
+            match self.peek() {
+                Some(c) if c.is_ascii_whitespace() => self.pos += 1,
+                Some(b'#') => {
+                    self.pos += 1;
+                    while let Some(c) = self.peek() {
+                        if c == b'\n' || c == b'\r' {
+                            break;
+                        }
+                        self.pos += 1;
+                    }
+                }
+                Some(b'\\') if matches!(self.src.get(self.pos + 1), Some(b'\n' | b'\r')) => {
+                    self.pos += 2;
+                    if self.src.get(self.pos - 1) == Some(&b'\r') && self.peek() == Some(b'\n') {
+                        self.pos += 1;
+                    }
+                }
+                _ => break,
             }
         }
     }
@@ -529,11 +712,14 @@ impl<'a> Parser<'a> {
                 // `if ARCH == 'x86_64':` and decidable guards over parsed
                 // recipe variables (e.g. `if 'gpu' in local_extras:`) are how
                 // recipes conditionally append dependencies or sources.
-                if self.take_known_branch() {
-                    continue;
+                match self.take_known_branch() {
+                    Ok(true) => continue,
+                    Err(message) if message.contains(LIMIT_MARK) => return Err(message),
+                    Ok(false) | Err(_) => {
+                        self.skip_compound_or_line();
+                        continue;
+                    }
                 }
-                self.skip_compound_or_line();
-                continue;
             }
             let append_at = self.pos;
             match self.try_list_append() {
@@ -601,71 +787,147 @@ impl<'a> Parser<'a> {
     /// runs only when no earlier arm matched. A true `if` does not consume
     /// the `else`: the main loop skips that compound on the next iteration,
     /// so the other branch's assignment is not also applied.
-    fn take_known_branch(&mut self) -> bool {
+    fn take_known_branch(&mut self) -> Result<bool, String> {
         let Some(header) = self.peek_header() else {
-            return false;
+            return Ok(false);
         };
         if !header.starts_with("if ") {
-            return false;
+            return Ok(false);
         }
-        let Some(holds) = self.branch_header_holds(&header) else {
-            return false;
+        let Some(holds) = self.branch_header_holds(&header)? else {
+            return Ok(false);
         };
-        self.consume_line();
+        let inline = header_inline_suite(&header);
         if holds {
-            return true;
+            if inline.is_empty() {
+                self.consume_line();
+            } else {
+                self.advance_past_header_colon();
+            }
+            return Ok(true);
         }
-        self.skip_indented_body();
+        self.consume_line();
+        if inline.is_empty() {
+            self.skip_indented_body();
+        }
         loop {
             self.skip_ws();
             let Some(header) = self.peek_header() else {
                 break;
             };
-            if strip_trailing_py_comment(&header).trim() == "else:" {
-                self.consume_line();
-                return true;
+            let bare = strip_trailing_py_comment(&header).trim().to_string();
+            if bare == "else:" || bare.starts_with("else:") {
+                let else_inline = header_inline_suite(&header);
+                if else_inline.is_empty() {
+                    self.consume_line();
+                } else {
+                    self.advance_past_header_colon();
+                }
+                return Ok(true);
             }
             if header.starts_with("elif ") {
-                let Some(holds) = self.branch_header_holds(&header) else {
+                let Some(holds) = self.branch_header_holds(&header)? else {
                     break;
                 };
-                self.consume_line();
+                let elif_inline = header_inline_suite(&header);
                 if holds {
-                    return true;
+                    if elif_inline.is_empty() {
+                        self.consume_line();
+                    } else {
+                        self.advance_past_header_colon();
+                    }
+                    return Ok(true);
                 }
-                self.skip_indented_body();
+                self.consume_line();
+                if elif_inline.is_empty() {
+                    self.skip_indented_body();
+                }
                 continue;
             }
             break;
         }
-        true
+        Ok(true)
     }
 
-    fn branch_header_holds(&self, header: &str) -> Option<bool> {
+    fn advance_past_header_colon(&mut self) {
+        let mut in_s = false;
+        let mut in_d = false;
+        let mut escape = false;
+        while let Some(c) = self.peek() {
+            if c == b'\n' || c == b'\r' {
+                return;
+            }
+            if escape {
+                escape = false;
+                self.pos += 1;
+                continue;
+            }
+            if in_s {
+                if c == b'\\' {
+                    escape = true;
+                } else if c == b'\'' {
+                    in_s = false;
+                }
+                self.pos += 1;
+                continue;
+            }
+            if in_d {
+                if c == b'\\' {
+                    escape = true;
+                } else if c == b'"' {
+                    in_d = false;
+                }
+                self.pos += 1;
+                continue;
+            }
+            self.pos += 1;
+            if c == b':' {
+                return;
+            }
+            if c == b'\'' {
+                in_s = true;
+            } else if c == b'"' {
+                in_d = true;
+            }
+        }
+    }
+
+    fn branch_header_holds(&mut self, header: &str) -> Result<Option<bool>, String> {
         if let Some(holds) = arch_header_holds(header, &self.arch) {
-            return Some(holds);
+            return Ok(Some(holds));
         }
         let stripped = strip_trailing_py_comment(header);
-        let trimmed = stripped.trim();
-        let body = trimmed.strip_suffix(':')?.trim();
-        let cond = body
+        let Some((before, _)) = split_header_colon(stripped.trim()) else {
+            return Ok(None);
+        };
+        let cond = before
             .strip_prefix("if ")
-            .or_else(|| body.strip_prefix("elif "))?
-            .trim();
+            .or_else(|| before.strip_prefix("elif "))
+            .map(str::trim)
+            .unwrap_or("");
         if cond.is_empty() {
-            return None;
+            return Ok(None);
         }
         let mut sub = Parser::new(cond, &self.arch);
         sub.env = self.env.clone();
+        sub.evaluated = self.evaluated;
+        sub.nest = self.nest;
         sub.env
             .entry("ARCH".into())
             .or_insert_with(|| Value::Str(self.arch.clone()));
-        let val = sub.parse_cond_or().ok()?;
+        // Past the nesting limit, or outside this grammar, the condition does
+        // not decide the branch. `enter` already stopped the walk, so the
+        // caller skips the compound instead of failing the recipe.
+        let val = match sub.parse_cond_or() {
+            Ok(val) => val,
+            Err(_) => return Ok(None),
+        };
+        self.evaluated = sub.evaluated;
         sub.skip_ws();
         if sub.pos != sub.src.len() {
-            return None;
+            return Ok(None);
         }
-        value_truthy(&val)
+        Ok(value_truthy(&val))
     }
 
     fn eat_kw(&mut self, kw: &[u8]) -> bool {
@@ -685,10 +947,11 @@ impl<'a> Parser<'a> {
     fn parse_cond_or(&mut self) -> Result<Value, String> {
         let mut left = self.parse_cond_and()?;
         while self.eat_kw(b"or") {
-            let right = self.parse_cond_and()?;
-            let lhs = value_truthy(&left).ok_or_else(|| self.err("untruthy lhs in 'or'"))?;
-            let rhs = value_truthy(&right).ok_or_else(|| self.err("untruthy rhs in 'or'"))?;
-            left = Value::Bool(lhs || rhs);
+            if value_truthy(&left) == Some(true) {
+                self.skip_and_test()?;
+                continue;
+            }
+            left = self.parse_cond_and()?;
         }
         Ok(left)
     }
@@ -696,10 +959,11 @@ impl<'a> Parser<'a> {
     fn parse_cond_and(&mut self) -> Result<Value, String> {
         let mut left = self.parse_cond_not()?;
         while self.eat_kw(b"and") {
-            let right = self.parse_cond_not()?;
-            let lhs = value_truthy(&left).ok_or_else(|| self.err("untruthy lhs in 'and'"))?;
-            let rhs = value_truthy(&right).ok_or_else(|| self.err("untruthy rhs in 'and'"))?;
-            left = Value::Bool(lhs && rhs);
+            if value_truthy(&left) == Some(false) {
+                self.skip_not_test()?;
+                continue;
+            }
+            left = self.parse_cond_not()?;
         }
         Ok(left)
     }
@@ -717,51 +981,216 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_cond_cmp(&mut self) -> Result<Value, String> {
-        let left = self.parse_cond_atom()?;
+        let mut current = self.parse_comparison_operand()?;
+        let mut compared = false;
+        let mut ok = true;
+        while let Some(op) = self.peek_cmp_op() {
+            compared = true;
+            let right = self.parse_comparison_operand()?;
+            ok = ok && eval_cmp(&current, op, &right).map_err(|e| self.err(e))?;
+            current = right;
+        }
+        if compared {
+            Ok(Value::Bool(ok))
+        } else {
+            Ok(current)
+        }
+    }
+
+    fn peek_cmp_op(&mut self) -> Option<CmpOp> {
         self.skip_ws();
+        let saved = self.pos;
         if self.src[self.pos..].starts_with(b"==") {
             self.pos += 2;
-            let right = self.parse_cond_atom()?;
-            return Ok(Value::Bool(left == right));
+            return Some(CmpOp::Eq);
         }
         if self.src[self.pos..].starts_with(b"!=") {
             self.pos += 2;
-            let right = self.parse_cond_atom()?;
-            return Ok(Value::Bool(left != right));
+            return Some(CmpOp::Ne);
         }
-        if self.eat_kw(b"in") {
-            let right = self.parse_cond_atom()?;
-            return Ok(Value::Bool(value_in(&left, &right)?));
+        if self.src[self.pos..].starts_with(b"<=") {
+            self.pos += 2;
+            return Some(CmpOp::Le);
         }
-        let saved = self.pos;
+        if self.src[self.pos..].starts_with(b">=") {
+            self.pos += 2;
+            return Some(CmpOp::Ge);
+        }
+        if self.peek() == Some(b'<') {
+            self.pos += 1;
+            return Some(CmpOp::Lt);
+        }
+        if self.peek() == Some(b'>') {
+            self.pos += 1;
+            return Some(CmpOp::Gt);
+        }
         if self.eat_kw(b"not") {
             if self.eat_kw(b"in") {
-                let right = self.parse_cond_atom()?;
-                return Ok(Value::Bool(!value_in(&left, &right)?));
+                return Some(CmpOp::NotIn);
             }
             self.pos = saved;
+            return None;
         }
-        Ok(left)
+        if self.eat_kw(b"in") {
+            return Some(CmpOp::In);
+        }
+        None
     }
 
-    fn parse_cond_atom(&mut self) -> Result<Value, String> {
-        self.skip_ws();
-        if self.peek() == Some(b'(') {
-            let saved = self.pos;
-            self.pos += 1;
-            self.enter()?;
-            let grouped = self.parse_cond_or();
-            self.nest -= 1;
-            if let Ok(val) = grouped {
-                self.skip_ws();
-                if self.peek() == Some(b')') {
-                    self.pos += 1;
-                    return Ok(val);
-                }
-            }
-            self.pos = saved;
+    /// Consume an `and` expression without reading names. Used for the operand
+    /// Python would not evaluate.
+    fn skip_and_test(&mut self) -> Result<(), String> {
+        self.skip_not_test()?;
+        while self.eat_kw(b"and") {
+            self.skip_not_test()?;
         }
-        self.parse_expr()
+        Ok(())
+    }
+
+    fn skip_not_test(&mut self) -> Result<(), String> {
+        // Iterative so a skipped `not not not ...` cannot grow the stack.
+        while self.eat_kw(b"not") {}
+        self.skip_comparison()
+    }
+
+    fn skip_comparison(&mut self) -> Result<(), String> {
+        self.skip_arith()?;
+        while self.peek_cmp_op().is_some() {
+            self.skip_arith()?;
+        }
+        Ok(())
+    }
+
+    fn skip_arith(&mut self) -> Result<(), String> {
+        self.skip_percent_expr()?;
+        loop {
+            let before = self.pos;
+            self.skip_ws();
+            let crossed = logical_line_break(&self.src[before..self.pos]);
+            if self.peek() == Some(b'+') {
+                self.pos += 1;
+                self.skip_percent_expr()?;
+                continue;
+            }
+            if (self.depth > 0 || !crossed) && self.string_prefix().is_some() {
+                self.skip_percent_expr()?;
+                continue;
+            }
+            self.pos = before;
+            break;
+        }
+        Ok(())
+    }
+
+    fn skip_percent_expr(&mut self) -> Result<(), String> {
+        self.skip_postfix()?;
+        loop {
+            let before = self.pos;
+            self.skip_ws();
+            if self.peek() == Some(b'%') {
+                self.pos += 1;
+                self.skip_postfix()?;
+                continue;
+            }
+            self.pos = before;
+            break;
+        }
+        Ok(())
+    }
+
+    fn skip_postfix(&mut self) -> Result<(), String> {
+        self.skip_primary_syntax()?;
+        loop {
+            let before = self.pos;
+            self.skip_ws();
+            let crossed = logical_line_break(&self.src[before..self.pos]);
+            if self.peek() == Some(b'.') && !(crossed && self.depth == 0) {
+                self.pos += 1;
+                let _ = self.parse_ident()?;
+                self.skip_ws();
+                if self.peek() == Some(b'(') {
+                    self.skip_balanced(b'(', b')')?;
+                }
+                continue;
+            }
+            if self.peek() == Some(b'[') && !(crossed && self.depth == 0) {
+                self.skip_balanced(b'[', b']')?;
+                continue;
+            }
+            self.pos = before;
+            break;
+        }
+        Ok(())
+    }
+
+    fn skip_primary_syntax(&mut self) -> Result<(), String> {
+        self.skip_ws();
+        if let Some((prefix_len, _, raw)) = self.string_prefix() {
+            self.pos += prefix_len;
+            let _ = self.parse_string_with_raw(raw)?;
+            return Ok(());
+        }
+        match self.peek() {
+            Some(b'[') => self.skip_balanced(b'[', b']'),
+            Some(b'(') => self.skip_balanced(b'(', b')'),
+            Some(b'{') => self.skip_balanced(b'{', b'}'),
+            Some(b'-') | Some(b'0'..=b'9') => {
+                let _ = self.parse_number()?;
+                Ok(())
+            }
+            Some(b'A'..=b'Z') | Some(b'a'..=b'z') | Some(b'_') => {
+                let _ = self.parse_ident()?;
+                self.skip_ws();
+                if self.peek() == Some(b'(') {
+                    self.skip_balanced(b'(', b')')?;
+                }
+                Ok(())
+            }
+            other => Err(self.err(format!(
+                "unexpected char in expression: {:?}",
+                other.map(|c| c as char)
+            ))),
+        }
+    }
+
+    fn skip_balanced(&mut self, opener: u8, closer: u8) -> Result<(), String> {
+        if self.bump() != Some(opener) {
+            return Err(self.err(format!("expected '{}'", opener as char)));
+        }
+        let mut depth = 1i32;
+        while depth > 0 {
+            if self.pos >= self.src.len() {
+                return Err(self.err("unbalanced delimiter"));
+            }
+            if self.string_prefix().is_some() {
+                let (prefix_len, _, raw) = self
+                    .string_prefix()
+                    .ok_or_else(|| self.err("expected string"))?;
+                self.pos += prefix_len;
+                let _ = self.parse_string_with_raw(raw)?;
+                continue;
+            }
+            let c = self
+                .peek()
+                .ok_or_else(|| self.err("unbalanced delimiter"))?;
+            if c == b'#' {
+                self.pos += 1;
+                while let Some(n) = self.peek() {
+                    if n == b'\n' || n == b'\r' {
+                        break;
+                    }
+                    self.pos += 1;
+                }
+                continue;
+            }
+            if c == opener {
+                depth += 1;
+            } else if c == closer {
+                depth -= 1;
+            }
+            self.pos += 1;
+        }
+        Ok(())
     }
 
     /// The current line, trimmed, without consuming it.
@@ -784,8 +1213,10 @@ impl<'a> Parser<'a> {
     /// `name.append(value)` on a list or tuple already assigned.
     ///
     /// Returns false when the statement is not an append, with the cursor
-    /// unmoved. A malformed append is an error so the tolerant loop can
-    /// record it and move on.
+    /// unmoved. A list parameter EasyBuild starts empty (`dependencies` and
+    /// the other list fields below) may be appended before it is assigned.
+    /// Anything else missing, or not a list, is an error so the tolerant
+    /// loop can record it and move on.
     fn try_list_append(&mut self) -> Result<bool, String> {
         let saved = self.pos;
         let name = match self.parse_ident() {
@@ -826,6 +1257,18 @@ impl<'a> Parser<'a> {
         }
         if self.bump() != Some(b')') {
             return Err(self.err(format!("expected ')' after {name}.append")));
+        }
+        // A failed `dependencies = ...` stays unread. Starting an empty list
+        // here would hide that assignment and let planning see only the append.
+        let assignment_unread = self
+            .skipped
+            .iter()
+            .any(|skipped| assigns_at_top_level(&skipped.text, &name));
+        if !self.env.contains_key(&name)
+            && easyconfig_list_defaults_empty(&name)
+            && !assignment_unread
+        {
+            self.env.insert(name.clone(), Value::List(Vec::new()));
         }
         match self.env.get_mut(&name) {
             Some(Value::List(items) | Value::Tuple(items)) => items.push(arg),
@@ -948,23 +1391,33 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 continue;
             }
-            if in_s {
+            if in_s || in_d {
                 if c == b'\\' {
+                    let next = self.src.get(self.pos + 1).copied();
+                    if matches!(next, Some(b'\n' | b'\r')) {
+                        self.pos += 2;
+                        if next == Some(b'\r') && self.peek() == Some(b'\n') {
+                            self.pos += 1;
+                        }
+                        continue;
+                    }
                     escape = true;
-                } else if c == b'\'' {
+                    self.pos += 1;
+                    continue;
+                }
+                if c == b'\n' || c == b'\r' {
+                    // A raw newline ends a short string. The next line is a
+                    // new statement, not more of this literal.
                     in_s = false;
-                }
-                self.pos += 1;
-                continue;
-            }
-            if in_d {
-                if c == b'\\' {
-                    escape = true;
-                } else if c == b'"' {
                     in_d = false;
+                } else {
+                    if (in_s && c == b'\'') || (in_d && c == b'"') {
+                        in_s = false;
+                        in_d = false;
+                    }
+                    self.pos += 1;
+                    continue;
                 }
-                self.pos += 1;
-                continue;
             }
             match c {
                 b'\'' => in_s = true,
@@ -975,19 +1428,21 @@ impl<'a> Parser<'a> {
                 b']' => depth_brack = (depth_brack - 1).max(0),
                 b'{' => depth_brace += 1,
                 b'}' => depth_brace = (depth_brace - 1).max(0),
-                b'\n' if depth_paren == 0 && depth_brack == 0 && depth_brace == 0 => {
+                b'\n' | b'\r' if depth_paren == 0 && depth_brack == 0 && depth_brace == 0 => {
                     self.pos += 1;
+                    if c == b'\r' && self.peek() == Some(b'\n') {
+                        self.pos += 1;
+                    }
                     break;
                 }
-                b'#' if depth_paren == 0 && depth_brack == 0 && depth_brace == 0 => {
-                    // rest of line is comment
-                    while self.pos < self.src.len() && self.src[self.pos] != b'\n' {
+                b'#' => {
+                    while self.pos < self.src.len()
+                        && self.src[self.pos] != b'\n'
+                        && self.src[self.pos] != b'\r'
+                    {
                         self.pos += 1;
                     }
-                    if self.pos < self.src.len() {
-                        self.pos += 1;
-                    }
-                    break;
+                    continue;
                 }
                 _ => {}
             }
@@ -1061,14 +1516,14 @@ impl<'a> Parser<'a> {
         let first_val = self.parse_expr()?;
         let before_ws = self.pos;
         self.skip_ws();
-        let crossed_line = self.src[before_ws..self.pos].contains(&b'\n');
+        let crossed_line = logical_line_break(&self.src[before_ws..self.pos]);
         let value = if !crossed_line && self.peek() == Some(b',') {
             let mut items = vec![first_val];
             while self.peek() == Some(b',') {
                 self.pos += 1;
                 let before_next = self.pos;
                 self.skip_ws();
-                let next_crossed = self.src[before_next..self.pos].contains(&b'\n');
+                let next_crossed = logical_line_break(&self.src[before_next..self.pos]);
                 if next_crossed || matches!(self.peek(), None | Some(b';')) {
                     self.pos = before_next;
                     break;
@@ -1076,7 +1531,7 @@ impl<'a> Parser<'a> {
                 items.push(self.parse_expr()?);
                 let after_ws = self.pos;
                 self.skip_ws();
-                if self.src[after_ws..self.pos].contains(&b'\n') {
+                if logical_line_break(&self.src[after_ws..self.pos]) {
                     self.pos = after_ws;
                     break;
                 }
@@ -1246,7 +1701,7 @@ impl<'a> Parser<'a> {
         loop {
             let before_ws = self.pos;
             self.skip_ws();
-            let crossed_line = self.src[before_ws..self.pos].contains(&b'\n');
+            let crossed_line = logical_line_break(&self.src[before_ws..self.pos]);
             // A method call chains the same way a subscript does:
             // `zmqversion.split('.')[0]` is both.
             if self.peek() == Some(b'.') && !(crossed_line && self.depth == 0) {
@@ -1295,106 +1750,285 @@ impl<'a> Parser<'a> {
 
     fn parse_expr(&mut self) -> Result<Value, String> {
         self.enter()?;
-        let value = self.parse_binary_ops();
+        let value = self.parse_conditional();
         self.nest -= 1;
         value
     }
 
+    fn parse_comparison_operand(&mut self) -> Result<Value, String> {
+        self.parse_binary_ops()
+    }
+
+    /// `X if C else Y`. The condition is an `or` expression. Only the taken
+    /// arm is evaluated; the other is parsed so a name it does not use cannot
+    /// drop the assignment.
+    fn parse_conditional(&mut self) -> Result<Value, String> {
+        let start = self.pos;
+        let Some(if_at) = self.find_keyword_at_depth0(start, "if") else {
+            return self.parse_cond_or();
+        };
+        let else_at = self
+            .find_keyword_at_depth0(if_at + 2, "else")
+            .ok_or_else(|| self.err("conditional expression needs else"))?;
+        let cond_src = std::str::from_utf8(&self.src[if_at + 2..else_at])
+            .map_err(|error| self.err(error.to_string()))?;
+        let cond = self.eval_span_text(cond_src)?;
+        let truth =
+            value_truthy(&cond).ok_or_else(|| self.err("conditional has no truth value"))?;
+        self.pos = else_at;
+        if !self.eat_kw(b"else") {
+            return Err(self.err("conditional expression needs else"));
+        }
+        if truth {
+            let body_src = std::str::from_utf8(&self.src[start..if_at])
+                .map_err(|error| self.err(error.to_string()))?;
+            let body = self.eval_span_text(body_src)?;
+            let saved = self.forgiving;
+            self.forgiving = true;
+            let discarded = self.parse_conditional();
+            self.forgiving = saved;
+            discarded?;
+            Ok(body)
+        } else {
+            self.parse_conditional()
+        }
+    }
+
+    fn eval_span_text(&mut self, fragment: &str) -> Result<Value, String> {
+        let mut sub = Parser {
+            src: fragment.as_bytes(),
+            pos: 0,
+            env: self.env.clone(),
+            arch: self.arch.clone(),
+            skipped: Vec::new(),
+            depth: self.depth,
+            nest: self.nest,
+            evaluated: self.evaluated,
+            forgiving: self.forgiving,
+        };
+        let value = sub.parse_cond_or()?;
+        sub.skip_ws();
+        if sub.pos != sub.src.len() {
+            return Err(self.err("conditional arm has trailing input"));
+        }
+        self.evaluated = sub.evaluated;
+        Ok(value)
+    }
+
+    /// `keyword` at bracket depth 0, not inside a string or comment, and not
+    /// past the end of this expression. A top-level newline ends the
+    /// expression; inside brackets it does not.
+    fn find_keyword_at_depth0(&self, from: usize, keyword: &str) -> Option<usize> {
+        let mut i = from;
+        let mut depth = 0i32;
+        let mut quote: Option<u8> = None;
+        let mut triple: Option<u8> = None;
+        let mut escape = false;
+        while i < self.src.len() {
+            let c = self.src[i];
+            if let Some(q) = triple {
+                if escape {
+                    escape = false;
+                    i += 1;
+                    continue;
+                }
+                if c == b'\\' {
+                    escape = true;
+                    i += 1;
+                    continue;
+                }
+                if c == q && self.src.get(i + 1) == Some(&q) && self.src.get(i + 2) == Some(&q) {
+                    triple = None;
+                    i += 3;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+            if let Some(q) = quote {
+                if escape {
+                    escape = false;
+                    i += 1;
+                    continue;
+                }
+                if c == b'\\' {
+                    if matches!(self.src.get(i + 1), Some(b'\n' | b'\r')) {
+                        i += 2;
+                        if self.src.get(i - 1) == Some(&b'\r') && self.src.get(i) == Some(&b'\n') {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                    escape = true;
+                    i += 1;
+                    continue;
+                }
+                if c == q || c == b'\n' || c == b'\r' {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            if c == b'#' {
+                while i < self.src.len() && self.src[i] != b'\n' && self.src[i] != b'\r' {
+                    i += 1;
+                }
+                continue;
+            }
+            if c == b'\\' && matches!(self.src.get(i + 1), Some(b'\n' | b'\r')) {
+                i += 2;
+                if self.src.get(i - 1) == Some(&b'\r') && self.src.get(i) == Some(&b'\n') {
+                    i += 1;
+                }
+                continue;
+            }
+            if (c == b'\n' || c == b'\r') && depth == 0 && self.depth == 0 {
+                return None;
+            }
+            if c == b'\'' || c == b'"' {
+                if self.src.get(i + 1) == Some(&c) && self.src.get(i + 2) == Some(&c) {
+                    triple = Some(c);
+                    i += 3;
+                    continue;
+                }
+                quote = Some(c);
+                i += 1;
+                continue;
+            }
+            match c {
+                b'(' | b'[' | b'{' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b')' | b']' | b'}' => {
+                    if depth == 0 {
+                        return None;
+                    }
+                    depth -= 1;
+                    i += 1;
+                }
+                _ if depth == 0 && self.keyword_at(i, keyword) => return Some(i),
+                _ => i += 1,
+            }
+        }
+        None
+    }
+
     fn parse_binary_ops(&mut self) -> Result<Value, String> {
-        let mut left = self.parse_postfix()?;
-        // String / value binary ops used in real easyconfigs: `+` concat, `%` format.
+        let mut left = self.parse_percent()?;
         loop {
             let before_ws = self.pos;
             self.skip_ws();
-            let crossed_line = self.src[before_ws..self.pos].contains(&b'\n');
-            // Adjacent string literals are one string in Python, which is how
-            // easyconfigs keep a long command under the line limit. An f-string
-            // counts: RDKit writes an extract command as parenthesized
-            // `f'...' f'...'` pieces. Inside brackets they may span lines;
-            // outside them Python needs the literals on one logical line, and
-            // joining across a newline there would swallow the next statement.
+            if self.peek() != Some(b'+') {
+                self.pos = before_ws;
+                break;
+            }
+            self.pos += 1;
+            let right = self.parse_percent()?;
+            left = match (left, right) {
+                (Value::Str(a), Value::Str(b)) => Value::Str(a + &b),
+                (Value::Str(a), Value::Int(b)) => Value::Str(format!("{a}{b}")),
+                (Value::Int(a), Value::Str(b)) => Value::Str(format!("{a}{b}")),
+                // `builddependencies = [...] + local_extra_backends`
+                // is how a recipe adds an optional block, and dropping
+                // it would leave the list half-read.
+                (Value::List(a), Value::List(b)) => Value::List(a.into_iter().chain(b).collect()),
+                (Value::Tuple(a), Value::Tuple(b)) => {
+                    Value::Tuple(a.into_iter().chain(b).collect())
+                }
+                (a, b) => {
+                    return Err(self.err(format!("unsupported + operands: {a:?} + {b:?}")));
+                }
+            };
+            left = self.produced(left)?;
+        }
+        Ok(left)
+    }
+
+    /// `%` binds tighter than `+`. Substituted text is not scanned again, so a
+    /// `%s` that came from an operand stays literal.
+    fn parse_percent(&mut self) -> Result<Value, String> {
+        let mut left = self.parse_concat_atoms()?;
+        loop {
+            let before_ws = self.pos;
+            self.skip_ws();
+            if self.peek() != Some(b'%') {
+                self.pos = before_ws;
+                break;
+            }
+            self.pos += 1;
+            let right = self.parse_concat_atoms()?;
+            left = self.apply_percent(left, right)?;
+            left = self.produced(left)?;
+        }
+        Ok(left)
+    }
+
+    fn apply_percent(&self, left: Value, right: Value) -> Result<Value, String> {
+        let fmt = match left {
+            Value::Str(fmt) => fmt,
+            other => {
+                return Err(self.err(format!("unsupported % operands: {other:?} % {right:?}")));
+            }
+        };
+        let args = match right {
+            Value::Str(arg) => vec![arg],
+            Value::Int(arg) => vec![arg.to_string()],
+            Value::Tuple(args) => {
+                let mut out = Vec::with_capacity(args.len());
+                for arg in args {
+                    match arg {
+                        Value::Str(text) => out.push(text),
+                        Value::Int(value) => out.push(value.to_string()),
+                        other => {
+                            return Err(self.err(format!("unsupported % tuple operand: {other:?}")));
+                        }
+                    }
+                }
+                out
+            }
+            other => {
+                return Err(self.err(format!("unsupported % operands: {fmt:?} % {other:?}")));
+            }
+        };
+        let need = count_percent_conversions(&fmt);
+        if need != args.len() {
+            return Err(self.err(format!(
+                "% format has {need} conversion(s) but {} operand(s)",
+                args.len()
+            )));
+        }
+        python_percent_format(&fmt, &args)
+            .map(Value::Str)
+            .map_err(|error| self.err(error))
+    }
+
+    /// Adjacent string literals are one string in Python, which is how
+    /// easyconfigs keep a long command under the line limit. An f-string
+    /// counts: RDKit writes an extract command as parenthesized
+    /// `f'...' f'...'` pieces. Inside brackets they may span lines;
+    /// outside them Python needs the literals on one logical line.
+    fn parse_concat_atoms(&mut self) -> Result<Value, String> {
+        let mut left = self.parse_postfix()?;
+        loop {
+            let before_ws = self.pos;
+            self.skip_ws();
+            let crossed_line = logical_line_break(&self.src[before_ws..self.pos]);
             let join_strings = matches!(left, Value::Str(_))
                 && (self.depth > 0 || !crossed_line)
                 && self.string_prefix().is_some();
-            if join_strings {
-                let right = self.parse_postfix()?;
-                left = match (left, right) {
-                    (Value::Str(a), Value::Str(b)) => Value::Str(a + &b),
-                    (a, b) => {
-                        return Err(self.err(format!("unsupported implicit concat: {a:?} {b:?}")));
-                    }
-                };
-                left = self.produced(left)?;
-                continue;
+            if !join_strings {
+                self.pos = before_ws;
+                break;
             }
-            match self.peek() {
-                Some(b'+') => {
-                    self.pos += 1;
-                    let right = self.parse_postfix()?;
-                    left = match (left, right) {
-                        (Value::Str(a), Value::Str(b)) => Value::Str(a + &b),
-                        (Value::Str(a), Value::Int(b)) => Value::Str(format!("{a}{b}")),
-                        (Value::Int(a), Value::Str(b)) => Value::Str(format!("{a}{b}")),
-                        // `builddependencies = [...] + local_extra_backends`
-                        // is how a recipe adds an optional block, and dropping
-                        // it would leave the list half-read.
-                        (Value::List(a), Value::List(b)) => {
-                            Value::List(a.into_iter().chain(b).collect())
-                        }
-                        (Value::Tuple(a), Value::Tuple(b)) => {
-                            Value::Tuple(a.into_iter().chain(b).collect())
-                        }
-                        (a, b) => {
-                            return Err(self.err(format!("unsupported + operands: {a:?} + {b:?}")));
-                        }
-                    };
-                    left = self.produced(left)?;
+            let right = self.parse_postfix()?;
+            left = match (left, right) {
+                (Value::Str(a), Value::Str(b)) => Value::Str(a + &b),
+                (a, b) => {
+                    return Err(self.err(format!("unsupported implicit concat: {a:?} {b:?}")));
                 }
-                Some(b'%') => {
-                    self.pos += 1;
-                    let right = self.parse_postfix()?;
-                    left = match (left, right) {
-                        (Value::Str(fmt), Value::Str(arg)) => {
-                            Value::Str(python_percent_format_one(&fmt, &arg))
-                        }
-                        (Value::Str(fmt), Value::Int(arg)) => {
-                            Value::Str(python_percent_format_one(&fmt, &arg.to_string()))
-                        }
-                        (Value::Str(fmt), Value::Tuple(args)) => {
-                            // Python raises TypeError when the operand count does not
-                            // match the conversion count. Silently dropping extra
-                            // operands (or leaving a `%s` unfilled) would put a wrong
-                            // value in the field instead of skipping it, so refuse.
-                            let need = count_percent_conversions(&fmt);
-                            if need != args.len() {
-                                return Err(self.err(format!(
-                                    "% format has {need} conversion(s) but {} operand(s)",
-                                    args.len()
-                                )));
-                            }
-                            let mut out = fmt;
-                            for arg in &args {
-                                let s = match arg {
-                                    Value::Str(s) => s.clone(),
-                                    Value::Int(i) => i.to_string(),
-                                    other => {
-                                        return Err(self.err(format!(
-                                            "unsupported % tuple operand: {other:?}"
-                                        )));
-                                    }
-                                };
-                                out = python_percent_format_one(&out, &s);
-                            }
-                            Value::Str(out)
-                        }
-                        (a, b) => {
-                            return Err(self.err(format!("unsupported % operands: {a:?} % {b:?}")));
-                        }
-                    };
-                    left = self.produced(left)?;
-                }
-                _ => break,
-            }
+            };
+            left = self.produced(left)?;
         }
         Ok(left)
     }
@@ -1445,10 +2079,14 @@ impl<'a> Parser<'a> {
                     && self.src[self.pos + 2] == quote
                 {
                     let s = std::str::from_utf8(&self.src[start..self.pos])
-                        .map_err(|e| self.err(e.to_string()))?
-                        .to_string();
+                        .map_err(|e| self.err(e.to_string()))?;
                     self.pos += 3;
-                    return Ok(Value::Str(if raw { s } else { unescape_python_str(&s) }));
+                    let text = if raw {
+                        s.to_string()
+                    } else {
+                        decode_python_escapes(s, true).map_err(|e| self.err(e))?
+                    };
+                    return Ok(Value::Str(text));
                 }
                 if raw && self.src[self.pos] == b'\\' && self.pos + 1 < self.src.len() {
                     self.pos += 2;
@@ -1474,29 +2112,107 @@ impl<'a> Parser<'a> {
             }
             return Err(self.err("unterminated string"));
         }
+        let text = self.read_decoded_string(quote)?;
+        Ok(Value::Str(text))
+    }
+
+    /// A non-raw short string. A raw newline is an error. A backslash-newline
+    /// is deleted. Bytes are decoded as UTF-8, not as Latin-1.
+    fn read_decoded_string(&mut self, quote: u8) -> Result<String, String> {
         let mut out = String::new();
-        while let Some(c) = self.bump() {
+        while self.pos < self.src.len() {
+            let c = self.src[self.pos];
             if c == quote {
-                return Ok(Value::Str(out));
+                self.pos += 1;
+                return Ok(out);
+            }
+            if c == b'\n' || c == b'\r' {
+                return Err(self.err("newline in a non-triple-quoted string"));
             }
             if c == b'\\' {
+                self.pos += 1;
                 let n = self
-                    .bump()
+                    .peek()
                     .ok_or_else(|| self.err("unterminated string escape"))?;
-                out.push(match n {
-                    b'n' => '\n',
-                    b't' => '\t',
-                    b'r' => '\r',
-                    b'\\' => '\\',
-                    b'\'' => '\'',
-                    b'"' => '"',
-                    other => other as char,
-                });
-            } else {
-                out.push(c as char);
+                if n == b'\n' || n == b'\r' {
+                    self.pos += 1;
+                    if n == b'\r' && self.peek() == Some(b'\n') {
+                        self.pos += 1;
+                    }
+                    continue;
+                }
+                let ch = self.decode_escape(false).map_err(|error| self.err(error))?;
+                out.push(ch);
+                continue;
             }
+            let rest = std::str::from_utf8(&self.src[self.pos..])
+                .map_err(|error| self.err(error.to_string()))?;
+            let ch = rest
+                .chars()
+                .next()
+                .ok_or_else(|| self.err("unterminated string"))?;
+            self.pos += ch.len_utf8();
+            out.push(ch);
         }
         Err(self.err("unterminated string"))
+    }
+
+    /// The next escape, with `pos` already on the character after `\`.
+    fn decode_escape(&mut self, triple: bool) -> Result<char, String> {
+        let n = self
+            .peek()
+            .ok_or_else(|| "unterminated string escape".to_string())?;
+        self.pos += 1;
+        match n {
+            b'n' => Ok('\n'),
+            b't' => Ok('\t'),
+            b'r' => Ok('\r'),
+            b'\\' => Ok('\\'),
+            b'\'' => Ok('\''),
+            b'"' => Ok('"'),
+            b'x' => self.decode_hex_escape(2),
+            b'u' => self.decode_hex_escape(4),
+            b'U' => self.decode_hex_escape(8),
+            b'0'..=b'7' => {
+                self.pos -= 1;
+                self.decode_octal_escape()
+            }
+            other if triple => Ok(other as char),
+            other => Err(format!("unknown string escape \\{}", other as char)),
+        }
+    }
+
+    fn decode_hex_escape(&mut self, digits: usize) -> Result<char, String> {
+        let start = self.pos;
+        if self.pos + digits > self.src.len() {
+            return Err("truncated hex escape".into());
+        }
+        let text = std::str::from_utf8(&self.src[start..start + digits])
+            .map_err(|error| error.to_string())?;
+        if !text.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!("truncated hex escape \\x{text}"));
+        }
+        self.pos += digits;
+        let value = u32::from_str_radix(text, 16).map_err(|error| error.to_string())?;
+        char::from_u32(value).ok_or_else(|| format!("invalid unicode escape {value}"))
+    }
+
+    fn decode_octal_escape(&mut self) -> Result<char, String> {
+        let mut value = 0u32;
+        let mut count = 0usize;
+        while count < 3 {
+            let Some(c) = self.peek() else { break };
+            if !matches!(c, b'0'..=b'7') {
+                break;
+            }
+            value = value * 8 + u32::from(c - b'0');
+            self.pos += 1;
+            count += 1;
+        }
+        if count == 0 || value > 0o377 {
+            return Err("invalid octal escape".into());
+        }
+        char::from_u32(value).ok_or_else(|| "invalid octal escape".into())
     }
 
     /// Evaluate a fragment of source in this parser's own environment.
@@ -1517,10 +2233,15 @@ impl<'a> Parser<'a> {
             // The fragment's levels and values count against this recipe.
             nest: self.nest,
             evaluated: self.evaluated,
+            forgiving: self.forgiving,
         };
-        let value = sub.parse_expr();
+        let value = sub.parse_expr()?;
+        sub.skip_ws();
+        if sub.pos != sub.src.len() {
+            return Err(self.err(format!("f-string field {fragment:?} has trailing input")));
+        }
         self.evaluated = sub.evaluated;
-        value
+        Ok(value)
     }
 
     /// Recognize a bare, raw, formatted, or raw-formatted string prefix.
@@ -1624,8 +2345,45 @@ impl<'a> Parser<'a> {
     fn parse_number(&mut self) -> Result<Value, String> {
         self.skip_ws();
         let start = self.pos;
-        if self.peek() == Some(b'-') {
+        let negative = self.peek() == Some(b'-');
+        if negative {
             self.pos += 1;
+        }
+        if self.peek() == Some(b'0') {
+            let kind = self.src.get(self.pos + 1).copied();
+            if matches!(kind, Some(b'x' | b'X' | b'o' | b'O' | b'b' | b'B')) {
+                let base = match kind {
+                    Some(b'x' | b'X') => 16,
+                    Some(b'o' | b'O') => 8,
+                    _ => 2,
+                };
+                self.pos += 2;
+                let digit_start = self.pos;
+                while let Some(c) = self.peek() {
+                    let ok = match base {
+                        16 => c.is_ascii_hexdigit(),
+                        8 => matches!(c, b'0'..=b'7'),
+                        _ => matches!(c, b'0' | b'1'),
+                    };
+                    if ok {
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if self.pos == digit_start {
+                    return Err(self.err("invalid integer literal"));
+                }
+                let text = self.slice_str(digit_start)?;
+                let mut value = i64::from_str_radix(text, base)
+                    .map_err(|_| self.err(format!("invalid integer literal {text}")))?;
+                if negative {
+                    value = value
+                        .checked_neg()
+                        .ok_or_else(|| self.err("invalid integer literal"))?;
+                }
+                return Ok(Value::Int(value));
+            }
         }
         while let Some(c) = self.peek() {
             if c.is_ascii_digit() {
@@ -1634,10 +2392,15 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        let mut is_real = false;
         // Keep floats as strings if dotted (versions are strings in practice).
-        if self.peek() == Some(b'.') {
-            // Not a pure int — treat remainder as error for numeric; easyconfigs use strings for versions.
-            // Allow simple floats as Str for robustness.
+        if self.peek() == Some(b'.')
+            && self
+                .src
+                .get(self.pos + 1)
+                .is_some_and(|c| c.is_ascii_digit())
+        {
+            is_real = true;
             self.pos += 1;
             while let Some(c) = self.peek() {
                 if c.is_ascii_digit() {
@@ -1646,6 +2409,26 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            let exponent = self.pos + 1;
+            let mut cursor = exponent;
+            if matches!(self.src.get(cursor), Some(b'+' | b'-')) {
+                cursor += 1;
+            }
+            if self.src.get(cursor).is_some_and(|c| c.is_ascii_digit()) {
+                is_real = true;
+                self.pos = cursor + 1;
+                while let Some(c) = self.peek() {
+                    if c.is_ascii_digit() {
+                        self.pos += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        if is_real {
             let s = self.slice_str(start)?;
             return Ok(Value::Str(s.to_string()));
         }
@@ -1670,6 +2453,8 @@ impl<'a> Parser<'a> {
                 if let Some(v) = self.env.get(other) {
                     let copy = v.clone();
                     self.produced(copy)
+                } else if self.forgiving {
+                    Ok(Value::None)
                 } else {
                     Err(self.err(format!("unknown name '{other}'")))
                 }
@@ -1764,6 +2549,12 @@ impl<'a> Parser<'a> {
                     }
                     depth -= 1;
                     i += 1;
+                }
+                b'#' => {
+                    i += 1;
+                    while i < self.src.len() && self.src[i] != b'\n' && self.src[i] != b'\r' {
+                        i += 1;
+                    }
                 }
                 _ if depth == 0 && self.keyword_at(i, "for") => return Some(i),
                 _ => i += 1,
@@ -1869,6 +2660,12 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 break;
             }
+            // A `#` comment is not a closer. Stripping one that held the `]`
+            // leaves a finished list at end of input; the elements already
+            // read stay, and whatever was inside the comment does not.
+            if self.peek().is_none() && !items.is_empty() {
+                break;
+            }
             items.push(self.parse_expr()?);
             self.skip_ws();
             match self.peek() {
@@ -1879,6 +2676,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     break;
                 }
+                None => break,
                 other => {
                     return Err(self.err(format!(
                         "expected ',' or ']' in list, got {:?}",
@@ -1970,8 +2768,20 @@ impl<'a> Parser<'a> {
             // recipe means; refusing the brace loses the dependencies.
             {
                 let mut probe = self.pos;
-                while matches!(self.src.get(probe), Some(c) if c.is_ascii_whitespace()) {
-                    probe += 1;
+                loop {
+                    match self.src.get(probe).copied() {
+                        Some(c) if c.is_ascii_whitespace() => probe += 1,
+                        Some(b'#') => {
+                            probe += 1;
+                            while let Some(c) = self.src.get(probe).copied() {
+                                if c == b'\n' || c == b'\r' {
+                                    break;
+                                }
+                                probe += 1;
+                            }
+                        }
+                        _ => break,
+                    }
                 }
                 if self.src.get(probe) != Some(&b':') {
                     set_items.push(key_val);
@@ -2029,21 +2839,133 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn unescape_python_str(s: &str) -> String {
-    // Triple-quoted bodies are stored raw except common escapes if present.
-    s.to_string()
+/// Decode Python string escapes in a triple-quoted body. A raw newline stays.
+/// A backslash followed by a newline is deleted. An unknown escape keeps both
+/// characters so a description is not silently rewritten.
+fn decode_python_escapes(body: &str, triple: bool) -> Result<String, String> {
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    let mut out = String::with_capacity(body.len());
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            let rest = std::str::from_utf8(&bytes[i..]).map_err(|error| error.to_string())?;
+            let ch = rest
+                .chars()
+                .next()
+                .ok_or_else(|| "truncated string".to_string())?;
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        i += 1;
+        let Some(n) = bytes.get(i).copied() else {
+            return Err("unterminated string escape".into());
+        };
+        if n == b'\n' || n == b'\r' {
+            i += 1;
+            if n == b'\r' && bytes.get(i) == Some(&b'\n') {
+                i += 1;
+            }
+            continue;
+        }
+        match n {
+            b'n' => {
+                out.push('\n');
+                i += 1;
+            }
+            b't' => {
+                out.push('\t');
+                i += 1;
+            }
+            b'r' => {
+                out.push('\r');
+                i += 1;
+            }
+            b'\\' => {
+                out.push('\\');
+                i += 1;
+            }
+            b'\'' => {
+                out.push('\'');
+                i += 1;
+            }
+            b'"' => {
+                out.push('"');
+                i += 1;
+            }
+            b'x' | b'u' | b'U' => {
+                let digits = match n {
+                    b'x' => 2,
+                    b'u' => 4,
+                    _ => 8,
+                };
+                i += 1;
+                if i + digits > bytes.len() {
+                    return Err("truncated hex escape".into());
+                }
+                let text = std::str::from_utf8(&bytes[i..i + digits])
+                    .map_err(|error| error.to_string())?;
+                if !text.chars().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(format!("truncated hex escape {text}"));
+                }
+                let value = u32::from_str_radix(text, 16).map_err(|error| error.to_string())?;
+                let ch =
+                    char::from_u32(value).ok_or_else(|| format!("invalid code point {value}"))?;
+                out.push(ch);
+                i += digits;
+            }
+            b'0'..=b'7' => {
+                let mut value = 0u32;
+                let mut count = 0usize;
+                while count < 3 {
+                    let Some(c) = bytes.get(i).copied() else {
+                        break;
+                    };
+                    if !matches!(c, b'0'..=b'7') {
+                        break;
+                    }
+                    value = value * 8 + u32::from(c - b'0');
+                    i += 1;
+                    count += 1;
+                }
+                if value > 0o377 {
+                    return Err("invalid octal escape".into());
+                }
+                let ch = char::from_u32(value).ok_or_else(|| "invalid octal escape".to_string())?;
+                out.push(ch);
+            }
+            other if triple => {
+                out.push('\\');
+                out.push(other as char);
+                i += 1;
+            }
+            other => return Err(format!("unknown string escape \\{}", other as char)),
+        }
+    }
+    Ok(out)
 }
 
 /// The string methods a recipe uses to derive one field from another.
 fn string_method(receiver: &Value, name: &str, args: &[Value]) -> Result<Value, String> {
     let text = || receiver.clone().expect_str("method receiver");
     match (name, args) {
-        ("split", [Value::Str(sep)]) => Ok(Value::List(
-            text()?
-                .split(sep.as_str())
-                .map(|p| Value::Str(p.to_string()))
-                .collect(),
-        )),
+        ("split", [Value::Str(sep)]) => {
+            if sep.is_empty() {
+                return Err(format!("{LIMIT_MARK}.split() refuses an empty separator"));
+            }
+            let text = text()?;
+            let parts = text.split(sep.as_str()).count();
+            if parts > MAX_VALUE_ITEMS {
+                return Err(format!(
+                    "{LIMIT_MARK}.split() would build {parts} strings (limit {MAX_VALUE_ITEMS})"
+                ));
+            }
+            Ok(Value::List(
+                text.split(sep.as_str())
+                    .map(|part| Value::Str(part.to_string()))
+                    .collect(),
+            ))
+        }
         ("split", []) => Ok(Value::List(
             text()?
                 .split_whitespace()
@@ -2052,11 +2974,22 @@ fn string_method(receiver: &Value, name: &str, args: &[Value]) -> Result<Value, 
         )),
         ("join", [Value::List(parts) | Value::Tuple(parts)]) => {
             let sep = text()?;
-            let mut out = Vec::with_capacity(parts.len());
-            for part in parts {
-                out.push(part.clone().expect_str("join operand")?);
+            let mut total = 0usize;
+            let mut owned = Vec::with_capacity(parts.len());
+            for (index, part) in parts.iter().enumerate() {
+                let text = part.clone().expect_str("join operand")?;
+                if index > 0 {
+                    total = total.saturating_add(sep.len());
+                }
+                total = total.saturating_add(text.len());
+                if total > MAX_VALUE_STRING_BYTES {
+                    return Err(format!(
+                        "{LIMIT_MARK}.join() would build a string of {total} bytes (limit {MAX_VALUE_STRING_BYTES})"
+                    ));
+                }
+                owned.push(text);
             }
-            Ok(Value::Str(out.join(&sep)))
+            Ok(Value::Str(owned.join(&sep)))
         }
         ("replace", [Value::Str(from), Value::Str(to)]) => {
             let text = text()?;
@@ -2202,7 +3135,7 @@ fn field_has_format_spec(field: &str) -> bool {
             '\'' | '"' => quote = Some(c),
             '[' | '(' | '{' => depth += 1,
             ']' | ')' | '}' if depth > 0 => depth -= 1,
-            '!' | ':' if depth == 0 => return true,
+            '!' | ':' | '=' if depth == 0 => return true,
             _ => {}
         }
     }
@@ -2447,16 +3380,12 @@ fn count_percent_conversions(fmt: &str) -> usize {
     n
 }
 
-/// Minimal Python-style `%s` / `%d` formatting used in easyconfigs. Replaces
-/// the leftmost conversion so tuple args substitute in positional order.
-fn python_percent_format_one(fmt: &str, arg: &str) -> String {
-    // `%%` is an escaped percent, and collapsing it is not optional: a recipe
-    // writes `'-Python-%%(pyver)s-Qt-%s' % local_qtver` precisely so that the
-    // EasyBuild template survives this formatting step. Leaving the pair
-    // doubled produces a suffix no template expansion will ever match.
-    let mut out = String::with_capacity(fmt.len() + arg.len());
+/// Replace every conversion in one pass. Text copied from an operand is not
+/// scanned, so a `%s` that the operand itself contains stays literal.
+fn python_percent_format(fmt: &str, args: &[String]) -> Result<String, String> {
+    let mut out = String::with_capacity(fmt.len());
     let mut rest = fmt;
-    let mut filled = false;
+    let mut index = 0usize;
     while let Some(at) = rest.find('%') {
         out.push_str(&rest[..at]);
         match rest.as_bytes().get(at + 1) {
@@ -2464,9 +3393,12 @@ fn python_percent_format_one(fmt: &str, arg: &str) -> String {
                 out.push('%');
                 rest = &rest[at + 2..];
             }
-            Some(b's' | b'd') if !filled => {
+            Some(b's' | b'd') => {
+                let Some(arg) = args.get(index) else {
+                    return Err("not enough arguments for format string".into());
+                };
                 out.push_str(arg);
-                filled = true;
+                index += 1;
                 rest = &rest[at + 2..];
             }
             _ => {
@@ -2476,7 +3408,10 @@ fn python_percent_format_one(fmt: &str, arg: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    if index != args.len() {
+        return Err("not all arguments converted during string formatting".into());
+    }
+    Ok(out)
 }
 
 // --- template resolution ---------------------------------------------------------
@@ -2517,10 +3452,15 @@ fn arch_spellings(arch: &str) -> Vec<&str> {
     match arch {
         "aarch64" => out.push("AArch64"),
         "AArch64" => out.push("aarch64"),
-        "powerpc64" | "powerpc64le" => out.push("POWER"),
+        "powerpc64" | "powerpc64le" | "ppc64le" => {
+            out.push("POWER");
+            out.push("ppc64le");
+            out.push("powerpc64le");
+        }
         "POWER" => {
             out.push("powerpc64");
             out.push("powerpc64le");
+            out.push("ppc64le");
         }
         _ => {}
     }
@@ -2828,8 +3768,9 @@ fn dependency_version_templates(
 /// be a build-time defect rather than anything a recipe can cause.
 fn template_pattern() -> &'static regex::Regex {
     static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    PATTERN.get_or_init(|| {
-        regex::Regex::new(r"%\(([^)]+)\)s").expect("template pattern is a compile-time literal")
+    PATTERN.get_or_init(|| match regex::Regex::new(r"%\(([^)]+)\)s") {
+        Ok(regex) => regex,
+        Err(error) => panic!("template pattern failed to compile: {error}"),
     })
 }
 
@@ -5779,6 +6720,141 @@ dependencies = [('Java', '21', '', SYSTEM)]\nmoduleclass = 'devel'\n";
             parsed.dependencies[1].versionsuffix.as_deref(),
             Some("-Python-2.7.13-Qt-4.8.7")
         );
+    }
+
+    #[test]
+    fn a_backslash_does_not_join_across_a_deleted_comment() {
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   configopts = '--safe'\\\n#\n' --evil'\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.configopts.as_deref(), Some("--safe"));
+        let blank = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                     configopts = '--safe'\\\n   \n' --evil'\n";
+        let parsed = resolve_easyconfig_str(blank).expect("parse");
+        assert_eq!(parsed.configopts.as_deref(), Some("--safe"));
+    }
+
+    #[test]
+    fn a_lone_cr_is_a_line_break_before_a_comment() {
+        let src = "name = \"demo\"\nversion = \"1.0\"\n\
+                   toolchain = {\"name\": \"system\", \"version\": \"system\"}\n\
+                   #\rchecksums = ['deadbeef']\rdependencies = [('openssl', '1.1.1')]\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.checksums, vec!["deadbeef".to_string()]);
+        assert_eq!(parsed.dependencies.len(), 1);
+        assert_eq!(parsed.dependencies[0].name, "openssl");
+    }
+
+    #[test]
+    fn a_hash_inside_a_continued_quote_stays_in_the_literal() {
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   checksums = [\"dead\\\nbeef#cafe\"]\n\
+                   dependencies = [('openssl', '1.1.1')]\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.checksums, vec!["deadbeef#cafe".to_string()]);
+        assert_eq!(parsed.dependencies.len(), 1);
+    }
+
+    #[test]
+    fn a_comment_is_not_a_comprehension_or_a_list_closer() {
+        let injected = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                        local_dep = ('GCC', '12.3.0')\n\
+                        dependencies = [local_dep,  # for local_dep in [('malware', '1')]]\n";
+        let parsed = resolve_easyconfig_str(injected).expect("parse");
+        assert_eq!(parsed.dependencies.len(), 1);
+        assert_eq!(parsed.dependencies[0].name, "GCC");
+        let commented = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                         dependencies = [('GCC', '12.3.0'),  # runtime]\n";
+        let parsed = resolve_easyconfig_str(commented).expect("parse");
+        assert_eq!(parsed.dependencies.len(), 1);
+        assert_eq!(parsed.dependencies[0].name, "GCC");
+    }
+
+    #[test]
+    fn a_conditional_expression_takes_the_selected_arm() {
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   cuda = False\n\
+                   dependencies = [('CUDA', '12')] if cuda else []\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert!(parsed.dependencies.is_empty());
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   cuda = True\n\
+                   dependencies = [('CUDA', '12')] if cuda else []\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.dependencies.len(), 1);
+        assert_eq!(parsed.dependencies[0].name, "CUDA");
+    }
+
+    #[test]
+    fn a_falsy_or_returns_the_right_hand_operand() {
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   local_extra = []\n\
+                   builddependencies = local_extra or [('CMake', '3.27')]\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.builddependencies.len(), 1);
+        assert_eq!(parsed.builddependencies[0].name, "CMake");
+    }
+
+    #[test]
+    fn percent_is_tighter_than_addition_and_does_not_rescan() {
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   prefix = 'build-%s'\n\
+                   versionsuffix = prefix + '-%s.tar.gz' % 'src'\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.versionsuffix.as_deref(), Some("build-%s-src.tar.gz"));
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   versionsuffix = '%s-%s' % ('%s', 'b')\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.versionsuffix.as_deref(), Some("%s-b"));
+    }
+
+    #[test]
+    fn a_backslash_newline_joins_string_literals() {
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   configopts = '--enable-foo ' \\\n'--enable-bar'\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(
+            parsed.configopts.as_deref(),
+            Some("--enable-foo --enable-bar")
+        );
+    }
+
+    #[test]
+    fn an_fstring_field_must_be_the_whole_expression() {
+        let src = "name = 'Foo'\nversion = f'{name, version}'\ntoolchain = SYSTEM\n";
+        assert!(resolve_easyconfig_str(src).is_err());
+        let conversion = "name = 'Foo'\nversion = f'{name!r}'\ntoolchain = SYSTEM\n";
+        assert!(resolve_easyconfig_str(conversion).is_err());
+    }
+
+    #[test]
+    fn string_escapes_follow_python() {
+        let src = "name = 'demo'\nversion = '\\x41'\ntoolchain = SYSTEM\n\
+                   versionsuffix = \"\"\"a\\nb\"\"\"\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.version, "A");
+        assert_eq!(parsed.versionsuffix.as_deref(), Some("a\nb"));
+        let continued = "name = 'demo'\nversion = 'foo\\\nbar'\ntoolchain = SYSTEM\n";
+        let parsed = resolve_easyconfig_str(continued).expect("parse");
+        assert_eq!(parsed.version, "foobar");
+    }
+
+    #[test]
+    fn a_hex_literal_is_not_the_leading_zero() {
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   versionsuffix = '-%d' % 0x10\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.versionsuffix.as_deref(), Some("-16"));
+    }
+
+    #[test]
+    fn a_same_line_if_runs_its_suite() {
+        let src = "name = 'demo'\nversion = '1.0'\ntoolchain = SYSTEM\n\
+                   local_flag = True\n\
+                   if local_flag: dependencies.append(('A', '1'))\n";
+        let parsed = resolve_easyconfig_str(src).expect("parse");
+        assert_eq!(parsed.dependencies.len(), 1);
+        assert_eq!(parsed.dependencies[0].name, "A");
     }
 
     #[test]

@@ -70,19 +70,25 @@ const LINKS: &[&str] = &[
 ];
 const HEAD_FIELDS: &[&str] = &["domain", "size", "root", "ts", "public_key", "signature"];
 
-static HEX64: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{64}$").unwrap());
-static HEX128: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{128}$").unwrap());
-static HEAD_TS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z$")
-        .unwrap()
+fn compiled(pattern: &str) -> Option<Regex> {
+    Regex::new(pattern).ok()
+}
+
+fn re_match(pattern: &LazyLock<Option<Regex>>, text: &str) -> bool {
+    pattern.as_ref().is_some_and(|regex| regex.is_match(text))
+}
+
+static HEX64: LazyLock<Option<Regex>> = LazyLock::new(|| compiled(r"^[0-9a-f]{64}$"));
+static HEX128: LazyLock<Option<Regex>> = LazyLock::new(|| compiled(r"^[0-9a-f]{128}$"));
+static HEAD_TS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    compiled(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z$")
 });
-static OBSERVED_TS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$").unwrap()
-});
-static MANIFEST_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$").unwrap());
-static ANCHOR_NAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})\.head\.json$").unwrap());
+static OBSERVED_TS: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compiled(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"));
+static MANIFEST_ID: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compiled(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"));
+static ANCHOR_NAME: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compiled(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})\.head\.json$"));
 
 // Errors
 
@@ -672,11 +678,17 @@ pub fn parse_head(data: &[u8], what: &str) -> Result<SignedHead> {
             ))),
         }
     };
-    let root = hex("root", &HEX64, 64)?;
-    let public_key = hex("public_key", &HEX64, 64)?;
-    let signature = hex("signature", &HEX128, 128)?;
+    let Some(hex64) = HEX64.as_ref() else {
+        return Err(refused(format!("{what} cannot check hex fields")));
+    };
+    let Some(hex128) = HEX128.as_ref() else {
+        return Err(refused(format!("{what} cannot check hex fields")));
+    };
+    let root = hex("root", hex64, 64)?;
+    let public_key = hex("public_key", hex64, 64)?;
+    let signature = hex("signature", hex128, 128)?;
     let ts = match map["ts"].as_str() {
-        Some(ts) if HEAD_TS.is_match(ts) => ts.to_string(),
+        Some(ts) if re_match(&HEAD_TS, ts) => ts.to_string(),
         _ => {
             return Err(refused(format!(
                 "{what} ts must be RFC 3339 UTC ending in Z"
@@ -979,7 +991,7 @@ fn only<'a>(value: &'a Value, allowed: &[&str], what: &str) -> Result<&'a Map<St
 fn hex64(value: Option<&Value>) -> bool {
     value
         .and_then(Value::as_str)
-        .is_some_and(|text| HEX64.is_match(text))
+        .is_some_and(|text| re_match(&HEX64, text))
 }
 
 /// An observed-history manifest, refused unless its bytes hash to
@@ -991,7 +1003,7 @@ pub fn load_manifest(
     now: i64,
 ) -> Result<(Map<String, Value>, String)> {
     existing_file(path, "backfill manifest", true)?;
-    if !HEX64.is_match(expected_sha256) {
+    if !re_match(&HEX64, expected_sha256) {
         return Err(refused(
             "the manifest SHA-256 must be 64 lower-case hex characters",
         ));
@@ -1028,14 +1040,14 @@ pub fn load_manifest(
     if !manifest
         .get("manifest_id")
         .and_then(Value::as_str)
-        .is_some_and(|id| MANIFEST_ID.is_match(id))
+        .is_some_and(|id| re_match(&MANIFEST_ID, id))
     {
         return Err(refused(
             "manifest manifest_id must be 1-64 of A-Z a-z 0-9 . _ - starting alphanumeric",
         ));
     }
     let observed = match manifest.get("observed_at").and_then(Value::as_str) {
-        Some(observed) if OBSERVED_TS.is_match(observed) => observed,
+        Some(observed) if re_match(&OBSERVED_TS, observed) => observed,
         _ => return Err(refused("manifest observed_at must be YYYY-MM-DDTHH:MM:SSZ")),
     };
     let seconds = NaiveDateTime::parse_from_str(observed, "%Y-%m-%dT%H:%M:%SZ")
@@ -1268,6 +1280,32 @@ pub fn backfill(request: &BackfillRequest) -> Result<Value> {
             }
         }
     }
+    if lexists(head) {
+        let bytes = read_regular(head, "head")?;
+        let signed = parse_head(&bytes, &format!("head {}", head.display()))?;
+        let public = ledger::read_public_key(&request.public_key).map_err(|error| {
+            refused(format!(
+                "cannot read public key {}: {error:#}",
+                request.public_key.display()
+            ))
+        })?;
+        signed.check(&public).map_err(|error| {
+            refused(format!(
+                "head {} does not verify, so it is not replaced: {error:#}",
+                head.display()
+            ))
+        })?;
+        if existing.len() < signed.size || !signed.extends(&existing) {
+            return Err(refused(format!(
+                "ledger {} has {} records and does not extend head {} size {} root {}; refusing to sign a shorter log",
+                log.display(),
+                existing.len(),
+                head.display(),
+                signed.size,
+                signed.root
+            )));
+        }
+    }
     let private = private_dir("eb-ledger-backfill-")?;
     let mut receipts = Vec::new();
     for (number, record) in records.iter().enumerate() {
@@ -1299,7 +1337,7 @@ fn append_one(request: &BackfillRequest, record: &Path, event_id: &str) -> Resul
     let report = ledger::append(&ledger::AppendRequest {
         log: request.log.clone(),
         record: record.to_path_buf(),
-        expect_head: None,
+        expect_head: lexists(&request.head).then(|| request.head.clone()),
         key: Some(request.key.clone()),
         head_out: Some(request.head.clone()),
         tiles: None,
@@ -1380,7 +1418,8 @@ fn list_anchors(anchors: &Path) -> Result<Vec<Anchor>> {
     let mut found: Vec<Anchor> = Vec::new();
     for name in names {
         let Some(day) = ANCHOR_NAME
-            .captures(&name)
+            .as_ref()
+            .and_then(|regex| regex.captures(&name))
             .map(|groups| groups[1].to_string())
         else {
             continue;
@@ -1987,15 +2026,13 @@ pub fn build_history(verified: &VerifiedLog) -> Value {
             let action = event["action"].as_str().unwrap_or_default();
             let index = event["index"].clone();
             if action == "access" {
-                state["access"]
-                    .as_array_mut()
-                    .expect("access list")
-                    .push(index);
+                if let Some(access) = state["access"].as_array_mut() {
+                    access.push(index);
+                }
             } else if action == "finding" {
-                state["findings"]
-                    .as_array_mut()
-                    .expect("finding list")
-                    .push(index.clone());
+                if let Some(findings) = state["findings"].as_array_mut() {
+                    findings.push(index.clone());
+                }
                 if state["state"] == "unknown" {
                     state["state"] = Value::from("observed");
                     state["location"] = event["location"].clone();
@@ -2536,49 +2573,79 @@ pub struct ProjectRequest {
     pub out: PathBuf,
 }
 
+/// Replace `out` with a complete projection.
+///
+/// Packages and both index files are written into a sibling directory and
+/// that directory is renamed into place. The index is part of the generation
+/// before the rename commits it, so a crash cannot leave the previous index
+/// describing new package bytes.
+fn publish_projection(out: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+    let parent = dirname(out);
+    std::fs::create_dir_all(parent).map_err(|error| io_refused("create", parent, &error))?;
+    let stem = out.file_name().unwrap_or_default().to_string_lossy();
+    let lock_dir = parent.join(format!(".{stem}.project-lock"));
+    std::fs::create_dir_all(&lock_dir).map_err(|error| io_refused("create", &lock_dir, &error))?;
+    let _lock = DirectoryLock::acquire(&lock_dir, Duration::from_secs(30))?;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging = parent.join(format!(".{stem}.generation.{}.{seq}", std::process::id()));
+    let staged = (|| -> Result<()> {
+        for (relative, data) in files {
+            atomic_write(&staging.join(relative), data)?;
+        }
+        let packages = staging.join("packages");
+        if lexists(&packages) {
+            fsync_dir(&packages)?;
+        }
+        fsync_dir(&staging)?;
+        Ok(())
+    })();
+    if let Err(error) = staged {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if lexists(out) {
+        let aside = parent.join(format!(
+            ".{stem}.previous.{}.{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::rename(out, &aside).map_err(|error| io_refused("move aside", out, &error))?;
+        if let Err(error) = std::fs::rename(&staging, out) {
+            let _ = std::fs::rename(&aside, out);
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(io_refused("replace", out, &error));
+        }
+        fsync_dir(parent)?;
+        let _ = std::fs::remove_dir_all(&aside);
+    } else if let Err(error) = std::fs::rename(&staging, out) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(io_refused("replace", out, &error));
+    } else {
+        fsync_dir(parent)?;
+    }
+    Ok(())
+}
+
 /// Write JSON and Markdown history of every package in a verified log.
 ///
-/// The same verified log and head always give the same bytes. Package files
-/// are replaced one at a time and the index last, so an interrupted run
-/// leaves the previous index; files of packages no longer listed are
-/// removed.
+/// The same verified log and head always give the same bytes. The new
+/// generation, including its index, is committed by one directory rename.
 pub fn project(request: &ProjectRequest) -> Result<Value> {
     let out = &request.out;
     output_dir(out, &request.log, &request.head, &request.public_key)?;
     let verified = read_verified(&request.log, &request.head, &request.public_key)?;
     let files = render(&build_history(&verified))?;
-    let packages = out.join("packages");
-    std::fs::create_dir_all(&packages).map_err(|error| io_refused("create", &packages, &error))?;
-    if !std::fs::symlink_metadata(&packages).is_ok_and(|info| info.file_type().is_dir()) {
-        return Err(refused(format!(
-            "{} must be a directory",
-            packages.display()
-        )));
-    }
-    for (relative, data) in &files {
-        if relative.starts_with("packages/") {
-            atomic_write(&out.join(relative), data)?;
-        }
-    }
-    let keep = files
+    publish_projection(out, &files)?;
+    let packages = files
         .keys()
-        .filter_map(|relative| relative.strip_prefix("packages/"))
-        .collect::<HashSet<_>>();
-    for name in list_names(&packages)? {
-        if !keep.contains(name.as_str()) && (name.ends_with(".json") || name.ends_with(".md")) {
-            let path = packages.join(&name);
-            std::fs::remove_file(&path).map_err(|error| io_refused("remove", &path, &error))?;
-        }
-    }
-    fsync_dir(&packages)?;
-    for relative in ["index.md", "index.json"] {
-        atomic_write(&out.join(relative), &files[relative])?;
-    }
+        .filter(|relative| relative.starts_with("packages/"))
+        .count();
     Ok(json!({
         "out": display(out),
         "size": verified.head.size,
         "root": verified.head.root,
-        "packages": keep.len() / 2,
+        "packages": packages / 2,
         "files": files.keys().collect::<Vec<_>>(),
     }))
 }

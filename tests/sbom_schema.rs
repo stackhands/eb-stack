@@ -120,6 +120,7 @@ fn full_document() -> serde_json::Value {
             unresolved: Some(&unresolved),
             input_hashes: Some(&hashes),
             build_environment: Some(&environment),
+            identity_mismatches: None,
         },
     )
 }

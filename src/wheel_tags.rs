@@ -59,19 +59,19 @@ pub struct WheelRetag {
     pub kept: Vec<WheelChecksum>,
 }
 
-fn keyed_digest_pattern() -> Regex {
+fn keyed_digest_pattern() -> Option<Regex> {
     Regex::new(
         r#"(?P<kq>['"])(?P<key>[^'"\n]+)['"](?P<sep>\s*:\s*)(?P<vq>['"])(?P<digest>[0-9a-fA-F]{64})['"]"#,
     )
-    .expect("valid checksum-entry pattern")
+    .ok()
 }
 
-fn tag_pattern(tag: &str) -> Regex {
+fn tag_pattern(tag: &str) -> Option<Regex> {
     Regex::new(&format!(
         r"(^|[^0-9A-Za-z]){}([^0-9]|$)",
         regex::escape(tag)
     ))
-    .expect("valid tag pattern")
+    .ok()
 }
 
 /// Rename filename-keyed checksums from ``old_tag`` to ``new_tag``.
@@ -88,8 +88,12 @@ pub fn retag_wheel_checksums(text: &str, old_tag: &str, new_tag: &str) -> WheelR
     if old_tag == new_tag {
         return result;
     }
-    let entry = keyed_digest_pattern();
-    let tag = tag_pattern(old_tag);
+    let Some(entry) = keyed_digest_pattern() else {
+        return result;
+    };
+    let Some(tag) = tag_pattern(old_tag) else {
+        return result;
+    };
     let stale: Vec<(String, String)> = entry
         .captures_iter(text)
         .filter(|caps| tag.is_match(&caps["key"]))
@@ -322,10 +326,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// ``checksums``, so the closest preceding list is the one EasyBuild uses for
 /// that file. The recipe-level list and any others follow as fallbacks.
 pub fn source_url_bases(text: &str, position: usize) -> Vec<String> {
-    let lists = Regex::new(r#"['"]?source_urls['"]?\s*[:=]\s*\[(?P<body>[^\]]*)\]"#)
-        .expect("valid source_urls pattern");
-    let quoted =
-        Regex::new(r#"['"](?P<url>[a-z][a-z0-9+.-]*://[^'"]+)['"]"#).expect("valid url pattern");
+    let Some(lists) = Regex::new(r#"['"]?source_urls['"]?\s*[:=]\s*\[(?P<body>[^\]]*)\]"#).ok()
+    else {
+        return Vec::new();
+    };
+    let Some(quoted) = Regex::new(r#"['"](?P<url>[a-z][a-z0-9+.-]*://[^'"]+)['"]"#).ok() else {
+        return Vec::new();
+    };
     let mut found: Vec<(usize, Vec<String>)> = lists
         .captures_iter(text)
         .map(|caps| {
@@ -393,12 +400,12 @@ pub fn fill_wheel_checksums(
     (text, fills)
 }
 
-fn empty_entry_pattern(key: &str) -> Regex {
+fn empty_entry_pattern(key: &str) -> Option<Regex> {
     Regex::new(&format!(
         r#"(?P<head>['"]{}['"]\s*:\s*)(?P<vq>['"])['"]"#,
         regex::escape(key)
     ))
-    .expect("valid empty-entry pattern")
+    .ok()
 }
 
 /// Whether ``text`` still keys an empty checksum by ``key``.
@@ -407,11 +414,14 @@ pub fn has_empty_entry(text: &str, key: &str) -> bool {
 }
 
 fn empty_entry_position(text: &str, key: &str) -> Option<usize> {
-    empty_entry_pattern(key).find(text).map(|m| m.start())
+    empty_entry_pattern(key)?.find(text).map(|m| m.start())
 }
 
 fn write_empty_entry(text: &str, key: &str, digest: &str) -> String {
-    empty_entry_pattern(key)
+    let Some(pattern) = empty_entry_pattern(key) else {
+        return text.to_string();
+    };
+    pattern
         .replace(text, |caps: &regex::Captures| {
             format!("{}{vq}{digest}{vq}", &caps["head"], vq = &caps["vq"])
         })

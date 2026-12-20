@@ -1,4 +1,7 @@
-#![allow(missing_docs, reason = "merge-order.toml fields are named in formats.org")]
+#![allow(
+    missing_docs,
+    reason = "merge-order.toml fields are named in formats.org"
+)]
 
 //! Order open pull requests so a shared module is built once.
 //!
@@ -101,11 +104,21 @@ pub fn plan(records: &[PrRecord], index: &OverlapIndex, merged: &[u64]) -> Merge
     for record in records.iter().filter(|r| merged_set.contains(&r.pr)) {
         installed.extend(record.to_build.iter().cloned());
     }
-    let active: Vec<&PrRecord> = records.iter().filter(|r| !merged_set.contains(&r.pr)).collect();
-    let asked: BTreeMap<u64, BTreeSet<String>> = active.iter().map(|record| {
-        let set = record.entries.iter().filter_map(|e| entry_module(&e.easyconfig)).collect();
-        (record.pr, set)
-    }).collect();
+    let active: Vec<&PrRecord> = records
+        .iter()
+        .filter(|r| !merged_set.contains(&r.pr))
+        .collect();
+    let asked: BTreeMap<u64, BTreeSet<String>> = active
+        .iter()
+        .map(|record| {
+            let set = record
+                .entries
+                .iter()
+                .filter_map(|e| entry_module(&e.easyconfig))
+                .collect();
+            (record.pr, set)
+        })
+        .collect();
     let builds: BTreeMap<u64, BTreeSet<String>> = active
         .iter()
         .map(|record| (record.pr, record.to_build.iter().cloned().collect()))
@@ -118,7 +131,9 @@ pub fn plan(records: &[PrRecord], index: &OverlapIndex, merged: &[u64]) -> Merge
     for (&from, from_asked) in &asked {
         for (&to, to_builds) in &builds {
             let reaches = from != to
-                && from_asked.iter().any(|m| to_builds.contains(m) && !asked[&to].contains(m));
+                && from_asked
+                    .iter()
+                    .any(|m| to_builds.contains(m) && !asked[&to].contains(m));
             if reaches {
                 graph.add_edge(node[&from], node[&to], ());
             }
@@ -134,9 +149,7 @@ pub fn plan(records: &[PrRecord], index: &OverlapIndex, merged: &[u64]) -> Merge
         let (Some(&from_node), Some(&to_node)) = (node.get(&from), node.get(&to)) else {
             continue;
         };
-        let present = graph
-            .edges(from_node)
-            .any(|edge| edge.target() == to_node);
+        let present = graph.edges(from_node).any(|edge| edge.target() == to_node);
         if !present {
             graph.add_edge(from_node, to_node, ());
         }
@@ -156,11 +169,15 @@ pub fn plan(records: &[PrRecord], index: &OverlapIndex, merged: &[u64]) -> Merge
         cycles.push(prs);
     }
     cycles.sort();
-    let mut open: BTreeMap<u64, BTreeSet<u64>> =
-        graph.node_weights().map(|pr| (*pr, BTreeSet::new())).collect();
+    let mut open: BTreeMap<u64, BTreeSet<u64>> = graph
+        .node_weights()
+        .map(|pr| (*pr, BTreeSet::new()))
+        .collect();
     for edge in graph.edge_references() {
         let (from, to) = (graph[edge.source()], graph[edge.target()]);
-        let inside = which.get(&from).is_some_and(|id| which.get(&to) == Some(id));
+        let inside = which
+            .get(&from)
+            .is_some_and(|id| which.get(&to) == Some(id));
         if !inside {
             open.entry(to).or_default().insert(from);
         }
@@ -169,11 +186,20 @@ pub fn plan(records: &[PrRecord], index: &OverlapIndex, merged: &[u64]) -> Merge
     let mut remaining: BTreeSet<u64> = open.keys().copied().collect();
     let mut steps = Vec::new();
     while !remaining.is_empty() {
-        let mut ready: Vec<u64> = remaining.iter().copied().filter(|pr| open[pr].is_empty()).collect();
+        let mut ready: Vec<u64> = remaining
+            .iter()
+            .copied()
+            .filter(|pr| open[pr].is_empty())
+            .collect();
         if ready.is_empty() {
             ready.extend(remaining.iter().copied());
         }
-        let pick = ready.into_iter().min_by_key(|pr| (builds[pr].difference(&installed).count(), *pr)).expect("ready");
+        let Some(pick) = ready
+            .into_iter()
+            .min_by_key(|pr| (builds[pr].difference(&installed).count(), *pr))
+        else {
+            break;
+        };
         let residual: Vec<String> = builds[&pick].difference(&installed).cloned().collect();
         let built: BTreeSet<&str> = residual.iter().map(String::as_str).collect();
         let mut saves = Vec::new();
@@ -330,7 +356,10 @@ pub fn impact(
     let given = records.iter().find(|record| record.pr == pr)?;
     let merged_set: BTreeSet<u64> = merged.iter().copied().collect();
     let mut installed: BTreeSet<&str> = BTreeSet::new();
-    for record in records.iter().filter(|record| merged_set.contains(&record.pr)) {
+    for record in records
+        .iter()
+        .filter(|record| merged_set.contains(&record.pr))
+    {
         installed.extend(record.to_build.iter().map(String::as_str));
     }
     let inherited: BTreeSet<&str> = index
@@ -430,14 +459,18 @@ pub fn conflicts_from_records(records: &[PrRecord]) -> Vec<EasystackConflict> {
     let edits: Vec<(u64, String, String, String)> = records
         .iter()
         .flat_map(|record| {
-            record.revisions.iter().filter(|rev| rev.kind == "easystack").map(|rev| {
-                (
-                    record.pr,
-                    rev.path.clone(),
-                    rev.base.clone().unwrap_or_default(),
-                    rev.head.clone().unwrap_or_default(),
-                )
-            })
+            record
+                .revisions
+                .iter()
+                .filter(|rev| rev.kind == "easystack")
+                .map(|rev| {
+                    (
+                        record.pr,
+                        rev.path.clone(),
+                        rev.base.clone().unwrap_or_default(),
+                        rev.head.clone().unwrap_or_default(),
+                    )
+                })
         })
         .collect();
     conflicts_from_edits(&edits)
@@ -448,7 +481,10 @@ fn conflicts_from_edits(edits: &[(u64, String, String, String)]) -> Vec<Easystac
     for (pr, path, base, head) in edits {
         let (point, added) = first_insertion(base, head);
         if !added.is_empty() {
-            by_path.entry(path.clone()).or_default().push((*pr, point, added));
+            by_path
+                .entry(path.clone())
+                .or_default()
+                .push((*pr, point, added));
         }
     }
     let mut out = Vec::new();
@@ -532,7 +568,12 @@ pub fn render_section(order: &MergeOrder, repo_url: &str) -> String {
             out.push_str(&render_steps(&heading, &arch.steps, &link));
             if !arch.cycles.is_empty() {
                 for cycle in &arch.cycles {
-                    let list = cycle.iter().copied().map(&link).collect::<Vec<_>>().join(", ");
+                    let list = cycle
+                        .iter()
+                        .copied()
+                        .map(&link)
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     out.push_str(&format!("Cycle: {list}.\n"));
                 }
                 out.push('\n');
@@ -540,12 +581,23 @@ pub fn render_section(order: &MergeOrder, repo_url: &str) -> String {
         }
     }
     if !order.merged.is_empty() {
-        let list = order.merged.iter().copied().map(link).collect::<Vec<_>>().join(", ");
+        let list = order
+            .merged
+            .iter()
+            .copied()
+            .map(link)
+            .collect::<Vec<_>>()
+            .join(", ");
         out.push_str(&format!("Treated as merged: {list}.\n\n"));
     }
     if !order.cycles.is_empty() {
         for cycle in &order.cycles {
-            let list = cycle.iter().copied().map(link).collect::<Vec<_>>().join(", ");
+            let list = cycle
+                .iter()
+                .copied()
+                .map(link)
+                .collect::<Vec<_>>()
+                .join(", ");
             out.push_str(&format!("Cycle: {list}.\n"));
         }
         out.push('\n');
@@ -553,8 +605,17 @@ pub fn render_section(order: &MergeOrder, repo_url: &str) -> String {
     if !order.conflicts.is_empty() {
         out.push_str("| Easystack | Pull requests | Kind |\n|---|---|---|\n");
         for conflict in &order.conflicts {
-            let prs = conflict.prs.iter().copied().map(link).collect::<Vec<_>>().join(", ");
-            out.push_str(&format!("| `{}` | {prs} | {} |\n", conflict.easystack, conflict.kind));
+            let prs = conflict
+                .prs
+                .iter()
+                .copied()
+                .map(link)
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!(
+                "| `{}` | {prs} | {} |\n",
+                conflict.easystack, conflict.kind
+            ));
         }
         out.push('\n');
     }
@@ -562,20 +623,30 @@ pub fn render_section(order: &MergeOrder, repo_url: &str) -> String {
 }
 
 fn render_steps(heading: &str, steps: &[MergeStep], link: &dyn Fn(u64) -> String) -> String {
-    let mut out = format!(
-        "{heading}\n\n| Position | PR | Builds | Saves | After |\n|---|---|---|---|---|\n"
-    );
+    let mut out =
+        format!("{heading}\n\n| Position | PR | Builds | Saves | After |\n|---|---|---|---|---|\n");
     for step in steps {
         let saves = step
             .saves
             .iter()
             .map(|saved| {
-                let mods = saved.modules.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ");
+                let mods = saved
+                    .modules
+                    .iter()
+                    .map(|m| format!("`{m}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!("{} ({mods})", link(saved.pr))
             })
             .collect::<Vec<_>>()
             .join("; ");
-        let after = step.after.iter().copied().map(link).collect::<Vec<_>>().join(", ");
+        let after = step
+            .after
+            .iter()
+            .copied()
+            .map(link)
+            .collect::<Vec<_>>()
+            .join(", ");
         out.push_str(&format!(
             "| {} | {} | {} | {saves} | {after} |\n",
             step.position,
@@ -616,12 +687,15 @@ mod tests {
             build_scope: String::new(),
             carried: Vec::new(),
             build_sets: Vec::new(),
-            entries: asked.iter().map(|file| RecordEntry {
-                easystack: "s.yml".into(),
-                easyconfig: (*file).to_string(),
-                from_commit: None,
-                eb_version: None,
-            }).collect(),
+            entries: asked
+                .iter()
+                .map(|file| RecordEntry {
+                    easystack: "s.yml".into(),
+                    easyconfig: (*file).to_string(),
+                    from_commit: None,
+                    eb_version: None,
+                })
+                .collect(),
         }
     }
 
@@ -646,7 +720,11 @@ mod tests {
     }
 
     fn builds(order: &MergeOrder) -> Vec<(u64, Vec<String>)> {
-        order.steps.iter().map(|s| (s.pr, s.builds.clone())).collect()
+        order
+            .steps
+            .iter()
+            .map(|s| (s.pr, s.builds.clone()))
+            .collect()
     }
 
     #[test]
@@ -654,18 +732,24 @@ mod tests {
         let lib = "Lib/1.0-GCCcore-15.2.0";
         let mid = "Mid/1.0-GCCcore-15.2.0";
         let app = "App/2.0-GCCcore-15.2.0";
-        assert_eq!(entry_module("Lib-1.0-GCCcore-15.2.0.eb").as_deref(), Some(lib));
+        assert_eq!(
+            entry_module("Lib-1.0-GCCcore-15.2.0.eb").as_deref(),
+            Some(lib)
+        );
         let chain = order(&[
             rec(1, &[lib], &["Lib-1.0-GCCcore-15.2.0.eb"]),
             rec(2, &[mid, lib], &["Mid-1.0-GCCcore-15.2.0.eb"]),
             rec(3, &[app, mid, lib], &["App-2.0-GCCcore-15.2.0.eb"]),
         ]);
         assert!(chain.cycles.is_empty());
-        assert_eq!(builds(&chain), vec![
-            (1, vec![lib.into()]),
-            (2, vec![mid.into()]),
-            (3, vec![app.into()]),
-        ]);
+        assert_eq!(
+            builds(&chain),
+            vec![
+                (1, vec![lib.into()]),
+                (2, vec![mid.into()]),
+                (3, vec![app.into()]),
+            ]
+        );
         assert_eq!(chain.steps[0].saves[0].modules, [lib]);
         assert_eq!(chain.steps[1].after, [1]);
         assert_eq!(chain.steps[1].saves[0].modules, [mid]);
@@ -676,17 +760,34 @@ mod tests {
         let diamond = order(&[
             rec(1, &[lib], &["Lib-1.0-GCCcore-15.2.0.eb"]),
             rec(2, &[app, lib], &["App-2.0-GCCcore-15.2.0.eb"]),
-            rec(3, &["B/1.0-GCCcore-15.2.0", lib], &["B-1.0-GCCcore-15.2.0.eb"]),
+            rec(
+                3,
+                &["B/1.0-GCCcore-15.2.0", lib],
+                &["B-1.0-GCCcore-15.2.0.eb"],
+            ),
         ]);
-        assert_eq!(diamond.steps.iter().map(|s| s.pr).collect::<Vec<_>>(), [1, 2, 3]);
-        assert_eq!(diamond.steps[0].saves.iter().map(|s| s.pr).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(
+            diamond.steps.iter().map(|s| s.pr).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(
+            diamond.steps[0]
+                .saves
+                .iter()
+                .map(|s| s.pr)
+                .collect::<Vec<_>>(),
+            [2, 3]
+        );
 
         let cycle = order(&[
             rec(2, &[lib, mid], &["Mid-1.0-GCCcore-15.2.0.eb"]),
             rec(1, &[lib, mid], &["Lib-1.0-GCCcore-15.2.0.eb"]),
         ]);
         assert_eq!(cycle.cycles, vec![vec![1, 2]]);
-        assert_eq!(builds(&cycle), vec![(1, vec![lib.into(), mid.into()]), (2, vec![])]);
+        assert_eq!(
+            builds(&cycle),
+            vec![(1, vec![lib.into(), mid.into()]), (2, vec![])]
+        );
         assert!(cycle.steps[0].after.is_empty());
         assert!(cycle.steps[0].reason.contains("inside a cycle"));
 
@@ -695,15 +796,28 @@ mod tests {
             rec(20, &["C/1"], &["C-1.eb"]),
             rec(10, &["D/1"], &["D-1.eb"]),
         ]);
-        assert_eq!(tie.steps.iter().map(|s| s.pr).collect::<Vec<_>>(), [10, 20, 30]);
+        assert_eq!(
+            tie.steps.iter().map(|s| s.pr).collect::<Vec<_>>(),
+            [10, 20, 30]
+        );
 
         let shared = "Shared/1.0-GCCcore-15.2.0";
         let both = order(&[
-            rec(8, &[shared, "Extra/1"], &["Shared-1.0-GCCcore-15.2.0.eb", "Extra-1.eb"]),
+            rec(
+                8,
+                &[shared, "Extra/1"],
+                &["Shared-1.0-GCCcore-15.2.0.eb", "Extra-1.eb"],
+            ),
             rec(4, &[shared], &["Shared-1.0-GCCcore-15.2.0.eb"]),
         ]);
-        assert_eq!(builds(&both), vec![(4, vec![shared.into()]), (8, vec!["Extra/1".into()])]);
-        assert!(both.steps[0].after.is_empty(), "both ask for the module, so there is no edge");
+        assert_eq!(
+            builds(&both),
+            vec![(4, vec![shared.into()]), (8, vec!["Extra/1".into()])]
+        );
+        assert!(
+            both.steps[0].after.is_empty(),
+            "both ask for the module, so there is no edge"
+        );
     }
 
     #[test]
@@ -719,7 +833,10 @@ mod tests {
         let index = index_of(&records);
         let hit = impact(&records, &index, 1, &[]).expect("pr 1");
         assert_eq!(
-            hit.affected.iter().map(|effect| effect.pr).collect::<Vec<_>>(),
+            hit.affected
+                .iter()
+                .map(|effect| effect.pr)
+                .collect::<Vec<_>>(),
             [2, 3]
         );
         assert_eq!(hit.affected[0].shrinks, [lib]);
@@ -743,7 +860,11 @@ mod tests {
         assert!(impact(&records, &index, 9, &[]).is_none());
         let report = impact_report(&records, &index, &[2, 1], "t", &[]).expect("report");
         assert_eq!(
-            report.impacts.iter().map(|item| item.pr).collect::<Vec<_>>(),
+            report
+                .impacts
+                .iter()
+                .map(|item| item.pr)
+                .collect::<Vec<_>>(),
             [1, 2]
         );
         assert_eq!(impact_report(&records, &index, &[9], "t", &[]), Err(9));
@@ -759,19 +880,25 @@ mod tests {
             rec(2, &[mid, lib], &["Mid-1.0-GCCcore-15.2.0.eb"]),
             rec(3, &[app, mid, lib], &["App-2.0-GCCcore-15.2.0.eb"]),
         ];
-        let index = overlap_index(&records, &OverlapConfig {
-            eessi_version: "2026.06".into(),
-            installed_source: "x86_64/amd/zen4".into(),
-            exclude_paths: Vec::new(),
-            include_paths: Vec::new(),
-            generated_at: "2026-10-22T00:00:00Z".into(),
-            filter_deps: FilterDeps::empty(),
-            easyblocks: None,
-            build_scope: crate::pr_overlap::BuildScope::Added,
-        });
+        let index = overlap_index(
+            &records,
+            &OverlapConfig {
+                eessi_version: "2026.06".into(),
+                installed_source: "x86_64/amd/zen4".into(),
+                exclude_paths: Vec::new(),
+                include_paths: Vec::new(),
+                generated_at: "2026-10-22T00:00:00Z".into(),
+                filter_deps: FilterDeps::empty(),
+                easyblocks: None,
+                build_scope: crate::pr_overlap::BuildScope::Added,
+            },
+        );
         let order = plan(&records, &index, &[1]);
         assert_eq!(order.merged, [1]);
-        assert_eq!(builds(&order), vec![(2, vec![mid.into()]), (3, vec![app.into()])]);
+        assert_eq!(
+            builds(&order),
+            vec![(2, vec![mid.into()]), (3, vec![app.into()])]
+        );
         assert_eq!(unknown_merged(&[1, 2, 3], &[9]), Some(9));
         assert_eq!(unknown_merged(&[1, 2], &[]), None);
     }
@@ -805,13 +932,15 @@ mod tests {
         assert_eq!(found[1].kind, "same-insertion");
         assert_eq!(found[1].prs, [1, 2, 3]);
         let top = easystack_conflicts(&[pr(4, "Z\na\nb\nc\n"), pr(5, "Z\na\nb\nc\n")]);
-        assert!(top.iter().any(|c| c.kind == "same-insertion" && c.prs == [4, 5]));
-        let mut stored = [
-            rec(1, &[], &[]),
-            rec(2, &[], &[]),
-            rec(3, &[], &[]),
-        ];
-        for (record, head) in stored.iter_mut().zip(["a\nb\nX\nc\n", "a\nb\nY\nc\n", "a\nb\nX\nc\n"]) {
+        assert!(top
+            .iter()
+            .any(|c| c.kind == "same-insertion" && c.prs == [4, 5]));
+        let mut stored = [rec(1, &[], &[]), rec(2, &[], &[]), rec(3, &[], &[])];
+        for (record, head) in
+            stored
+                .iter_mut()
+                .zip(["a\nb\nX\nc\n", "a\nb\nY\nc\n", "a\nb\nX\nc\n"])
+        {
             record.revisions.push(crate::pr_overlap::FileRevision {
                 path: "s.yml".into(),
                 kind: "easystack".into(),

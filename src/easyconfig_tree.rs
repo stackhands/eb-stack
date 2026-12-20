@@ -342,10 +342,17 @@ fn cat_file_batch(repo: &Path, ids: &[String]) -> Result<Vec<Vec<u8>>> {
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("run git cat-file in {}", repo.display()))?;
-    let mut stdin = child.stdin.take().expect("piped stdin");
+    let mut stdin = child
+        .stdin
+        .take()
+        .context("git cat-file was spawned without piped stdin")?;
     let request: String = ids.iter().map(|id| format!("{id}\n")).collect();
     let writer = std::thread::spawn(move || stdin.write_all(request.as_bytes()));
-    let mut reader = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let stdout = child
+        .stdout
+        .take()
+        .context("git cat-file was spawned without piped stdout")?;
+    let mut reader = BufReader::new(stdout);
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let mut header = String::new();

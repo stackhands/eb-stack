@@ -858,14 +858,46 @@ pub fn write_workspace(
     })
 }
 
+/// Replace `path` by renaming a new file over it.
+///
+/// Opening the destination with truncate would write the inode every hard
+/// link names, including a name outside the workspace. A new inode in the
+/// same directory, renamed over the directory entry, leaves those other
+/// names on the old inode.
 fn write_file(path: &Path, content: &str) -> std::io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
-    file.write_all(content.as_bytes())?;
-    file.flush()
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let stem = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let mut attempt = 0u32;
+    let (mut file, temporary) = loop {
+        let temporary = parent.join(format!(".{stem}.{}.{attempt}.tmp", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => break (file, temporary),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let written = (|| -> std::io::Result<()> {
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
 }
 
 fn relative_display(root: &Path, resolved: &Path, requested: &Path) -> String {
@@ -953,6 +985,16 @@ pub fn resolve_inside(root: &Path, requested: &Path) -> Result<(PathBuf, PathBuf
             }
             current = target;
         } else if last {
+            #[cfg(unix)]
+            if let Ok(meta) = std::fs::symlink_metadata(&current) {
+                use std::os::unix::fs::MetadataExt;
+                if meta.file_type().is_file() && meta.nlink() > 1 {
+                    return Err(format!(
+                        "path is a hard link, so reading or writing it would use an inode also named outside this check: {}",
+                        requested.display()
+                    ));
+                }
+            }
             if let Some(parent) = current.parent() {
                 if !parent.is_dir() || !parent.starts_with(&root) {
                     return Err(format!(
@@ -1331,6 +1373,20 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let found = with_env_root(temp.path(), || configured_workspace_root().expect("root"));
         assert_eq!(found, temp.path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_link_is_not_written_through() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path();
+        let outside = root.join("outside-secret");
+        fs::write(&outside, "secret").expect("secret");
+        fs::hard_link(&outside, root.join("note.txt")).expect("link");
+        let error =
+            write_workspace(root, Path::new("note.txt"), "replaced").expect_err("hard link");
+        assert!(error.contains("hard link"), "{error}");
+        assert_eq!(fs::read_to_string(&outside).expect("outside"), "secret");
     }
 
     #[test]

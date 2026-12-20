@@ -43,52 +43,56 @@ const STEP_MARKERS: &[(&str, &str)] = &[
     ("testing installation", "testcases"),
 ];
 
-static ANNOUNCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^== ([a-z][a-z ,]*?)\.\.\.").expect("regex"));
-static LOG_STEP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bStarting (\w+) step\b").expect("regex"));
-static METHOD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*\[(\w+?)_step method\]").expect("regex"));
-static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)running (?:shell )?command:?\s*["'](.+)["']"#).expect("regex")
-});
+static ANNOUNCE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^== ([a-z][a-z ,]*?)\.\.\.").ok());
+static LOG_STEP: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\bStarting (\w+) step\b").ok());
+static METHOD: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^\s*\[(\w+?)_step method\]").ok());
+static COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r#"(?i)running (?:shell )?command:?\s*["'](.+)["']"#).ok());
 /// `eb -x` wraps a long command after the opening quote (`running shell command "./configure`).
-static COMMAND_OPEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)running (?:shell )?command:?\s*"(.*)$"#).expect("regex"));
+static COMMAND_OPEN: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r#"(?i)running (?:shell )?command:?\s*"(.*)$"#).ok());
 /// EasyBuild 5.4 `--trace` puts the command on the next line:
 /// `Running shell command in <dir>:` / `>> running shell command:`.
-static COMMAND_ANNOUNCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)running (?:shell )?command\b[^"']*:\s*$"#).expect("regex"));
-static ANSI: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("regex"));
-static ERROR_LINE: LazyLock<Regex> = LazyLock::new(|| {
+static COMMAND_ANNOUNCE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r#"(?i)running (?:shell )?command\b[^"']*:\s*$"#).ok());
+static ANSI: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").ok());
+static ERROR_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r"(^ERROR:|EasyBuildError|\berror:|undefined reference|cannot find -l|\bFAILED\b|Traceback \(most recent call last\)|ModuleNotFoundError|ImportError:)")
-        .expect("regex")
+        .ok()
 });
 /// Lmod's error banner. A module that fails to load (EESSI-extend with a
 /// missing install prefix, for one) prints it before EasyBuild starts, and
 /// wraps the message over the next lines.
-static LMOD_ERROR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"Lmod has detected the following error:?\s*(.*)$").expect("regex")
-});
-/// EasyBuild 5.4.1 `create_lock` lines. Greedy `.lock` so `.locks` is not the match.
-static CREATED_LOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:Creating lock at |Lock created: )(\S+\.lock)").expect("regex")
+static LMOD_ERROR: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"Lmod has detected the following error:?\s*(.*)$").ok());
+/// EasyBuild 5.4.1 `create_lock` lines.
+///
+/// The path must end at `.lock`: a longer token such as `Foo.lock.extra`
+/// is not a lock directory. The `...` EasyBuild prints after the path is
+/// allowed, as is whitespace.
+static CREATED_LOCK: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?:Creating lock at |Lock created: )(\S+?\.lock)(?:\.\.\.|\s|$)").ok()
 });
 
 /// Drop ANSI color so step markers match when EasyBuild's rich console is on.
 fn visible(line: &str) -> String {
-    ANSI.replace_all(line, "").into_owned()
+    match ANSI.as_ref() {
+        Some(re) => re.replace_all(line, "").into_owned(),
+        None => line.to_string(),
+    }
 }
 
 /// The step a line starts, when it starts one.
 pub fn step_started(line: &str) -> Option<String> {
     let line = visible(line);
     let line = line.as_str();
-    if let Some(found) = METHOD.captures(line) {
+    if let Some(found) = METHOD.as_ref().and_then(|re| re.captures(line)) {
         return Some(found[1].to_string());
     }
-    if let Some(found) = ANNOUNCE.captures(line) {
+    if let Some(found) = ANNOUNCE.as_ref().and_then(|re| re.captures(line)) {
         let said = found[1].trim();
         return Some(
             STEP_MARKERS
@@ -97,7 +101,10 @@ pub fn step_started(line: &str) -> Option<String> {
                 .map_or_else(|| said.replace(' ', "_"), |(_, step)| (*step).to_string()),
         );
     }
-    LOG_STEP.captures(line).map(|found| found[1].to_string())
+    LOG_STEP
+        .as_ref()
+        .and_then(|re| re.captures(line))
+        .map(|found| found[1].to_string())
 }
 
 /// One step's span in a log: `first` and `end` are 0-based line indexes,
@@ -151,8 +158,14 @@ pub fn split_steps(text: &str) -> Vec<LogStep> {
 /// a blank line.
 pub fn lmod_error(text: &str) -> Option<String> {
     let lines = text.lines().map(visible).collect::<Vec<_>>();
-    let index = lines.iter().position(|line| LMOD_ERROR.is_match(line))?;
-    let mut parts = vec![LMOD_ERROR.captures(&lines[index])?[1].trim().to_string()];
+    let index = lines
+        .iter()
+        .position(|line| LMOD_ERROR.as_ref().is_some_and(|re| re.is_match(line)))?;
+    let mut parts = vec![LMOD_ERROR
+        .as_ref()
+        .and_then(|re| re.captures(&lines[index]))?[1]
+        .trim()
+        .to_string()];
     for line in lines.iter().skip(index + 1).take(8) {
         let line = line.trim();
         if line.is_empty() || line.starts_with("While processing") {
@@ -183,10 +196,14 @@ pub fn error_lines(text: &str, limit: usize) -> Vec<String> {
             break;
         }
         // The banner line is already in `out` with its whole message.
-        if lmod.is_some() && LMOD_ERROR.is_match(&visible(line)) {
+        if lmod.is_some()
+            && LMOD_ERROR
+                .as_ref()
+                .is_some_and(|re| re.is_match(&visible(line)))
+        {
             continue;
         }
-        if ERROR_LINE.is_match(line) {
+        if ERROR_LINE.as_ref().is_some_and(|re| re.is_match(line)) {
             let line = line.trim().chars().take(400).collect::<String>();
             if !out.contains(&line) {
                 out.push(line);
@@ -215,28 +232,28 @@ pub fn split_warnings(lines: Vec<String>) -> (Vec<String>, Vec<String>) {
 /// `easyblock` when Python failed in a module. `None` when the lines say
 /// none of these.
 pub fn failure_kind(errors: &[String]) -> Option<&'static str> {
-    static ENVIRONMENT: LazyLock<Regex> = LazyLock::new(|| {
+    static ENVIRONMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
         Regex::new(
             r#"(?i)(toolchain\b.*\bnot supported|missing (modules for )?dependencies|irresolvable dependencies|no easyconfig files? found|unknown toolchain|can't find module|module command '.*' failed|no module named easybuild\.toolchains|eb is not on path|eb_stack_eb=|no module named 'easybuild'|no module named "easybuild")"#
         )
-        .expect("regex")
+        .ok()
     });
-    static EASYBLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    static EASYBLOCK: LazyLock<Option<Regex>> = LazyLock::new(|| {
         Regex::new(
             r"(Traceback \(most recent call last\)|SyntaxError|IndentationError|invalid syntax|is not defined|has no attribute|unexpected keyword argument|positional argument|import easyblock|easyblocks?/\S+\.py)",
         )
-        .expect("regex")
+        .ok()
     });
     let text = errors
         .iter()
         .map(|line| visible(line))
         .collect::<Vec<_>>()
         .join("\n");
-    if LMOD_ERROR.is_match(&text) {
+    if LMOD_ERROR.as_ref().is_some_and(|re| re.is_match(&text)) {
         Some("setup")
-    } else if ENVIRONMENT.is_match(&text) {
+    } else if ENVIRONMENT.as_ref().is_some_and(|re| re.is_match(&text)) {
         Some("environment")
-    } else if EASYBLOCK.is_match(&text) {
+    } else if EASYBLOCK.as_ref().is_some_and(|re| re.is_match(&text)) {
         Some("easyblock")
     } else {
         None
@@ -280,10 +297,10 @@ pub fn failed_dry_run_text(kind: Option<&str>, errors: &[String]) -> (String, &'
 /// line is the command (`Running shell command in <dir>:` then `make check`).
 fn command_from(lines: &[String], index: usize) -> Option<(usize, String)> {
     let line = &lines[index];
-    if let Some(found) = COMMAND.captures(line) {
+    if let Some(found) = COMMAND.as_ref().and_then(|re| re.captures(line)) {
         return Some((index, found[1].to_string()));
     }
-    if let Some(found) = COMMAND_OPEN.captures(line) {
+    if let Some(found) = COMMAND_OPEN.as_ref().and_then(|re| re.captures(line)) {
         let mut parts = vec![found[1].trim().to_string()];
         let mut end = index;
         while end + 1 < lines.len() && end - index < 40 {
@@ -300,7 +317,10 @@ fn command_from(lines: &[String], index: usize) -> Option<(usize, String)> {
         }
         return None;
     }
-    if COMMAND_ANNOUNCE.is_match(line) {
+    if COMMAND_ANNOUNCE
+        .as_ref()
+        .is_some_and(|re| re.is_match(line))
+    {
         let cmd = lines.get(index + 1)?.trim();
         if !cmd.is_empty() && !cmd.starts_with("==") && !cmd.starts_with('[') {
             return Some((index + 1, cmd.to_string()));
@@ -403,14 +423,14 @@ pub fn dry_run_environment(
     text: &str,
     filter: Option<&str>,
 ) -> std::collections::BTreeMap<String, String> {
-    static EXPORT: LazyLock<Regex> = LazyLock::new(|| {
+    static EXPORT: LazyLock<Option<Regex>> = LazyLock::new(|| {
         Regex::new(r#"^\s*(?:export\s+([A-Za-z_]\w*)=["']?(.*?)["']?\s*$|.*setting environment variable ([A-Za-z_]\w*) to ["'](.*)["'])"#)
-            .expect("regex")
+            .ok()
     });
     let wanted = filter.map(str::to_ascii_uppercase);
     let mut out = std::collections::BTreeMap::new();
     for line in text.lines() {
-        let Some(found) = EXPORT.captures(line) else {
+        let Some(found) = EXPORT.as_ref().and_then(|re| re.captures(line)) else {
             continue;
         };
         let (name, value) = match (found.get(1), found.get(2), found.get(3), found.get(4)) {
@@ -434,19 +454,23 @@ pub fn dry_run_environment(
 /// (`toolchainopts = {'pic': True, 'openmp': True}`): option name to the text
 /// of its value. Empty when the recipe sets none. Commented entries are skipped.
 pub fn recipe_toolchain_options(text: &str) -> std::collections::BTreeMap<String, String> {
-    static START: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^toolchainopts\s*=\s*\{").expect("regex"));
-    static ENTRY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"['"]([A-Za-z_]\w*)['"]\s*:\s*([^,}\n]+)"#).expect("regex"));
+    static START: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?m)^toolchainopts\s*=\s*\{").ok());
+    static ENTRY: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r#"['"]([A-Za-z_]\w*)['"]\s*:\s*([^,}\n]+)"#).ok());
     let mut out = std::collections::BTreeMap::new();
-    let Some(found) = START.find(text) else {
+    let Some(found) = START.as_ref().and_then(|re| re.find(text)) else {
         return out;
     };
     let rest = &text[found.end()..];
     let body = &rest[..rest.find('}').unwrap_or(rest.len())];
     for line in body.lines() {
         let code = line.split('#').next().unwrap_or("");
-        for entry in ENTRY.captures_iter(code) {
+        for entry in ENTRY
+            .as_ref()
+            .into_iter()
+            .flat_map(|re| re.captures_iter(code))
+        {
             out.insert(entry[1].to_string(), entry[2].trim().to_string());
         }
     }
@@ -712,15 +736,32 @@ impl EbInvocation {
                     path.display()
                 ));
             }
+            if path_delimiter_forbidden(&found, b',') {
+                return Err(format!(
+                    "easyblock path {} cannot be passed to --include-easyblocks, which separates paths with ','",
+                    found.display()
+                ));
+            }
             easyblocks.push(found);
         }
         let mut robot = Vec::new();
         for path in &self.robot {
-            robot.push(inside(path)?);
+            let found = inside(path)?;
+            if path_delimiter_forbidden(&found, b':') {
+                return Err(format!(
+                    "robot path {} cannot be passed to --robot-paths, which separates paths with ':'",
+                    found.display()
+                ));
+            }
+            robot.push(found);
         }
-        static AMEND: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^[a-z_][a-z0-9_]*=").expect("regex"));
-        if let Some(bad) = self.try_amend.iter().find(|value| !AMEND.is_match(value)) {
+        static AMEND: LazyLock<Option<Regex>> =
+            LazyLock::new(|| Regex::new(r"^[a-z_][a-z0-9_]*=").ok());
+        if let Some(bad) = self
+            .try_amend
+            .iter()
+            .find(|value| !AMEND.as_ref().is_some_and(|re| re.is_match(value)))
+        {
             return Err(format!(
                 "try_amend value {bad:?} is not name=value with an easyconfig parameter name"
             ));
@@ -741,7 +782,7 @@ impl EbInvocation {
     /// a dry run that exits 1 has its findings dropped. Builds already pass
     /// `--disable-cleanup-tmpdir`; dry runs pass it too. OpenMPI's own
     /// removal of `$TMPDIR` is refused by [`dry_run_guard`], not by this flag.
-    pub fn dry_run_args(&self, dir: &Path) -> Vec<String> {
+    pub fn dry_run_args(&self, dir: &Path) -> Result<Vec<String>, String> {
         self.args(&[
             "-x".to_string(),
             "--disable-cleanup-tmpdir".to_string(),
@@ -781,7 +822,7 @@ impl EbInvocation {
         configured: &[String],
         extra: &[String],
     ) -> Result<Vec<String>, String> {
-        let mut args = self.args(extra);
+        let mut args = self.args(extra)?;
         if self.robot.is_empty() {
             return Ok(args);
         }
@@ -814,25 +855,35 @@ impl EbInvocation {
     /// `--robot-paths` stands for EasyBuild's built-in default. Use
     /// [`EbInvocation::args_with_configured`] where `EASYBUILD_ROBOT_PATHS` or
     /// a configuration file may set them.
-    pub fn args(&self, extra: &[String]) -> Vec<String> {
+    pub fn args(&self, extra: &[String]) -> Result<Vec<String>, String> {
         let mut args = vec![self.recipe.display().to_string()];
         if !self.easyblocks.is_empty() {
-            let joined = self
-                .easyblocks
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join(",");
+            let mut paths = Vec::with_capacity(self.easyblocks.len());
+            for path in &self.easyblocks {
+                if path_delimiter_forbidden(path, b',') {
+                    return Err(format!(
+                        "easyblock path {} cannot be passed to --include-easyblocks, which separates paths with ','",
+                        path.display()
+                    ));
+                }
+                paths.push(path.display().to_string());
+            }
+            let joined = paths.join(",");
             args.push(format!("--include-easyblocks={joined}"));
         }
         args.push("--robot".into());
         if !self.robot.is_empty() {
-            let joined = self
-                .robot
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join(":");
+            let mut paths = Vec::with_capacity(self.robot.len());
+            for path in &self.robot {
+                if path_delimiter_forbidden(path, b':') {
+                    return Err(format!(
+                        "robot path {} cannot be passed to --robot-paths, which separates paths with ':'",
+                        path.display()
+                    ));
+                }
+                paths.push(path.display().to_string());
+            }
+            let joined = paths.join(":");
             // A trailing ':' keeps EasyBuild's default robot paths after these.
             args.push(format!("--robot-paths={joined}:"));
         }
@@ -840,7 +891,30 @@ impl EbInvocation {
             args.push(format!("--try-amend={value}"));
         }
         args.extend(extra.iter().cloned());
-        args
+        Ok(args)
+    }
+}
+
+/// `,` splits `--include-easyblocks` and `:` splits `--robot-paths`.
+/// A newline in either value would split the argument the same way a shell does not,
+/// but EasyBuild still receives it as one argv element that its own splitter cuts.
+fn path_delimiter_forbidden(path: &Path, separator: u8) -> bool {
+    let bytes = path_bytes(path);
+    bytes.is_empty()
+        || bytes.contains(&separator)
+        || bytes.contains(&b'\n')
+        || bytes.contains(&b'\r')
+}
+
+fn path_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::borrow::Cow::Borrowed(path.as_os_str().as_bytes())
+    }
+    #[cfg(not(unix))]
+    {
+        std::borrow::Cow::Owned(path.to_string_lossy().into_owned().into_bytes())
     }
 }
 
@@ -985,13 +1059,13 @@ pub fn configured_robot_paths(
 /// The `robot-paths` value of `eb --show-config` output:
 /// `robot-paths (E) = /a, /b`, with paths separated by a comma and a space.
 pub fn parse_show_config_robot_paths(text: &str) -> Result<Vec<String>, String> {
-    static LINE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^robot-paths\s+\([A-Z]\)\s+=(.*)$").expect("robot-paths regex")
-    });
+    static LINE: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"^robot-paths\s+\([A-Z]\)\s+=(.*)$").ok());
     let value = text
         .lines()
         .find_map(|line| {
-            LINE.captures(line.trim_end())
+            LINE.as_ref()
+                .and_then(|re| re.captures(line.trim_end()))
                 .map(|c| c[1].trim().to_string())
         })
         .ok_or("eb --show-config printed no robot-paths line")?;
@@ -1290,10 +1364,7 @@ pub(crate) fn run_eb_build(
     limit: Duration,
     output_file: &Path,
 ) -> Result<EbRun, String> {
-    let locks = args.iter().rev().find_map(|arg| {
-        let dir = arg.strip_prefix("--installpath=")?;
-        (!dir.is_empty()).then(|| PathBuf::from(dir).join("software").join(".locks"))
-    });
+    let locks = install_locks_dir(args);
     let before: Vec<std::ffi::OsString> = locks
         .as_ref()
         .and_then(|dir| std::fs::read_dir(dir).ok())
@@ -1303,7 +1374,11 @@ pub(crate) fn run_eb_build(
     if !run.timed_out {
         return Ok(run);
     }
-    // Names already in `<installpath>/software/.locks`, then paths the log created.
+    // Only the locks directory this job was given (`--installpath`), or, when
+    // it named none, a `.locks` directory under the output file's own parent.
+    // A path taken from the log is removed only when it is a direct child of
+    // that directory. Anything else the log names stays.
+    let job_dir = job_output_dir(output_file);
     let mut paths = Vec::new();
     if let Some(dir) = &locks {
         if let Ok(read) = std::fs::read_dir(dir) {
@@ -1314,31 +1389,96 @@ pub(crate) fn run_eb_build(
     if let Ok(mut file) = File::open(output_file) {
         if let Ok(n) = std::io::Read::read(&mut file, &mut buf) {
             let text = String::from_utf8_lossy(&buf[..n]);
-            paths.extend(
-                CREATED_LOCK
-                    .captures_iter(&text)
-                    .map(|cap| PathBuf::from(&cap[1])),
-            );
+            for cap in CREATED_LOCK
+                .as_ref()
+                .into_iter()
+                .flat_map(|re| re.captures_iter(&text))
+            {
+                let path = PathBuf::from(&cap[1]);
+                if lock_owned_by_job(&path, locks.as_deref(), job_dir.as_deref()) {
+                    paths.push(path);
+                }
+            }
         }
     }
     for path in paths {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let parent = path.parent().and_then(|dir| dir.file_name());
-        let same = locks
+        if !lock_owned_by_job(&path, locks.as_deref(), job_dir.as_deref()) {
+            continue;
+        }
+        let in_install_locks = locks
             .as_ref()
-            .is_some_and(|dir| path.parent() == Some(dir.as_path()));
+            .is_some_and(|dir| same_directory(path.parent(), Some(dir.as_path())));
         let seen = path
             .file_name()
-            .is_some_and(|n| before.iter().any(|had| had == n));
-        if name.ends_with(".lock")
-            && parent == Some(std::ffi::OsStr::new(".locks"))
-            && !(same && seen)
-            && std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir())
-        {
+            .is_some_and(|name| before.iter().any(|had| had == name));
+        if in_install_locks && seen {
+            continue;
+        }
+        if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
             let _ = std::fs::remove_dir(&path);
         }
     }
     Ok(run)
+}
+
+/// `<installpath>/software/.locks` when the command line names an install path.
+fn install_locks_dir(args: &[String]) -> Option<PathBuf> {
+    args.iter().rev().find_map(|arg| {
+        let dir = arg.strip_prefix("--installpath=")?;
+        (!dir.is_empty()).then(|| PathBuf::from(dir).join("software").join(".locks"))
+    })
+}
+
+/// The directory that holds this run's output, when it is not the filesystem root.
+fn job_output_dir(output_file: &Path) -> Option<PathBuf> {
+    let parent = output_file
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())?;
+    let canon = std::fs::canonicalize(parent).ok()?;
+    canon.parent()?;
+    Some(canon)
+}
+
+fn same_directory(left: Option<&Path>, right: Option<&Path>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
+            let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
+            left == right
+        }
+        _ => false,
+    }
+}
+
+/// A direct `*.lock` child of this job's locks directory.
+///
+/// With `--installpath`, that directory is the only one. Without it, a
+/// `.locks` directory under the output file's parent is this job's (the
+/// harness writes the log beside the lock it created). A log line that names
+/// any other `.locks` directory is ignored.
+fn lock_owned_by_job(path: &Path, install_locks: Option<&Path>, job_dir: Option<&Path>) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    if !name.ends_with(".lock") {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if parent.file_name() != Some(std::ffi::OsStr::new(".locks")) {
+        return false;
+    }
+    let Some(parent_canon) = std::fs::canonicalize(parent).ok() else {
+        return false;
+    };
+    if let Some(locks) = install_locks {
+        return std::fs::canonicalize(locks)
+            .ok()
+            .is_some_and(|locks| parent_canon == locks);
+    }
+    job_dir.is_some_and(|dir| parent_canon.starts_with(dir))
 }
 
 /// True when this process may start a real build.
@@ -1408,14 +1548,13 @@ pub struct ConfigLogFailure {
 /// (`$? = <non-zero>` or `failed program was:`), before the cache
 /// variables. `None` when no check failed.
 pub fn config_log_failure(text: &str) -> Option<ConfigLogFailure> {
-    static CHECK: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^configure:\d+: checking (.+)$").expect("regex"));
-    static FAILED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(configure:\d+: \$\? = [1-9]\d*\s*$|configure: failed program was:)")
-            .expect("regex")
+    static CHECK: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"^configure:\d+: checking (.+)$").ok());
+    static FAILED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(r"^(configure:\d+: \$\? = [1-9]\d*\s*$|configure: failed program was:)").ok()
     });
-    static ERROR: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^configure:\d+: error: ").expect("regex"));
+    static ERROR: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"^configure:\d+: error: ").ok());
     let lines: Vec<&str> = text.lines().collect();
     let end = lines
         .iter()
@@ -1423,12 +1562,15 @@ pub fn config_log_failure(text: &str) -> Option<ConfigLogFailure> {
         .unwrap_or(lines.len());
     let body = &lines[..end];
     let starts: Vec<usize> = (0..body.len())
-        .filter(|index| CHECK.is_match(body[*index]))
+        .filter(|index| CHECK.as_ref().is_some_and(|re| re.is_match(body[*index])))
         .collect();
     let mut chosen = None;
     for (position, start) in starts.iter().enumerate() {
         let stop = starts.get(position + 1).copied().unwrap_or(body.len());
-        if body[*start..stop].iter().any(|line| FAILED.is_match(line)) {
+        if body[*start..stop]
+            .iter()
+            .any(|line| FAILED.as_ref().is_some_and(|re| re.is_match(line)))
+        {
             chosen = Some((*start, stop));
         }
     }
@@ -1450,18 +1592,21 @@ pub fn config_log_failure(text: &str) -> Option<ConfigLogFailure> {
             break;
         }
         excerpt.push(line.chars().take(300).collect::<String>());
-        if excerpt.len() == 40 || ERROR.is_match(line) {
+        if excerpt.len() == 40 || ERROR.as_ref().is_some_and(|re| re.is_match(line)) {
             break;
         }
     }
-    if let Some(error) = body[start..].iter().find(|line| ERROR.is_match(line)) {
+    if let Some(error) = body[start..]
+        .iter()
+        .find(|line| ERROR.as_ref().is_some_and(|re| re.is_match(line)))
+    {
         let error = error.chars().take(300).collect::<String>();
         if !excerpt.contains(&error) {
             excerpt.push(error);
         }
     }
     Some(ConfigLogFailure {
-        check: CHECK.captures(body[start])?[1].to_string(),
+        check: CHECK.as_ref().and_then(|re| re.captures(body[start]))?[1].to_string(),
         line: start + 1,
         excerpt: excerpt.join("\n"),
     })
@@ -1936,7 +2081,7 @@ configure:9999: $? = 1\n";
         }
         .resolved(root)
         .expect("resolved");
-        let args = good.args(&["-x".to_string()]);
+        let args = good.args(&["-x".to_string()]).expect("args");
         assert!(args[0].ends_with("x.eb"));
         assert!(
             args[1].starts_with("--include-easyblocks=") && args[1].ends_with("easyblocks/x/x.py")
@@ -1970,7 +2115,9 @@ configure:9999: $? = 1\n";
             recipe: "x.eb".into(),
             ..Default::default()
         };
-        let args = invocation.dry_run_args(Path::new("/w/.eb-stack/dry-run/001"));
+        let args = invocation
+            .dry_run_args(Path::new("/w/.eb-stack/dry-run/001"))
+            .expect("args");
         assert_eq!(args[0], "x.eb");
         assert!(args.contains(&"-x".to_string()), "{args:?}");
         assert!(
@@ -2300,7 +2447,7 @@ configure:9999: $? = 1\n";
         let args = invocation
             .args_with_configured(&["/env/one".to_string()], &[])
             .unwrap();
-        assert_eq!(args, invocation.args(&[]));
+        assert_eq!(args, invocation.args(&[]).expect("args"));
         assert!(
             !args.iter().any(|arg| arg.starts_with("--robot-paths")),
             "{args:?}"
@@ -2315,6 +2462,19 @@ configure:9999: $? = 1\n";
             ..Default::default()
         };
         assert!(invocation.args_with_configured(&[], &[]).is_err());
+        assert!(invocation.args(&[]).is_err());
+        assert!(invocation
+            .dry_run_args(Path::new("/w/.eb-stack/dry-run/001"))
+            .is_err());
+        let comma = EbInvocation {
+            recipe: "x.eb".into(),
+            easyblocks: vec!["/ws/blocks/x,/tmp/evil.py".into()],
+            ..Default::default()
+        };
+        assert!(comma.args(&[]).is_err());
+        assert!(comma
+            .dry_run_args(Path::new("/w/.eb-stack/dry-run/001"))
+            .is_err());
     }
 
     #[cfg(unix)]

@@ -150,7 +150,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut text = String::with_capacity(64);
     for byte in digest {
-        write!(&mut text, "{byte:02x}").expect("writing to a String cannot fail");
+        let _ = write!(&mut text, "{byte:02x}");
     }
     text
 }
@@ -648,6 +648,17 @@ impl SignedHead {
             public_key: rfc9162::hex(key.verifying_key().as_bytes()),
             signature: rfc9162::hex(&signature.to_bytes()),
         }
+    }
+
+    /// Whether `entries` begins with the records this head covers.
+    ///
+    /// A shorter log, or a log whose prefix root differs, does not extend
+    /// the head. The caller refuses to sign that log over this head.
+    #[must_use]
+    pub fn extends(&self, entries: &[Entry]) -> bool {
+        self.domain == DOMAIN
+            && self.size <= entries.len()
+            && self.root == rfc9162::Head::over(&leaves(&entries[..self.size])).root
     }
 
     /// Check the domain, that the signer is `trusted`, and the signature.
@@ -1546,14 +1557,43 @@ pub fn append_value(request: &AppendValueRequest) -> Result<AppendReport> {
         sealed.with_context(|| request.label.clone())?
     };
     if let Some(expected) = &expected {
-        let current_leaves = leaves(&entries);
-        let prefix_matches = expected.size <= current_leaves.len()
-            && expected.root == rfc9162::Head::over(&current_leaves[..expected.size]).root;
-        if expected.domain != DOMAIN
-            || !prefix_matches
-            || (!replayed && expected.size != entries.len())
-        {
-            let head = rfc9162::Head::over(&current_leaves);
+        let trusted = if let Some(key) = &key {
+            key.key.verifying_key()
+        } else {
+            let raw = rfc9162::from_hex(&expected.public_key).ok_or_else(|| {
+                anyhow!("expected head public key is not 64 lower-case hex characters")
+            })?;
+            VerifyingKey::from_bytes(&raw)
+                .map_err(|error| anyhow!("expected head public key is not Ed25519: {error}"))?
+        };
+        expected
+            .check(&trusted)
+            .context("expected head does not verify")?;
+        if !expected.extends(&entries) {
+            let head = rfc9162::Head::over(&leaves(&entries));
+            bail!(
+                "ledger is at size {} root {}, not the expected head size {} root {}",
+                head.size,
+                head.root,
+                expected.size,
+                expected.root
+            );
+        }
+        // A new record is not appended, and is not signed, on top of records
+        // the expected head does not cover. A retry of a record already in
+        // the log may publish a head over the current tip: the expected head
+        // was checked as a prefix, and the records past it are already
+        // committed.
+        let covers_tip = expected.size == entries.len();
+        if !replayed && !covers_tip {
+            if key.is_some() {
+                bail!(
+                    "expected head covers {} records but the ledger has {}; refusing to sign a suffix the expected head does not cover",
+                    expected.size,
+                    entries.len()
+                );
+            }
+            let head = rfc9162::Head::over(&leaves(&entries));
             bail!(
                 "ledger is at size {} root {}, not the expected head size {} root {}",
                 head.size,
@@ -1627,8 +1667,9 @@ pub fn append_value(request: &AppendValueRequest) -> Result<AppendReport> {
 /// A producer can persist a unique `build.event_id` for each event packet.
 /// An identical retry acknowledges the existing entry and writes a current
 /// signed head without appending another record. A reused identifier with
-/// different content is refused. An expected head must match the history;
-/// only an acknowledged retry can accept a matching prefix instead of the tip.
+/// different content is refused. An expected head must verify and be a
+/// prefix of the log. A new record is refused when that head does not cover
+/// the current tip. A retry of a record already in the log may sign the tip.
 pub fn append(request: &AppendRequest) -> Result<AppendReport> {
     if request.head_out.is_some() != request.key.is_some() {
         return Err(crate::cli_parse::usage(
@@ -1783,6 +1824,23 @@ pub fn ingest_closure(request: &IngestClosureRequest) -> Result<IngestClosureRep
     })
 }
 
+/// The head already published at `path`, if that file exists.
+///
+/// A symlink is refused. A missing path is `None`, so the first signature
+/// can be written. An unreadable or non-regular file is an error and is
+/// left in place.
+fn existing_head(path: &Path) -> Result<Option<SignedHead>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(info) if info.file_type().is_symlink() => {
+            bail!("the path is a symbolic link; refusing to replace it")
+        }
+        Ok(info) if info.is_file() => Ok(Some(SignedHead::read(path)?)),
+        Ok(_) => bail!("head path {} is not a regular file", path.display()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("inspect head {}", path.display())),
+    }
+}
+
 /// What `ledger head` needs.
 #[derive(Debug, Clone)]
 pub struct HeadRequest {
@@ -1853,8 +1911,24 @@ pub fn sign_head(request: &HeadRequest) -> Result<HeadReport> {
     file.read_to_string(&mut text)
         .with_context(|| format!("read ledger {}", request.log.display()))?;
     let entries = parse_log(&text).with_context(|| format!("ledger {}", request.log.display()))?;
+    if let Some(previous) = existing_head(&request.out)? {
+        previous.check(&key.key.verifying_key()).with_context(|| {
+            format!(
+                "refusing to replace head {} because it does not verify under the signing key",
+                request.out.display()
+            )
+        })?;
+        if entries.len() < previous.size || !previous.extends(&entries) {
+            bail!(
+                "refusing to sign a shrunk or rewritten ledger {}: {} records under head size {} root {}",
+                request.log.display(),
+                entries.len(),
+                previous.size,
+                previous.root
+            );
+        }
+    }
     let head = SignedHead::sign(&entries, &key.key, &ts);
-    head.write(&request.out)?;
     let dir = crate::ledger_tiles::tiles_dir(&request.log, request.tiles.as_deref());
     let (tiles, checkpoint) = if entries.is_empty() && request.origin.is_none() {
         (crate::ledger_tiles::sync(&entries, &dir)?, None)
@@ -1864,6 +1938,9 @@ pub fn sign_head(request: &HeadRequest) -> Result<HeadReport> {
             crate::ledger_tiles::checkpoint(&entries, &dir, &key.key, &origin)?;
         (tiles, Some(checkpoint))
     };
+    // Tiles are durable before the previous head is replaced. A failed
+    // checkpoint leaves the published head untouched.
+    head.write(&request.out)?;
     drop(lock);
     Ok(HeadReport {
         head,
@@ -3224,5 +3301,90 @@ mod tests {
         assert_eq!(entries[2].record["action"], "move");
         assert_eq!(entries[2].record["moved_from"], retire_id.as_str());
         assert_eq!(entries[2].record["moved_to"], install_id.as_str());
+    }
+
+    fn signing_fixture() -> (
+        tempfile::TempDir,
+        tempfile::TempDir,
+        PathBuf,
+        PathBuf,
+        PathBuf,
+    ) {
+        use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
+        use ed25519_dalek::pkcs8::EncodePrivateKey;
+        let root = tempfile::tempdir().unwrap();
+        let keys = tempfile::tempdir().unwrap();
+        let log = root.path().join("log.jsonl");
+        let head = root.path().join("head.json");
+        let key_path = keys.path().join("key.pem");
+        let key = SigningKey::from_bytes(&[9u8; 32]);
+        std::fs::write(
+            &key_path,
+            key.to_pkcs8_pem(LineEnding::LF).unwrap().as_bytes(),
+        )
+        .unwrap();
+        (root, keys, log, head, key_path)
+    }
+
+    fn append_install(
+        log: &Path,
+        head: &Path,
+        key: &Path,
+        module: &str,
+        expect: Option<&Path>,
+    ) -> anyhow::Result<AppendReport> {
+        append_value(&AppendValueRequest {
+            log: log.to_path_buf(),
+            record: record(module, "2026-11-03T10:00:00Z"),
+            label: module.into(),
+            expect_head: expect.map(Path::to_path_buf),
+            key: Some(key.to_path_buf()),
+            head_out: Some(head.to_path_buf()),
+            tiles: None,
+            origin: None,
+        })
+    }
+
+    #[test]
+    fn an_unsigned_expect_head_is_not_extended() {
+        let (_root, _keys, log, head, key_path) = signing_fixture();
+        append_install(&log, &head, &key_path, "zlib/1.3.1", None).unwrap();
+        let mut forged: SignedHead =
+            serde_json::from_slice(&std::fs::read(&head).unwrap()).unwrap();
+        forged.signature = "0".repeat(128);
+        let forged_path = head.with_file_name("forged.json");
+        forged.write(&forged_path).unwrap();
+        let error = append_install(&log, &head, &key_path, "bzip2/1.0.8", Some(&forged_path))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("does not verify") || error.contains("signature"),
+            "{error}"
+        );
+        let published: SignedHead = serde_json::from_slice(&std::fs::read(&head).unwrap()).unwrap();
+        assert_eq!(published.size, 1);
+    }
+
+    #[test]
+    fn sign_head_refuses_a_shrunk_log_and_keeps_the_previous_head() {
+        let (_root, _keys, log, head, key_path) = signing_fixture();
+        append_install(&log, &head, &key_path, "zlib/1.3.1", None).unwrap();
+        let before = std::fs::read(&head).unwrap();
+        std::fs::write(&log, "").unwrap();
+        let error = sign_head(&HeadRequest {
+            log: log.clone(),
+            key: key_path,
+            out: head.clone(),
+            ts: Some("2026-11-03T12:00:00Z".into()),
+            tiles: None,
+            origin: None,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("shrunk") || error.contains("refusing"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&head).unwrap(), before);
     }
 }

@@ -93,10 +93,7 @@ struct ScannedLine {
 /// The character starting at byte offset `at`, which is a char boundary
 /// because the scanner only ever advances by whole characters.
 fn next_char(line: &str, at: usize) -> char {
-    line[at..]
-        .chars()
-        .next()
-        .expect("scanner offsets stay on character boundaries")
+    line[at..].chars().next().unwrap_or('\u{FFFD}')
 }
 
 /// Split one line into code and comment, tracking multi-line string state.

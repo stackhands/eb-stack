@@ -363,7 +363,14 @@ pub fn plan_package_closure_with_options(
         name_policy,
     };
 
-    let root_path = vec![plan.package.name.clone()];
+    let root_suffix = plan
+        .profiles
+        .first()
+        .map(|profile| profile.versionsuffix.concat());
+    let root_path = vec![path_step(
+        &plan.package.name,
+        root_suffix.as_deref().filter(|suffix| !suffix.is_empty()),
+    )];
     let root = state.close_package(
         PreparedCompanion::Foreign { plan, sbom },
         &request.stack_policy,
@@ -850,7 +857,11 @@ impl ClosureState<'_> {
         let key = companion_key(&provider, hole);
         if self.generated.contains_key(&key) {
             // Already closed; verify the generated candidate still satisfies the hole.
-            let entry = self.generated.get(&key).expect("just checked");
+            let Some(entry) = self.generated.get(&key) else {
+                return Err(PackageClosureError::GeneratedCandidate(
+                    "companion disappeared after it was recorded".into(),
+                ));
+            };
             let ok = entry.candidates.iter().any(|candidate| {
                 package_identity(&candidate.name) == package_identity(&hole.name)
                     && matches_req(&candidate.version, &hole.version_req)
@@ -874,7 +885,7 @@ impl ClosureState<'_> {
         )?;
 
         let mut child_path = path.to_vec();
-        child_path.push(prepared.plan().package.name.clone());
+        child_path.push(step.clone());
 
         let companion_bundle = self.close_package(
             prepared,
@@ -1352,16 +1363,16 @@ fn language_root_already_provided(plan: &PackagePlan, candidates: &[Candidate]) 
 
 /// The identity a hole contributes to the closure path: its package, with
 /// the versionsuffix it asks for, so `-MPI` and `-CUDA` builds are two steps.
-fn hole_path_step(hole: &UnsatisfiedDirectDependency) -> String {
-    let identity = package_identity(&hole.name);
-    match hole
-        .versionsuffix
-        .as_deref()
-        .filter(|suffix| !suffix.is_empty())
-    {
+fn path_step(name: &str, versionsuffix: Option<&str>) -> String {
+    let identity = package_identity(name);
+    match versionsuffix.filter(|suffix| !suffix.is_empty()) {
         Some(suffix) => format!("{identity}{suffix}"),
         None => identity,
     }
+}
+
+fn hole_path_step(hole: &UnsatisfiedDirectDependency) -> String {
+    path_step(hole.name.as_str(), hole.versionsuffix.as_deref())
 }
 
 fn catalog_provider_matches_hole_suffix(

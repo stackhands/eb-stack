@@ -22,7 +22,7 @@
 //! Nothing here writes a patch. A patch that needs rebasing is a residual.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::eb_parse::resolve_easyconfig_str;
 use crate::package::ResidualSeverity;
@@ -288,6 +288,7 @@ fn run_patch(
     command
         .current_dir(root)
         .args(extra)
+        .arg("--reject-file=-")
         .arg(format!("-p{level}"))
         .arg("-i")
         .arg(patch);
@@ -367,6 +368,9 @@ pub(crate) fn judge(entry: &PatchEntry, patch_path: &Path, root: &Path) -> Sourc
         }
     };
     let opts = opts.as_slice();
+    if let Err(error) = patch_paths_stay_inside(&text, level, root) {
+        return SourceVerdict::Fails(error);
+    }
     let (forward, forward_output) = run_patch(
         root,
         patch_path,
@@ -413,6 +417,74 @@ pub(crate) fn judge(entry: &PatchEntry, patch_path: &Path, root: &Path) -> Sourc
     } else {
         reason
     })
+}
+
+/// Strip `level` leading slashes the way GNU `patch -p` does.
+///
+/// `-p0` keeps a leading `/`. Counting starts at the first slash and does
+/// not drop an empty component first, so an absolute path stays absolute
+/// until a strip level removes that slash.
+fn gnu_patch_strip(path: &str, level: u32) -> String {
+    if level == 0 {
+        return path.to_string();
+    }
+    let bytes = path.as_bytes();
+    let mut slashes = 0u32;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'/' {
+            slashes += 1;
+            while index < bytes.len() && bytes[index] == b'/' {
+                index += 1;
+            }
+            if slashes == level {
+                return path[index..].to_string();
+            }
+        } else {
+            index += 1;
+        }
+    }
+    String::new()
+}
+
+/// Every `---` / `+++` path, after `-p level`, stays inside `root`.
+///
+/// A target that is absolute, contains `..`, a backslash, or a symlink
+/// component is refused before `patch` runs.
+fn patch_paths_stay_inside(patch: &str, level: u32, root: &Path) -> Result<(), String> {
+    for line in patch.lines() {
+        let Some(rest) = line
+            .strip_prefix("--- ")
+            .or_else(|| line.strip_prefix("+++ "))
+        else {
+            continue;
+        };
+        let Some(path) = rest.split_whitespace().next() else {
+            continue;
+        };
+        if path == "/dev/null" {
+            continue;
+        }
+        if path.contains('\\') || path.contains('\0') {
+            return Err(format!(
+                "patch target {path} escapes the scratch tree at -p{level}"
+            ));
+        }
+        let stripped = gnu_patch_strip(path, level);
+        if stripped.is_empty()
+            || Path::new(&stripped).is_absolute()
+            || stripped
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err(format!(
+                "patch target {path} escapes the scratch tree at -p{level}"
+            ));
+        }
+        check_no_symlink_ancestors(root, Path::new(&stripped))
+            .map_err(|_| format!("patch target {path} escapes the scratch tree at -p{level}"))?;
+    }
+    Ok(())
 }
 
 /// `path` with its first `level` components removed, as `patch -p` reads it.
@@ -641,7 +713,12 @@ fn check_archive_member_path(member: &str) -> Result<(), String> {
     if trimmed.is_empty() {
         return Ok(());
     }
-    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+    if trimmed.contains('\\') || trimmed.contains('\0') {
+        return Err(format!(
+            "archive member {trimmed:?} escapes extraction root"
+        ));
+    }
+    if trimmed.starts_with('/') {
         return Err(format!("archive member {trimmed:?} is absolute"));
     }
     for comp in Path::new(trimmed).components() {
@@ -717,11 +794,87 @@ fn check_no_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Walk `target` from `parent_rel`, following symlinks already extracted under `root`.
+///
+/// A missing final component is fine. A `..` that leaves `root`, an absolute
+/// link, or a hop through a symlink that leaves `root` is not. `canonicalize`
+/// is not used: it fails open when the final path does not exist yet.
+fn resolve_extracted_link(root: &Path, parent_rel: &Path, target: &Path) -> Result<(), String> {
+    if target.is_absolute() {
+        return Err("absolute".into());
+    }
+    enum Step {
+        Up,
+        Name(std::ffi::OsString),
+    }
+    let mut stack: Vec<std::ffi::OsString> = parent_rel
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(name) => Some(name.to_os_string()),
+            _ => None,
+        })
+        .collect();
+    let mut pending = Vec::new();
+    for component in target.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => pending.push(Step::Up),
+            std::path::Component::Normal(name) => pending.push(Step::Name(name.to_os_string())),
+            _ => return Err("absolute".into()),
+        }
+    }
+    let mut hops = 0u32;
+    while !pending.is_empty() {
+        let step = pending.remove(0);
+        match step {
+            Step::Up => {
+                if stack.pop().is_none() {
+                    return Err("escapes".into());
+                }
+            }
+            Step::Name(name) => {
+                let mut cursor = root.to_path_buf();
+                for part in &stack {
+                    cursor.push(part);
+                }
+                cursor.push(&name);
+                let followed = std::fs::symlink_metadata(&cursor)
+                    .ok()
+                    .is_some_and(|meta| meta.file_type().is_symlink());
+                if followed {
+                    hops += 1;
+                    if hops > 40 {
+                        return Err("escapes".into());
+                    }
+                    let link = std::fs::read_link(&cursor).map_err(|error| error.to_string())?;
+                    if link.is_absolute() {
+                        return Err("absolute".into());
+                    }
+                    let mut next = Vec::new();
+                    for component in link.components() {
+                        match component {
+                            std::path::Component::CurDir => {}
+                            std::path::Component::ParentDir => next.push(Step::Up),
+                            std::path::Component::Normal(part) => {
+                                next.push(Step::Name(part.to_os_string()))
+                            }
+                            _ => return Err("absolute".into()),
+                        }
+                    }
+                    next.append(&mut pending);
+                    pending = next;
+                } else {
+                    stack.push(name);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Verify no symlink extracted under `root` resolves outside `root`,
-/// including dangling relative symlinks whose target does not exist on disk.
+/// including dangling relative symlinks and links that hop through another link.
 fn check_no_escaping_symlinks(root: &Path, dir: &Path) -> Result<(), String> {
-    let canon_root = std::fs::canonicalize(root)
-        .map_err(|error| format!("canonicalize {}: {error}", root.display()))?;
     for entry in std::fs::read_dir(dir)
         .map_err(|error| format!("read unpacked dir {}: {error}", dir.display()))?
     {
@@ -741,20 +894,14 @@ fn check_no_escaping_symlinks(root: &Path, dir: &Path) -> Result<(), String> {
             }
             let rel_parent = path
                 .parent()
-                .and_then(|p| p.strip_prefix(root).ok())
+                .and_then(|parent| parent.strip_prefix(root).ok())
                 .unwrap_or_else(|| Path::new(""));
             normalize_relative_within_root(rel_parent, &target).map_err(|_| {
                 format!("archive symlink {} escapes extraction root", path.display())
             })?;
-            let joined = path.parent().unwrap_or(root).join(&target);
-            if let Ok(resolved) = std::fs::canonicalize(&joined) {
-                if !resolved.starts_with(&canon_root) {
-                    return Err(format!(
-                        "archive symlink {} escapes extraction root",
-                        path.display()
-                    ));
-                }
-            }
+            resolve_extracted_link(root, rel_parent, &target).map_err(|_| {
+                format!("archive symlink {} escapes extraction root", path.display())
+            })?;
         } else if meta.file_type().is_dir() {
             check_no_escaping_symlinks(root, &path)?;
         }
@@ -823,6 +970,12 @@ fn extract_tar_safe<R: std::io::Read>(reader: R, tree: &Path) -> Result<(), Stri
                         clean_rel.display()
                     )
                 })?;
+                resolve_extracted_link(tree, parent_rel, &target).map_err(|_| {
+                    format!(
+                        "archive symlink {} escapes extraction root",
+                        clean_rel.display()
+                    )
+                })?;
                 if let Some(parent) = dest.parent() {
                     std::fs::create_dir_all(parent)
                         .map_err(|error| format!("create dir {}: {error}", parent.display()))?;
@@ -843,6 +996,12 @@ fn extract_tar_safe<R: std::io::Read>(reader: R, tree: &Path) -> Result<(), Stri
                 check_archive_member_path(&target_str)?;
                 let clean_target = normalize_relative_within_root(Path::new(""), &target)?;
                 check_no_symlink_ancestors(tree, &clean_target)?;
+                resolve_extracted_link(tree, Path::new(""), &clean_target).map_err(|_| {
+                    format!(
+                        "archive hardlink {} escapes extraction root",
+                        clean_rel.display()
+                    )
+                })?;
                 let target_path = tree.join(&clean_target);
                 if let Some(parent) = dest.parent() {
                     std::fs::create_dir_all(parent)
@@ -870,6 +1029,128 @@ fn extract_tar_safe<R: std::io::Read>(reader: R, tree: &Path) -> Result<(), Stri
     Ok(())
 }
 
+/// Decompress with an external tool and extract the tar stream in-process.
+///
+/// `tar -xf` creates a symlink and then extracts the next member through it.
+/// The decompressor only inflates bytes; [`extract_tar_safe`] is what creates files.
+fn extract_decompressed_tar(filename: &str, bytes: &[u8], tree: &Path) -> Result<(), String> {
+    let (program, flag) = if filename.ends_with(".tar.bz2") || filename.ends_with(".tbz2") {
+        ("bzip2", "-dc")
+    } else if filename.ends_with(".tar.xz") || filename.ends_with(".txz") {
+        ("xz", "-dc")
+    } else if filename.ends_with(".tar.zst") || filename.ends_with(".tzst") {
+        ("zstd", "-dc")
+    } else {
+        return Err(format!("unsupported archive {filename}"));
+    };
+    let mut child = Command::new(program)
+        .arg(flag)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("decompress {filename}: {error}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| format!("decompress {filename}: no stdin"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| format!("decompress {filename}: no stdout"))?;
+    let payload = bytes.to_vec();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        let _ = stdin.write_all(&payload);
+    });
+    let extracted = extract_tar_safe(stdout, tree);
+    let _ = writer.join();
+    let status = child
+        .wait()
+        .map_err(|error| format!("decompress {filename}: {error}"))?;
+    extracted?;
+    if !status.success() {
+        return Err(format!("decompress {filename}: {program} exited {status}"));
+    }
+    Ok(())
+}
+
+fn zip_u16(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]))
+}
+
+fn zip_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes([
+        *bytes.get(at)?,
+        *bytes.get(at + 1)?,
+        *bytes.get(at + 2)?,
+        *bytes.get(at + 3)?,
+    ]))
+}
+
+/// Refuse a zip whose central directory names a symlink, a hard link, or a path
+/// `unzip` would treat as outside the tree. Checked before `unzip` runs.
+fn zip_members_safe(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 22 {
+        return Err("zip archive is truncated".into());
+    }
+    let start = bytes.len().saturating_sub(22 + 65535);
+    let mut eocd = None;
+    let mut index = bytes.len() - 22;
+    loop {
+        if bytes.get(index..index + 4) == Some(&[0x50, 0x4b, 0x05, 0x06]) {
+            eocd = Some(index);
+            break;
+        }
+        if index == start {
+            break;
+        }
+        index -= 1;
+    }
+    let eocd = eocd.ok_or_else(|| "zip archive has no central directory".to_string())?;
+    let entries =
+        zip_u16(bytes, eocd + 10).ok_or_else(|| "zip archive is truncated".to_string())?;
+    let offset = zip_u32(bytes, eocd + 16).ok_or_else(|| "zip archive is truncated".to_string())?;
+    if offset == u32::MAX {
+        return Err("zip64 archive is not extracted".into());
+    }
+    let mut cursor = offset as usize;
+    for _ in 0..entries {
+        if bytes.get(cursor..cursor + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) {
+            return Err("zip central directory is truncated".into());
+        }
+        let made_by =
+            zip_u16(bytes, cursor + 4).ok_or_else(|| "zip archive is truncated".to_string())?;
+        let name_len = zip_u16(bytes, cursor + 28)
+            .ok_or_else(|| "zip archive is truncated".to_string())? as usize;
+        let extra_len = zip_u16(bytes, cursor + 30)
+            .ok_or_else(|| "zip archive is truncated".to_string())?
+            as usize;
+        let comment_len = zip_u16(bytes, cursor + 32)
+            .ok_or_else(|| "zip archive is truncated".to_string())?
+            as usize;
+        let external =
+            zip_u32(bytes, cursor + 38).ok_or_else(|| "zip archive is truncated".to_string())?;
+        let name_at = cursor + 46;
+        let name_bytes = bytes
+            .get(name_at..name_at + name_len)
+            .ok_or_else(|| "zip archive is truncated".to_string())?;
+        let name = String::from_utf8_lossy(name_bytes);
+        check_archive_member_path(&name)?;
+        let unix = (made_by >> 8) == 3;
+        if unix {
+            let mode = (external >> 16) & 0o170000;
+            if mode == 0o120000 {
+                return Err(format!(
+                    "archive member {name} is a symlink and is not extracted"
+                ));
+            }
+        }
+        cursor = name_at + name_len + extra_len + comment_len;
+    }
+    Ok(())
+}
+
 /// Unpack `bytes` saved as `filename` under `into`, and return the
 /// directory EasyBuild would patch: the single top-level directory when the
 /// archive has one, else `into` itself.
@@ -888,6 +1169,7 @@ pub(crate) fn unpack(filename: &str, bytes: &[u8], into: &Path) -> Result<PathBu
     } else if lower.ends_with(".tar") {
         extract_tar_safe(std::io::Cursor::new(bytes), &tree)?;
     } else if lower.ends_with(".zip") {
+        zip_members_safe(bytes)?;
         let archive = into.join(".archive").join(safe_name);
         std::fs::create_dir_all(archive.parent().unwrap_or(into))
             .map_err(|error| format!("scratch directory: {error}"))?;
@@ -921,39 +1203,16 @@ pub(crate) fn unpack(filename: &str, bytes: &[u8], into: &Path) -> Result<PathBu
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
+    } else if lower.ends_with(".tar.xz")
+        || lower.ends_with(".txz")
+        || lower.ends_with(".tar.bz2")
+        || lower.ends_with(".tbz2")
+        || lower.ends_with(".tar.zst")
+        || lower.ends_with(".tzst")
+    {
+        extract_decompressed_tar(safe_name, bytes, &tree)?;
     } else {
-        // Fallback for non-gzip compressed tarballs (.tar.xz, .tar.bz2, .tar.zst).
-        let archive = into.join(".archive").join(safe_name);
-        std::fs::create_dir_all(archive.parent().unwrap_or(into))
-            .map_err(|error| format!("scratch directory: {error}"))?;
-        std::fs::write(&archive, bytes).map_err(|error| format!("write archive: {error}"))?;
-        let listing = Command::new("tar")
-            .arg("-tf")
-            .arg(&archive)
-            .output()
-            .map_err(|error| format!("inspect {safe_name}: {error}"))?;
-        if !listing.status.success() {
-            return Err(format!(
-                "inspect {safe_name}: {}",
-                String::from_utf8_lossy(&listing.stderr).trim()
-            ));
-        }
-        for line in String::from_utf8_lossy(&listing.stdout).lines() {
-            check_archive_member_path(line)?;
-        }
-        let output = Command::new("tar")
-            .arg("-xf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&tree)
-            .output()
-            .map_err(|error| format!("unpack {safe_name}: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "unpack {safe_name}: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
+        return Err(format!("unsupported archive {safe_name}"));
     }
     check_no_escaping_symlinks(&tree, &tree)?;
     let entries: Vec<PathBuf> = std::fs::read_dir(&tree)
@@ -2191,5 +2450,40 @@ mod tests {
         let dir3 = tempfile::tempdir().unwrap();
         let err = unpack("slip.tar.gz", &slip, dir3.path()).unwrap_err();
         assert!(err.contains("traverses symlink component"), "{err}");
+    }
+
+    #[test]
+    fn archive_member_paths_reject_backslashes() {
+        assert!(check_archive_member_path(r"foo\..\..\tmp\eb-zip-slip").is_err());
+        assert!(check_archive_member_path("pkg/file.c").is_ok());
+        assert!(check_archive_member_path("../escape").is_err());
+    }
+
+    #[test]
+    fn patch_targets_outside_the_scratch_tree_are_refused() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path();
+        std::fs::write(root.join("real.c"), "old\n").expect("file");
+        let mixed = "\
+--- a/real.c
++++ b/real.c
+@@ -1 +1 @@
+-old
++new
+--- /dev/null
++++ b/../../outside
+@@ -0,0 +1 @@
++pwned
+";
+        let error = patch_paths_stay_inside(mixed, 1, root).expect_err("dotdot");
+        assert!(error.contains("escapes the scratch tree"), "{error}");
+        let absolute = "\
+--- /dev/null
++++ /tmp/eb-pwned
+@@ -0,0 +1 @@
++pwned
+";
+        assert!(patch_paths_stay_inside(absolute, 0, root).is_err());
+        assert!(zip_members_safe(b"not a zip").is_err());
     }
 }

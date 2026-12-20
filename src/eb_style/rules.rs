@@ -1012,14 +1012,12 @@ fn missing_fprefix(text: &str, scan: &Scan, names: &HashSet<&str>, sink: &mut Si
     }
 }
 
-static DERIVED_NAMELOWER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^name\.lower\(\)(\[[^\]]*\])*$").expect("namelower regex"));
-static DERIVED_LETTERLOWER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^nameletter\.lower\(\)(\[[^\]]*\])*$").expect("nameletterlower regex")
-});
-static DERIVED_VERSION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^version(\.split\([^)]*\))?(\[[^\]]*\])*$").expect("version regex")
-});
+static DERIVED_NAMELOWER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^name\.lower\(\)(\[[^\]]*\])*$").ok());
+static DERIVED_LETTERLOWER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^nameletter\.lower\(\)(\[[^\]]*\])*$").ok());
+static DERIVED_VERSION: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^version(\.split\([^)]*\))?(\[[^\]]*\])*$").ok());
 
 /// EB_FMT_TEMPLATE_VAR: an f-string field that computes what a template
 /// already provides (`{name.lower()}` is `%(namelower)s`), or a plain
@@ -1046,11 +1044,18 @@ fn template_vars(
             .filter(|ch| !ch.is_whitespace())
             .collect();
         let expr = compact.trim_end_matches('=');
-        let template = if DERIVED_NAMELOWER.is_match(expr) {
+        let template = if DERIVED_NAMELOWER
+            .as_ref()
+            .is_some_and(|re| re.is_match(expr))
+        {
             Some("namelower")
-        } else if DERIVED_LETTERLOWER.is_match(expr) {
+        } else if DERIVED_LETTERLOWER
+            .as_ref()
+            .is_some_and(|re| re.is_match(expr))
+        {
             Some("nameletterlower")
-        } else if expr != "version" && DERIVED_VERSION.is_match(expr) {
+        } else if expr != "version" && DERIVED_VERSION.as_ref().is_some_and(|re| re.is_match(expr))
+        {
             Some("version_major")
         } else {
             None
@@ -1120,9 +1125,8 @@ fn hardcoded_shlib(
     }
 }
 
-static CD_INSTALLDIR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\bcd\s+["']?(%\(installdir\)s|\$\{?EBROOT\w+\}?)"#).expect("cd regex")
-});
+static CD_INSTALLDIR: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r#"\bcd\s+["']?(%\(installdir\)s|\$\{?EBROOT\w+\}?)"#).ok());
 
 /// EB_SANITY_CMD_BUILDDIR and EB_SANITY_CMD_CD_INSTALLDIR: where a
 /// `sanity_check_commands` entry runs.
@@ -1159,7 +1163,7 @@ fn sanity_command_dirs(
                     "EB_SANITY_CMD_BUILDDIR",
                     "sanity_check_commands must not depend on the build directory: it does not exist with eb --sanity-check-only or --module-only and is removed after a build. EasyBuild runs each command from an empty temporary directory after loading the module; copy what the command needs from %(installdir)s into a fresh directory (cd $(mktemp -d) && cp -r %(installdir)s/... .) and run it there".into(),
                 );
-            } else if !uses_tmp && CD_INSTALLDIR.is_match(body) {
+            } else if !uses_tmp && CD_INSTALLDIR.as_ref().is_some_and(|re| re.is_match(body)) {
                 sink.push(
                     piece.start,
                     "EB_SANITY_CMD_CD_INSTALLDIR",
@@ -1178,8 +1182,7 @@ fn shared_library_path(word: &str) -> bool {
         || word.contains("/lib64/")
 }
 
-static TEMPLATE_REF: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"%\((\w+)\)s").expect("template regex"));
+static TEMPLATE_REF: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"%\((\w+)\)s").ok());
 
 /// EB_TEMPLATE_UNKNOWN: `%(x)s` that EasyBuild does not define.
 fn unknown_templates(
@@ -1207,13 +1210,19 @@ fn unknown_templates(
             // `local_x % {...}`: the keys belong to Python's own formatting.
             continue;
         }
-        for captures in TEMPLATE_REF.captures_iter(piece_text(text, piece)) {
+        for captures in TEMPLATE_REF
+            .as_ref()
+            .into_iter()
+            .flat_map(|re| re.captures_iter(piece_text(text, piece)))
+        {
             let name = &captures[1];
             // EasyBuild keeps a template only when an odd run of '%' precedes
             // `(name)s`. `%%(source)s` is the even case: templating leaves it
             // as `%(source)s` for the easyblock's own formatting (CmdCp
             // `cmds_map`), so it is not an unknown EasyBuild template.
-            let matched = captures.get(0).expect("template regex has a match");
+            let Some(matched) = captures.get(0) else {
+                continue;
+            };
             let mut percents = 1usize;
             let mut index = piece.start + matched.start();
             while index > 0 && text.as_bytes()[index - 1] == b'%' {
@@ -1338,20 +1347,20 @@ fn matching_chars(
         + matching_chars(a, b, (best_i + best_size, ahi), (best_j + best_size, bhi))
 }
 
-static EASYBLOCK_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^easyblock\s*=\s*['"]([^'"]+)['"]"#).expect("easyblock regex"));
+static EASYBLOCK_LINE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r#"^easyblock\s*=\s*['"]([^'"]+)['"]"#).ok());
 
 fn easyblock_name(text: &str) -> Option<String> {
     text.lines()
-        .filter_map(|line| EASYBLOCK_LINE.captures(line))
+        .filter_map(|line| EASYBLOCK_LINE.as_ref().and_then(|re| re.captures(line)))
         .next_back()
         .map(|captures| captures[1].to_string())
 }
 
-static PYTHON_CALL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bpython (-c|-m|cc|[^ ]*\w+.py) ").expect("python call regex"));
-static PYTHON_NO_USER_SITE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bpython (-\w+ )*-s ").expect("python -s regex"));
+static PYTHON_CALL: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\bpython (-c|-m|cc|[^ ]*\w+.py) ").ok());
+static PYTHON_NO_USER_SITE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\bpython (-\w+ )*-s ").ok());
 
 /// EB_PY_NO_USER_SITE: port of easyconfigs `test_pr_python_packages`.
 fn python_user_site(text: &str, easyblock: Option<&str>, file_name: &str, sink: &mut Sink<'_>) {
@@ -1363,7 +1372,11 @@ fn python_user_site(text: &str, easyblock: Option<&str>, file_name: &str, sink: 
             Some(cut) => &line[..cut],
             None => line,
         };
-        if PYTHON_CALL.is_match(code) && !PYTHON_NO_USER_SITE.is_match(code) {
+        if PYTHON_CALL.as_ref().is_some_and(|re| re.is_match(code))
+            && !PYTHON_NO_USER_SITE
+                .as_ref()
+                .is_some_and(|re| re.is_match(code))
+        {
             sink.push_at(
                 index + 1,
                 1,
@@ -1377,14 +1390,13 @@ fn python_user_site(text: &str, easyblock: Option<&str>, file_name: &str, sink: 
     }
 }
 
-static PARAM_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\w+)\s*=").expect("param line regex"));
+static PARAM_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^(\w+)\s*=").ok());
 
 /// EB_REDEFINED_PARAM: `^(\w+)\s*=` seen twice, as the test suite checks it.
 fn redefined_params(text: &str, sink: &mut Sink<'_>) {
     let mut seen: HashMap<String, usize> = HashMap::new();
     for (index, line) in text.lines().enumerate() {
-        let Some(captures) = PARAM_LINE.captures(line) else {
+        let Some(captures) = PARAM_LINE.as_ref().and_then(|re| re.captures(line)) else {
             continue;
         };
         let key = captures[1].to_string();
@@ -1438,7 +1450,11 @@ fn local_var_naming(
 fn templates_removed(text: &str, base: &str, sink: &mut Sink<'_>) {
     let count = |source: &str| {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for captures in TEMPLATE_REF.captures_iter(source) {
+        for captures in TEMPLATE_REF
+            .as_ref()
+            .into_iter()
+            .flat_map(|re| re.captures_iter(source))
+        {
             *counts.entry(captures[1].to_string()).or_default() += 1;
         }
         counts
@@ -1460,7 +1476,9 @@ fn templates_removed(text: &str, base: &str, sink: &mut Sink<'_>) {
         else {
             continue;
         };
-        let regex = Regex::new(pattern).expect("template expression regex");
+        let Some(regex) = Regex::new(pattern).ok() else {
+            continue;
+        };
         for (index, line) in text.lines().enumerate() {
             if regex.is_match(line) && !line.trim_start().starts_with('#') {
                 sink.push_at(
@@ -1507,9 +1525,8 @@ fn ast_rules(text: &str, suite: &[ast::Stmt], file_name: &str, sink: &mut Sink<'
     trailing_comma_tuples(text, suite, sink);
 }
 
-static RUST_LINKER_SET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"-C\s*linker\s*=|CARGO_TARGET_[A-Z0-9_]+_LINKER").expect("rust linker regex")
-});
+static RUST_LINKER_SET: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"-C\s*linker\s*=|CARGO_TARGET_[A-Z0-9_]+_LINKER").ok());
 
 /// EB_RUST_LINKER_RPATH: Rust built under an easyblock that does not set the
 /// linker. Cargo links with rustc's default `cc`, which EasyBuild does not
@@ -1530,7 +1547,7 @@ fn rust_linker_rpath(
     let Some(options) = super::rust_linker_option(&easyblock) else {
         return;
     };
-    if RUST_LINKER_SET.is_match(text) {
+    if RUST_LINKER_SET.as_ref().is_some_and(|re| re.is_match(text)) {
         return;
     }
     let rust = ["builddependencies", "dependencies"]

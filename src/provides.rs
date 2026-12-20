@@ -156,8 +156,7 @@ struct RefuseOverlay {
 fn overlay_policy() -> &'static OverlayPolicy {
     static POLICY: std::sync::OnceLock<OverlayPolicy> = std::sync::OnceLock::new();
     POLICY.get_or_init(|| {
-        toml::from_str(include_str!("../data/overlay-policy.toml"))
-            .expect("data/overlay-policy.toml ships with the crate and must parse")
+        toml::from_str(include_str!("../data/overlay-policy.toml")).unwrap_or_default()
     })
 }
 

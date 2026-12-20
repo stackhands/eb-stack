@@ -831,22 +831,34 @@ impl EbProvider {
                     format!("require_upgrade {} needs baseline package version", ru.name)
                 })?;
             let upgrade_keys = keys_for_name(&ranks, &ru.name);
-            let Some(ranked) = upgrade_keys.first().and_then(|key| ranks.get(key)) else {
+            if upgrade_keys.is_empty() {
                 return Err(format!("require_upgrade unknown package {}", ru.name));
-            };
-            let mut max_non_upgrade: Option<u32> = None;
-            for (rank, idx) in ranked {
-                if cmp_version(&candidates[*idx].version, &base_ver) != std::cmp::Ordering::Greater
-                {
-                    max_non_upgrade = Some(*rank);
+            }
+            // The threshold is per qualified key. A plain-name entry is invisible
+            // to allowed_rank, and the lex-first key can be a slot that has no
+            // version past the baseline while another slot does.
+            let mut any_upgrade = false;
+            for key in &upgrade_keys {
+                let Some(ranked) = ranks.get(key) else {
+                    continue;
+                };
+                let mut max_non_upgrade: Option<u32> = None;
+                for (rank, idx) in ranked {
+                    if cmp_version(&candidates[*idx].version, &base_ver)
+                        != std::cmp::Ordering::Greater
+                    {
+                        max_non_upgrade = Some(*rank);
+                    }
+                }
+                if let Some(m) = max_non_upgrade {
+                    min_rank_exclusive.insert(key.clone(), m);
+                }
+                if ranked.iter().any(|(_, idx)| {
+                    cmp_version(&candidates[*idx].version, &base_ver) == std::cmp::Ordering::Greater
+                }) {
+                    any_upgrade = true;
                 }
             }
-            if let Some(m) = max_non_upgrade {
-                min_rank_exclusive.insert(ru.name.clone(), m);
-            }
-            let any_upgrade = ranked.iter().any(|(_, idx)| {
-                cmp_version(&candidates[*idx].version, &base_ver) == std::cmp::Ordering::Greater
-            });
             if !any_upgrade {
                 return Err(format!(
                     "no candidate for {} newer than baseline {}",
@@ -1052,7 +1064,10 @@ impl EbProvider {
     }
 
     fn intern_solvable(&self, name_id: NameId, rank: u32) -> SolvableId {
-        let mut g = self.interned.lock().unwrap();
+        let mut g = match self.interned.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
         *g.entry((name_id, rank))
             .or_insert_with(|| self.pool.intern_solvable(name_id, rank))
     }
@@ -1196,16 +1211,17 @@ impl EbProvider {
     }
 
     /// The candidate a solvable id refers to.
-    pub fn candidate_for_solvable(&self, id: SolvableId) -> &Candidate {
+    ///
+    /// `None` when `id` was not interned from this provider's rank table.
+    pub fn candidate_for_solvable(&self, id: SolvableId) -> Option<&Candidate> {
         let rec = self.pool.resolve_solvable(id);
         let name = self.pool.resolve_package_name(rec.name);
         let rank = rec.record;
         let idx = self
             .ranks
             .get(name)
-            .and_then(|v| v.iter().find(|(r, _)| *r == rank).map(|(_, i)| *i))
-            .expect("solvable rank missing");
-        &self.candidates[idx]
+            .and_then(|v| v.iter().find(|(r, _)| *r == rank).map(|(_, i)| *i))?;
+        self.candidates.get(idx)
     }
 }
 
@@ -1215,10 +1231,15 @@ impl Interner for EbProvider {
 
     fn display_solvable(&self, solvable: SolvableId) -> impl Display + '_ {
         // Version (+ versionsuffix when present): resolvo already prefixes display_name.
-        let c = self.candidate_for_solvable(solvable);
-        match &c.versionsuffix {
-            Some(s) if !s.is_empty() => format!("{}{}", c.version, s),
-            _ => c.version.clone(),
+        match self.candidate_for_solvable(solvable) {
+            Some(c) => match &c.versionsuffix {
+                Some(s) if !s.is_empty() => format!("{}{}", c.version, s),
+                _ => c.version.clone(),
+            },
+            None => {
+                let rec = self.pool.resolve_solvable(solvable);
+                rec.record.to_string()
+            }
         }
     }
 
@@ -1370,7 +1391,9 @@ impl DependencyProvider for EbProvider {
     }
 
     async fn get_dependencies(&self, solvable: SolvableId) -> Dependencies {
-        let c = self.candidate_for_solvable(solvable);
+        let Some(c) = self.candidate_for_solvable(solvable) else {
+            return Dependencies::Known(KnownDependencies::default());
+        };
         let mut known = KnownDependencies::default();
         // Runtime and build-time deps are co-selection requirements the same way;
         // role distinction lives on Candidate for outputs, not in resolvo edges.
@@ -1618,7 +1641,7 @@ fn solve_feasibility_with_stack_policy(
             let provider = solver.provider();
             let mut selected: Vec<Candidate> = solvables
                 .iter()
-                .map(|solvable| provider.candidate_for_solvable(*solvable).clone())
+                .filter_map(|solvable| provider.candidate_for_solvable(*solvable).cloned())
                 .collect();
             selected.sort_by(|left, right| left.name.cmp(&right.name));
             Ok(selected)
@@ -1759,7 +1782,7 @@ fn solve_feasibility(
             let prov = solver.provider();
             let mut selected: Vec<Candidate> = solvables
                 .iter()
-                .map(|s| prov.candidate_for_solvable(*s).clone())
+                .filter_map(|s| prov.candidate_for_solvable(*s).cloned())
                 .collect();
             selected.sort_by(|a, b| a.name.cmp(&b.name));
             Ok(selected)
@@ -2244,6 +2267,96 @@ mod tests {
             "2.0",
             "Bar must upgrade past baseline 1.0"
         );
+    }
+
+    #[test]
+    fn require_upgrade_applies_to_every_qualified_key() {
+        let mut perl_system = cand("Perl", "5.36", None, "Perl-5.36-system.eb", vec![]);
+        perl_system.toolchain = Toolchain {
+            name: "system".into(),
+            version: "system".into(),
+        };
+        let candidates = vec![
+            cand("Perl", "5.36", None, "Perl-5.36.eb", vec![]),
+            cand("Perl", "5.40", None, "Perl-5.40.eb", vec![]),
+            perl_system,
+            cand(
+                "App",
+                "1.0",
+                None,
+                "App-1.0.eb",
+                vec![DepReq {
+                    name: "Perl".into(),
+                    version_req: ">=5.36".into(),
+                    versionsuffix: None,
+                    toolchain: None,
+                }],
+            ),
+        ];
+        let mut pol = policy(
+            vec!["App"],
+            vec![RequireUpgrade {
+                name: "Perl".into(),
+                relative_to_baseline: true,
+            }],
+        );
+        pol.prefer_installed = true;
+        let baseline = baseline_lock(vec![lock_pkg("Perl", "5.36")]);
+        let selected = solve_with_resolvo(&candidates, &pol, Some(&baseline))
+            .expect("the qualified Perl key must carry require_upgrade");
+        let perl = selected
+            .iter()
+            .find(|c| c.name == "Perl" && !c.toolchain.is_system())
+            .expect("foss Perl");
+        assert_eq!(perl.version, "5.40");
+    }
+
+    #[test]
+    fn require_upgrade_sees_a_newer_slot_than_the_lex_first_key() {
+        let system = Toolchain {
+            name: "system".into(),
+            version: "system".into(),
+        };
+        let at_system = |version: &str| {
+            let mut candidate = cand(
+                "binutils",
+                version,
+                None,
+                &format!("binutils-{version}.eb"),
+                vec![],
+            );
+            candidate.toolchain = system.clone();
+            candidate
+        };
+        let candidates = vec![
+            at_system("2.40"),
+            at_system("2.42"),
+            cand(
+                "App",
+                "1.0",
+                None,
+                "App-1.0.eb",
+                vec![DepReq {
+                    name: "binutils".into(),
+                    version_req: "==2.42".into(),
+                    versionsuffix: None,
+                    toolchain: Some(system),
+                }],
+            ),
+        ];
+        let pol = policy(
+            vec!["App"],
+            vec![RequireUpgrade {
+                name: "binutils".into(),
+                relative_to_baseline: true,
+            }],
+        );
+        let baseline = baseline_lock(vec![lock_pkg("binutils", "2.40")]);
+        let selected = solve_with_resolvo(&candidates, &pol, Some(&baseline))
+            .expect("2.42 is newer even though the lex-first slot is 2.40");
+        assert!(selected
+            .iter()
+            .any(|c| c.name == "binutils" && c.version == "2.42"));
     }
 
     #[test]

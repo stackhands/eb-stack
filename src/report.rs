@@ -127,11 +127,14 @@ pub fn ordered_packages<'a>(
             };
             let dep_key = crate::sbom::package_identity(dep);
             if dep_key != *key && selected.contains(&dep_key) {
-                let interned = selected.get(&dep_key).expect("just checked").as_str();
-                co_deps.insert(interned);
+                if let Some(interned) = selected.get(&dep_key) {
+                    co_deps.insert(interned.as_str());
+                }
             }
         }
-        let interned_key = selected.get(key).expect("iterating selected").as_str();
+        let Some(interned_key) = selected.get(key).map(String::as_str) else {
+            continue;
+        };
         in_degree.insert(interned_key, co_deps.len());
         for d in co_deps {
             dependents.entry(d).or_default().push(interned_key);

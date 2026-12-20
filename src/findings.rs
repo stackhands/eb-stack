@@ -390,12 +390,18 @@ pub fn parse_findings_csv(text: &str) -> Result<Vec<Finding>, FindingsError> {
         }
     }
     let index = |name: &str| column(name);
-    let (severity, vuln_id, package, used_in) = (
-        index("severity").expect("checked"),
-        index("vuln_id").expect("checked"),
-        index("package").expect("checked"),
-        index("used_in").expect("checked"),
-    );
+    let Some(severity) = index("severity") else {
+        return Err(FindingsError::MissingColumn("severity".to_string()));
+    };
+    let Some(vuln_id) = index("vuln_id") else {
+        return Err(FindingsError::MissingColumn("vuln_id".to_string()));
+    };
+    let Some(package) = index("package") else {
+        return Err(FindingsError::MissingColumn("package".to_string()));
+    };
+    let Some(used_in) = index("used_in") else {
+        return Err(FindingsError::MissingColumn("used_in".to_string()));
+    };
     let version = index("version");
     let fixed_in = index("fixed_in");
     let fix_state = index("fix_state");

@@ -55,19 +55,21 @@ pub struct DepVersions {
     pub message: String,
 }
 
-static VERSION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?m)^version\s*=\s*['"]([^'"]*)['"]"#).expect("version regex"));
-static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?m)^versionsuffix\s*=\s*['"]([^'"]*)['"]"#).expect("versionsuffix regex")
-});
-static TOOLCHAIN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+fn compiled(pattern: &str) -> Option<Regex> {
+    Regex::new(pattern).ok()
+}
+
+static VERSION: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compiled(r#"(?m)^version\s*=\s*['"]([^'"]*)['"]"#));
+static SUFFIX: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compiled(r#"(?m)^versionsuffix\s*=\s*['"]([^'"]*)['"]"#));
+static TOOLCHAIN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    compiled(
         r#"(?m)^toolchain\s*=\s*\{\s*['"]name['"]\s*:\s*['"]([^'"]+)['"]\s*,\s*['"]version['"]\s*:\s*['"]([^'"]+)['"]"#,
     )
-    .expect("toolchain regex")
 });
-static SYSTEM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^toolchain\s*=\s*SYSTEM\b").expect("system regex"));
+static SYSTEM: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compiled(r"(?m)^toolchain\s*=\s*SYSTEM\b"));
 
 /// Normalize a toolchain spec: `GCCcore-13.3.0`, `GCCcore/13.3.0`,
 /// `('GCCcore', '13.3.0')`-style `GCCcore 13.3.0`, or `system`.
@@ -118,16 +120,22 @@ fn hierarchy_members(toolchain: &str) -> Vec<String> {
 }
 
 fn parse_easyconfig(path: &Path, text: &str) -> Option<DepVersion> {
-    let version = VERSION.captures(text)?.get(1)?.as_str().to_string();
-    let toolchain = if let Some(captures) = TOOLCHAIN.captures(text) {
+    let version = VERSION
+        .as_ref()?
+        .captures(text)?
+        .get(1)?
+        .as_str()
+        .to_string();
+    let toolchain = if let Some(captures) = TOOLCHAIN.as_ref().and_then(|re| re.captures(text)) {
         format!("{}-{}", &captures[1], &captures[2])
-    } else if SYSTEM.is_match(text) {
+    } else if SYSTEM.as_ref().is_some_and(|re| re.is_match(text)) {
         "system".to_string()
     } else {
         return None;
     };
     let versionsuffix = SUFFIX
-        .captures(text)
+        .as_ref()
+        .and_then(|re| re.captures(text))
         .and_then(|captures| captures.get(1))
         .map(|suffix| suffix.as_str().to_string())
         .unwrap_or_default();

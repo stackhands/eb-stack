@@ -1818,6 +1818,18 @@ fn call_tool_inside_roots(name: &str, arguments: &Value) -> Result<Value, String
 }
 
 fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
+    // Required toolchain fields are schema, not a path. A call that names
+    // `/nope.yaml` still reports a missing or conflicting toolchain before
+    // the path check, and the path is still refused once the schema holds.
+    match name {
+        "eb_package_inspect" | "eb_package_plan" => {
+            toolchain(arguments)?;
+        }
+        "eb_package_bump" => {
+            resolve_mcp_toolchain(arguments, false)?;
+        }
+        _ => {}
+    }
     confine_arguments(name, arguments)?;
     match name {
         "eb_package_inspect" => package_inspect(arguments),
@@ -2566,7 +2578,8 @@ fn enforce_model_guard(root: &Path, path: &Path, baseline: &str) -> Result<(), S
 
 fn recipe_read(arguments: &Value) -> Result<Value, String> {
     let root = configured_workspace_root()?;
-    let path = required_path(arguments, "path")?;
+    let path = PathBuf::from(required_string(arguments, "path")?);
+    let (_, _) = resolve_inside(&root, &path)?;
     remember_first_seen(&path);
     let text = read_workspace(&root, &path)?;
     serde_json::to_value(text).map_err(|error| error.to_string())
@@ -2574,13 +2587,15 @@ fn recipe_read(arguments: &Value) -> Result<Value, String> {
 
 fn recipe_list(arguments: &Value) -> Result<Value, String> {
     let root = configured_workspace_root()?;
-    let listing = list_workspace(&root, &required_path(arguments, "path")?)?;
+    let path = PathBuf::from(required_string(arguments, "path")?);
+    let listing = list_workspace(&root, &path)?;
     serde_json::to_value(listing).map_err(|error| error.to_string())
 }
 
 fn recipe_edit(arguments: &Value) -> Result<Value, String> {
     let root = configured_workspace_root()?;
-    let path = required_path(arguments, "path")?;
+    let path = PathBuf::from(required_string(arguments, "path")?);
+    let (_, _) = resolve_inside(&root, &path)?;
     remember_first_seen(&path);
     let guarded = optional_bool(arguments, "model_guard");
     let baseline = if guarded { pristine(&path) } else { None };
@@ -2616,7 +2631,8 @@ fn recipe_edit(arguments: &Value) -> Result<Value, String> {
 /// comment is anchored to (an empty suggestion deletes them).
 fn recipe_apply_suggestion(arguments: &Value) -> Result<Value, String> {
     let root = configured_workspace_root()?;
-    let path = required_path(arguments, "path")?;
+    let path = PathBuf::from(required_string(arguments, "path")?);
+    let (_, _) = resolve_inside(&root, &path)?;
     remember_first_seen(&path);
     let guarded = optional_bool(arguments, "model_guard");
     let baseline = if guarded { pristine(&path) } else { None };
@@ -2837,7 +2853,8 @@ fn recipe_diff(arguments: &Value) -> Result<Value, String> {
 
 fn recipe_write(arguments: &Value) -> Result<Value, String> {
     let root = configured_workspace_root()?;
-    let path = required_path(arguments, "path")?;
+    let path = PathBuf::from(required_string(arguments, "path")?);
+    let (_, _) = resolve_inside(&root, &path)?;
     remember_first_seen(&path);
     let written = write_workspace(&root, &path, &required_string(arguments, "content")?)?;
     serde_json::to_value(written).map_err(|error| error.to_string())
@@ -2986,16 +3003,39 @@ const COMMAND_PARAMETERS: &[&str] = &[
     "modtclfooter",
     "exts_list",
     "components",
+    "exts_default_options",
+    "cmds_map",
+    "unpack_options",
+    "osdependencies",
 ];
+
+/// Parameter names a `try_amend` value sets.
+///
+/// EasyBuild accepts `name=value`, `name+=value` and `name-=value`, and a
+/// name may be indexed (`exts_list[0].configopts`). The stem is the text
+/// before `=`, without one trailing `+` or `-`, and each dotted or indexed
+/// piece is a name of its own.
+fn amend_parameter_names(value: &str) -> Vec<&str> {
+    let mut lhs = value.split_once('=').map(|(lhs, _)| lhs).unwrap_or(value);
+    lhs = lhs.trim();
+    if let Some(stripped) = lhs.strip_suffix('+').or_else(|| lhs.strip_suffix('-')) {
+        lhs = stripped.trim();
+    }
+    lhs.split(['[', '.'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty() && !part.chars().all(|c| c.is_ascii_digit()))
+        .collect()
+}
 
 /// Refuse a `try_amend` value that names one of `COMMAND_PARAMETERS`.
 fn refuse_command_amends(values: &[String]) -> Result<(), String> {
     for value in values {
-        let name = value.split('=').next().unwrap_or("").trim();
-        if COMMAND_PARAMETERS.contains(&name) {
-            return Err(format!(
-                "try_amend does not set {name} over MCP: EasyBuild runs that parameter as a command or writes it into the module file; change it in the recipe file instead"
-            ));
+        for name in amend_parameter_names(value) {
+            if COMMAND_PARAMETERS.contains(&name) {
+                return Err(format!(
+                    "try_amend does not set {name} over MCP: EasyBuild runs that parameter as a command or writes it into the module file; change it in the recipe file instead"
+                ));
+            }
         }
     }
     Ok(())
@@ -3099,7 +3139,7 @@ fn easyblock_dry_run(arguments: &Value) -> Result<Value, String> {
             )?;
             invocation.dry_run_args_with_configured(&dir, &configured)?
         }
-        _ => invocation.dry_run_args(&dir),
+        _ => invocation.dry_run_args(&dir)?,
     };
     let run = run_eb_or_absent_with(&args, deadline.remaining(), &output, &guard)?;
     let (text, _) = read_tail(&output, 4 * 1024 * 1024)?;
@@ -3180,7 +3220,7 @@ fn easyblock_dry_run(arguments: &Value) -> Result<Value, String> {
 /// `eb_build_log`: one step of an EasyBuild log, bounded.
 fn build_log(arguments: &Value) -> Result<Value, String> {
     let root = configured_workspace_root()?;
-    let requested = required_path(arguments, "path")?;
+    let requested = PathBuf::from(required_string(arguments, "path")?);
     let (_, path) = resolve_inside(&root, &requested)?;
     let max_bytes = arguments
         .get("max_bytes")
@@ -3290,7 +3330,7 @@ fn build_test(arguments: &Value) -> Result<Value, String> {
     // timeout_s covers the robot-path probe and the build together.
     let deadline = crate::eb_run::Deadline::after(timeout_arg(arguments, 7200, 60, 6 * 3600));
     let args = if invocation.robot.is_empty() {
-        invocation.args(&extra)
+        invocation.args(&extra)?
     } else {
         let configured = crate::eb_run::configured_robot_paths(
             &program,
@@ -3860,7 +3900,7 @@ fn stack_solve(arguments: &Value) -> Result<Value, String> {
     let mut roots = string_array(arguments, "root")?;
     let list_paths = string_array(arguments, "roots_from_build_list")?;
     for path in &list_paths {
-        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        let text = read_tool_file("roots_from_build_list", Path::new(path))?;
         for line in crate::jenkins::parse_build_list(&text) {
             if let Some(name) = crate::jenkins::package_name(&line.file) {
                 if !roots.iter().any(|root| root == name) {
@@ -3881,6 +3921,7 @@ fn stack_solve(arguments: &Value) -> Result<Value, String> {
             return Err("pass stack_policy, or toolchain as name/version with root".into());
         }
         if let Some(path) = policy_arg.as_deref() {
+            allow_tool_path(policy_key, path)?;
             if !path.is_file() {
                 return Err(format!("{policy_key} {}: not a file", path.display()));
             }
@@ -3959,6 +4000,18 @@ fn stack_solve(arguments: &Value) -> Result<Value, String> {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        for path in &stacks {
+            allow_tool_path("baseline_easystack", path)?;
+        }
+        if let Some(path) = baseline_tree.as_deref() {
+            allow_tool_path("baseline_easyconfigs", path)?;
+        }
+        if let Some(path) = commits_from.as_deref() {
+            allow_tool_path("baseline_commits_from", path)?;
+        }
+        for path in &easyconfigs {
+            allow_tool_path("easyconfigs", path)?;
+        }
         let stack_refs = stacks.iter().map(PathBuf::as_path).collect::<Vec<_>>();
         let baseline = if stacks.is_empty() {
             match baseline_tree
@@ -3993,7 +4046,7 @@ fn stack_solve(arguments: &Value) -> Result<Value, String> {
         }
         let mut previous = Vec::new();
         for path in &flags_from {
-            let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let text = read_tool_file("jenkins_flags_from", Path::new(path))?;
             previous.extend(crate::jenkins::parse_build_list(&text));
         }
         let only = if roots_only {
@@ -4011,16 +4064,32 @@ fn stack_solve(arguments: &Value) -> Result<Value, String> {
             None
         };
         let lock_out = output_path(arguments, "lock_out", "stack.lock.json")?;
+        confine_write_if_active("lock_out", &lock_out)?;
+        let sbom_out = optional_path(arguments, "sbom_out");
+        if let Some(path) = sbom_out.as_deref() {
+            confine_write_if_active("sbom_out", path)?;
+        }
+        let build_list_out = optional_path(arguments, "build_list_out");
+        if let Some(path) = build_list_out.as_deref() {
+            confine_write_if_active("build_list_out", path)?;
+        }
+        let stack_diff_out = optional_path(arguments, "stack_diff_out");
+        if let Some(path) = stack_diff_out.as_deref() {
+            confine_write_if_active("stack_diff_out", path)?;
+        }
+        if let Some(path) = jenkins_out.as_deref() {
+            confine_write_if_active("jenkins_build_list_out", path)?;
+        }
         let root_refs = easyconfigs.iter().map(PathBuf::as_path).collect::<Vec<_>>();
         let lock = solve_with_baseline_source(
             &root_refs,
             &policy,
             baseline,
             &lock_out,
-            optional_path(arguments, "sbom_out").as_deref(),
+            sbom_out.as_deref(),
             SolveExtraOut {
-                build_list_out: optional_path(arguments, "build_list_out").as_deref(),
-                stack_diff_out: optional_path(arguments, "stack_diff_out").as_deref(),
+                build_list_out: build_list_out.as_deref(),
+                stack_diff_out: stack_diff_out.as_deref(),
                 build_list_excludes_baseline: optional_bool(
                     arguments,
                     "build_list_excludes_baseline",
@@ -4036,6 +4105,7 @@ fn stack_solve(arguments: &Value) -> Result<Value, String> {
         )
         .map_err(|error| error.to_string())?;
         if let Some(path) = optional_path(arguments, "dot_out") {
+            confine_write_if_active("dot_out", &path)?;
             crate::sbom::write_solved_dependency_graph(&lock, &lock_out, &path)?;
         }
         Ok(json!({
@@ -5564,7 +5634,7 @@ fn verification_programs() -> Vec<String> {
 /// The last component may not exist yet; its directory must.
 fn workspace_path(arguments: &Value, name: &str) -> Result<PathBuf, String> {
     let root = configured_workspace_root()?;
-    let requested = required_path(arguments, name)?;
+    let requested = PathBuf::from(required_string(arguments, name)?);
     resolve_inside(&root, &requested)
         .map(|(_, path)| path)
         .map_err(|error| format!("argument {name}: {error}"))
@@ -5805,8 +5875,111 @@ fn optional_string(arguments: &Value, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Largest build list or flag file a tool call reads into memory.
+const TOOL_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// True when this call has a workspace or a read root to stay inside.
+///
+/// `handle_message_scoped` sets the workspace (the MCP tests use the system
+/// temporary directory). `EB_STACK_WORKSPACE` and [`READ_ROOTS_ENV`] do the
+/// same for a server started from the environment. With none of those set,
+/// a path is the caller's, so a CLI test can still use its own temporary
+/// directory.
+fn confinement_active() -> bool {
+    let scoped = ACTIVE_SCOPE.with(|active| {
+        active
+            .borrow()
+            .as_ref()
+            .map(|scope| scope.workspace.is_some() || !scope.read_roots.is_empty())
+    });
+    match scoped {
+        Some(active) => active,
+        None => {
+            std::env::var_os("EB_STACK_WORKSPACE").is_some_and(|value| !value.is_empty())
+                || std::env::var_os(READ_ROOTS_ENV).is_some_and(|value| !value.is_empty())
+        }
+    }
+}
+
+/// `path` is inside the workspace, resolved the way [`workspace_path`]
+/// resolves a relative path, or inside a read root the way [`confine_read`]
+/// resolves one. A path that does not exist yet is allowed when its existing
+/// ancestors stay in one of those roots.
+fn link_refusal(error: &str) -> bool {
+    error.contains("symlink escapes") || error.contains("hard link")
+}
+
+fn root_admits(root: &Path, path: &Path) -> Result<bool, String> {
+    match resolve_inside(root, path) {
+        Ok(_) => Ok(true),
+        Err(error) if link_refusal(&error) => Err(error),
+        Err(_) => Ok(resolves_inside(root, path).unwrap_or(false)),
+    }
+}
+
+fn tool_path_allowed(path: &Path) -> Result<bool, String> {
+    let root = configured_workspace_root()?;
+    if root_admits(&root, path)? {
+        return Ok(true);
+    }
+    for read in server_scope().read_roots {
+        if root_admits(&read, path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Refuse `path` when this server has a workspace or a read root and `path`
+/// is outside both. With no root configured, the path is left as given.
+/// A symlink or hard link that leaves a root keeps that reason.
+fn allow_tool_path(name: &str, path: &Path) -> Result<(), String> {
+    if !confinement_active() {
+        return Ok(());
+    }
+    match tool_path_allowed(path) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "argument {name}: path is outside the workspace root and the read roots of this server: {}. The operator adds a read root with `eb-stack mcp --read-root DIR` or {READ_ROOTS_ENV}; a tool call cannot",
+            path.display()
+        )),
+        Err(error) => Err(format!("argument {name}: {error}")),
+    }
+}
+
+/// [`confine_write`] when a workspace is configured, and a no-op when it is not.
+fn confine_write_if_active(name: &str, path: &Path) -> Result<(), String> {
+    if confinement_active() {
+        confine_write(name, path)?;
+    }
+    Ok(())
+}
+
+/// Read a regular file a tool named, capped, and inside the configured roots.
+fn read_tool_file(name: &str, path: &Path) -> Result<String, String> {
+    allow_tool_path(name, path)?;
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("argument {name}: read {}: {error}", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "argument {name}: {} is not a regular file",
+            path.display()
+        ));
+    }
+    if meta.len() > TOOL_FILE_BYTES {
+        return Err(format!(
+            "argument {name}: {} is larger than {TOOL_FILE_BYTES} bytes",
+            path.display()
+        ));
+    }
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("argument {name}: read {}: {error}", path.display()))
+}
+
 fn required_path(arguments: &Value, name: &str) -> Result<PathBuf, String> {
-    required_string(arguments, name).map(PathBuf::from)
+    let path = PathBuf::from(required_string(arguments, name)?);
+    allow_tool_path(name, &path)?;
+    Ok(path)
 }
 
 fn optional_path(arguments: &Value, name: &str) -> Option<PathBuf> {
@@ -5934,4 +6107,33 @@ fn tool_error(error: String) -> Value {
 
 fn json_rpc_error(id: Value, code: i64, message: String) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refuse_command_amends;
+
+    #[test]
+    fn try_amend_rejects_plus_equals_and_shell_parameters() {
+        for value in [
+            "configopts+=--evil",
+            "postinstallcmds+=['touch /tmp/x']",
+            "modluafooter+=os.execute('id')",
+            "exts_default_options={'prebuildopts':'touch /tmp/x'}",
+            "cmds_map=[('.*','touch /tmp/x')]",
+            "unpack_options=--checkpoint-action=exec=sh",
+            "osdependencies=['curl']",
+            "exts_list[0].configopts=--evil",
+            "components[0].prebuildopts=x",
+        ] {
+            let error = refuse_command_amends(&[value.to_string()]).expect_err(value);
+            assert!(error.contains("try_amend does not set"), "{value}: {error}");
+        }
+        assert!(refuse_command_amends(&[
+            "version=1.0".to_string(),
+            "versionsuffix=-mt".to_string(),
+            "toolchain=foss".to_string(),
+        ])
+        .is_ok());
+    }
 }

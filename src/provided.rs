@@ -743,7 +743,9 @@ fn english_join(items: &[String]) -> String {
         [one] => one.clone(),
         [first, second] => format!("{first} and {second}"),
         many => {
-            let (last, rest) = many.split_last().expect("at least three");
+            let Some((last, rest)) = many.split_last() else {
+                return String::new();
+            };
             format!("{}, and {last}", rest.join(", "))
         }
     }

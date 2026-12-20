@@ -720,7 +720,9 @@ fn overlay_from_commits(
                     &format!("{commit}:{path}"),
                 ])?;
                 let dst = root.join(path);
-                std::fs::create_dir_all(dst.parent().expect("a file has a parent"))?;
+                if let Some(parent) = dst.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
                 std::fs::write(&dst, text)?;
             }
             if root.is_dir() {

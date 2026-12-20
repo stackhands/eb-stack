@@ -266,8 +266,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut checksum = String::with_capacity(64);
     for byte in digest {
-        write!(&mut checksum, "{byte:02x}")
-            .expect("writing a SHA-256 digest to String cannot fail");
+        let _ = write!(&mut checksum, "{byte:02x}");
     }
     checksum
 }
