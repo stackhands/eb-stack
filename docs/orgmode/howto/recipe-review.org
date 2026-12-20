@@ -42,15 +42,15 @@ also matched (2):
 @@ -8,7 +8,7 @@
   The library provides a wide range of mathematical routines such as random number generators, special functions
   and least-squares fitting."""
- 
+
 -toolchain = {'name': 'GCC', 'version': '14.3.0'}
 +toolchain = {'name': 'GCC', 'version': '15.2.0'}
  toolchainopts = {'unroll': True, 'pic': True}
- 
+
  source_urls = [GNU_SOURCE]
 @@ -16,9 +16,9 @@
  checksums = ['6a99eeed15632c6354895b1dd542ed5a855c0f15d9ad1326c6fe2b2c9e423190']
- 
+
  sanity_check_paths = {
 -    'files': ['bin/%s' % x for x in ['gsl-config', 'gsl-histogram', 'gsl-randist']] +
 +    'files': [f'bin/{x}' for x in ['gsl-config', 'gsl-histogram', 'gsl-randist']] +
@@ -59,7 +59,7 @@ also matched (2):
 +             [f'lib/lib{x}.{SHLIB_EXT}' for x in ['gsl', 'gslcblas']],
      'dirs': [],
  }
- 
+
 
 summary: 6 differing lines: 2 expected, 4 structural, 0 gratuitous
 structural:
@@ -112,22 +112,22 @@ also matched (3):
 @@ -8,11 +8,12 @@
   The library provides a wide range of mathematical routines such as random number generators, special functions
   and least-squares fitting."""
- 
+
 -toolchain = {'name': 'GCC', 'version': '15.2.0'}
 -toolchainopts = {'unroll': True, 'pic': True}
 +toolchain = {'name': 'GCC', 'version': '16.1.0'}
- 
+
  source_urls = [GNU_SOURCE]
  sources = [SOURCELOWER_TAR_GZ]
 +toolchainopts = {'unroll': True, 'pic': True}
 +# checksum from the upstream release
  checksums = ['6a99eeed15632c6354895b1dd542ed5a855c0f15d9ad1326c6fe2b2c9e423190']
- 
+
  sanity_check_paths = {
 @@ -22,4 +23,4 @@
      'dirs': [],
  }
- 
+
 -moduleclass = 'numlib'
 +moduleclass = "numlib"
 
