@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.18.1 - 2026-12-20
+
+### Fixed
+
+- Harden `eb-stack` ingest, patch/archive extraction, solver/ledger, and MCP boundaries: reject unquoted YAML version scalars and unevaluated Jinja/conda selectors while tracking YAML sequence scopes in `src/foreign.rs`, remove production `.unwrap()`/`.expect()` panics across `src/` for `ttech-standards` strict compliance, tighten workspace/archive/git/source-fetch path validation and bounded reads, align `v0.18.0` public metadata files, and add `.editorconfig`, `rustfmt.toml`, and Cocogitto `cog.toml` release metadata.
+
+
 ## 0.18.0 - 2026-12-16
 
 ### Added
