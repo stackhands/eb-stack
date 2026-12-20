@@ -166,8 +166,8 @@ fn letter_dir_for(name: &str) -> String {
 }
 
 /// Files `find_related_easyconfigs` globs for `name` below each root:
-/// `<name>/*.eb`, `<name>/<name>-*.eb`, `<letter>/<name>/<name>-*.eb`, and
-/// `<name>-*.eb`.
+/// `NAME/*.eb`, `NAME/NAME-*.eb`, `LETTER/NAME/NAME-*.eb`, and
+/// `NAME-*.eb`.
 pub fn list_candidates(roots: &[PathBuf], name: &str) -> Vec<Candidate> {
     let prefix = format!("{name}-");
     let letter = letter_dir_for(name);

@@ -110,7 +110,7 @@ pub enum LifecyclePhase {
 pub struct DependencyEdge {
     /// `bom-ref` of the dependent.
     pub bom_ref: String,
-    /// `bom-ref`s it depends on. Duplicates collapse, first occurrence wins,
+    /// Dependency `bom-ref` values. Duplicates collapse, first occurrence wins,
     /// unless [`Document::build`] sorted them first.
     pub depends_on: Vec<String>,
 }

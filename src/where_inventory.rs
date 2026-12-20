@@ -1021,7 +1021,7 @@ pub fn count_stale_shards(shards: &[ShardInventory], max_age_hours: Option<u64>)
         .count()
 }
 
-/// Answer `where <query>` over loaded `shards` and optional `target_map`.
+/// Answer `where QUERY` over loaded `shards` and optional `target_map`.
 #[must_use]
 pub fn query_where(
     inventory_dir: &Path,

@@ -412,7 +412,7 @@ impl Bindings {
     /// changed module has a bindings document, and list the consumers the
     /// closure does not name.
     ///
-    /// A row names its changed easyconfigs in `changed`, joined with `, `
+    /// A row names its changed easyconfigs in `changed`, comma-separated
     /// when several share a review row. Each filename maps to a module
     /// through the `changed` rows of the same closure. Module names compare
     /// exactly, the way `--installed` lines do.
