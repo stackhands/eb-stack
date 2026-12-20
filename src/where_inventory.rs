@@ -341,7 +341,7 @@ pub fn sign_inventory(inv: &mut ShardInventory, key: &SigningKey) -> Result<()> 
     Ok(())
 }
 
-/// Verify `inv`'s schema, canonical payload digest, and Ed25519 signature.
+/// Verify the schema, canonical payload digest, and Ed25519 signature of `inv`.
 pub fn verify_inventory(
     inv: &ShardInventory,
     trusted_key: Option<&VerifyingKey>,

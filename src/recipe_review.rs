@@ -47,7 +47,7 @@ pub enum Class {
 pub struct Candidate {
     /// Path as found under its root.
     pub path: PathBuf,
-    /// `./` plus the path below the root, `/`-separated. The framework's
+    /// `./` plus the path below the root, separated by `/`. The framework's
     /// patterns start with `\S+/`, which a path with a space in the root
     /// would not satisfy, so they run on this form.
     rel: String,
