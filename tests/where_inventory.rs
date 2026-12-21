@@ -529,6 +529,10 @@ mod helper_trust {
             "verify stderr: {}",
             String::from_utf8_lossy(&verify.stderr)
         );
-        assert!(!ran.exists(), "the helper ran: {:?}", std::fs::read_to_string(&ran));
+        assert!(
+            !ran.exists(),
+            "the helper ran: {:?}",
+            std::fs::read_to_string(&ran)
+        );
     }
 }
