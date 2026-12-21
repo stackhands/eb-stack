@@ -167,8 +167,8 @@ enum Command {
     /// Reads signed shard inventories written by build shards into a shared
     /// world-readable `noarch` directory (`--inventory-dir` or
     /// `EB_STACK_INVENTORY_DIR`). Automatically accelerates through the static
-    /// Zig `eb-where` companion binary when present on `PATH` or via
-    /// `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback built in.
+    /// Zig `eb-where` companion binary when a trusted one sits beside this
+    /// program or is named by `EB_WHERE_BIN`; otherwise the Rust engine runs.
     #[command(
         after_long_help = "Examples:\n  eb-stack where dask --inventory-dir /sw/noarch/inventory\n  eb-stack where HDF5/1.14.6 --inventory-dir /sw/noarch/inventory --public-key inventory.pub\n  eb-stack where --targets --inventory-dir /sw/noarch/inventory\n  eb-stack where --verify --inventory-dir /sw/noarch/inventory --public-key inventory.pub"
     )]
@@ -2761,7 +2761,7 @@ enum StackCommand {
     /// world-readable (`0644`) shard inventory under `<out-dir>/shards/<target>/<shard>.json`.
     ///
     /// Accelerates via the static Zig `eb-where` companion binary when present
-    /// on `PATH` or via `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback.
+    /// beside this program or named by `EB_WHERE_BIN`; `--key` uses the Rust engine.
     #[command(
         after_long_help = "Examples:\n  eb-stack stack inventory --target x86_64-zen4 --shard shard-01 --modules-dir /sw/arch/zen4/modules/all --out-dir /sw/noarch/inventory --key /etc/eb-stack/inventory.pem\n  eb-stack stack inventory --target noarch --shard full --modules-dir /sw/noarch/modules/all --out-dir /sw/noarch/inventory"
     )]
