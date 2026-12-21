@@ -15,11 +15,15 @@ compute nodes or mounting every target tree on every login node:
    wins), expands ~noarch~ shards across every known target, and prints
    which targets have (~present:~) and lack (~missing:~) each match.
 
-When the static Zig companion binary ~eb-where~ (from ~zig-common~) is on
-~PATH~ or pointed to by ~EB_WHERE_BIN~, both ~eb-stack stack inventory~
-and ~eb-stack where~ accelerate automatically through it; otherwise they
-fall back transparently to the byte-compatible pure-Rust engine. Pass
-~--no-zig~ to force the pure-Rust path explicitly.
+When the static Zig companion binary ~eb-where~ (from ~zig-common~) sits
+beside the ~eb-stack~ executable, or ~EB_WHERE_BIN~ holds its absolute
+path, unsigned ~eb-stack stack inventory~ runs and ~eb-stack where~
+queries go through it; otherwise the byte-compatible Rust engine runs.
+~PATH~ is not searched. The helper is used only when the file and the
+directory that holds it belong to root or to you and neither is writable
+by group or others. A run with ~--key~ and a ~where --verify~ always use
+the Rust engine, so the signing key path and the verification result stay
+inside ~eb-stack~. Pass ~--no-zig~ to use the Rust engine every time.
 
 * Generate an Ed25519 signing key pair
 

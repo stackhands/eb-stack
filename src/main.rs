@@ -5228,7 +5228,9 @@ fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
     };
     use std::ffi::OsString;
 
-    if !args.no_zig {
+    // A signing run stays in this process: the private key path is not
+    // handed to another program.
+    if !args.no_zig && args.key.is_none() {
         if let Some(bin) = find_eb_where_bin() {
             let mut zargs: Vec<OsString> = vec![
                 OsString::from("emit"),
@@ -5254,10 +5256,6 @@ fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
             if let Some(only) = &args.only_list {
                 zargs.push(OsString::from("--only-list"));
                 zargs.push(only.as_os_str().to_os_string());
-            }
-            if let Some(key) = &args.key {
-                zargs.push(OsString::from("--key"));
-                zargs.push(key.as_os_str().to_os_string());
             }
             if let Some(ts) = &args.generated_at {
                 zargs.push(OsString::from("--generated-at"));
@@ -5381,12 +5379,12 @@ fn run_where(args: WhereArgs) -> Result<()> {
         ));
     }
 
-    if !args.no_zig {
+    // Verification stays in this process: its verdict is not taken from
+    // another program's exit status.
+    if !args.no_zig && !args.verify {
         if let Some(bin) = find_eb_where_bin() {
             let mut zargs: Vec<OsString> = Vec::new();
-            if args.verify {
-                zargs.push(OsString::from("verify"));
-            } else if args.list_targets {
+            if args.list_targets {
                 zargs.push(OsString::from("targets"));
             } else {
                 zargs.push(OsString::from("query"));

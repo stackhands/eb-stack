@@ -1303,36 +1303,59 @@ pub fn format_query_tsv(res: &QueryResult) -> String {
 
 /// Locate the companion static Zig `eb-where` binary if installed.
 ///
-/// Search order:
-/// 1. `EB_WHERE_BIN` environment variable (if set and non-empty).
-/// 2. Sibling `eb-where` beside the current `eb-stack` executable.
-/// 3. `eb-where` on `PATH`.
+/// Candidates, in order:
+/// 1. the absolute path in `EB_WHERE_BIN`;
+/// 2. `eb-where` beside the current `eb-stack` executable.
+///
+/// `PATH` is not searched. A candidate is used only when
+/// [`helper_is_trusted`] accepts it; otherwise the Rust engine runs.
 #[must_use]
 pub fn find_eb_where_bin() -> Option<PathBuf> {
     if let Some(env_bin) = std::env::var_os(EB_WHERE_BIN_ENV) {
-        if !env_bin.is_empty() {
-            let p = PathBuf::from(env_bin);
-            if p.is_file() {
-                return Some(p);
-            }
+        let p = PathBuf::from(env_bin);
+        if p.is_absolute() && helper_is_trusted(&p) {
+            return Some(p);
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("eb-where");
-            if sibling.is_file() {
-                return Some(sibling);
-            }
-        }
-    }
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join("eb-where");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+    let exe = std::env::current_exe().ok()?;
+    let sibling = exe.parent()?.join("eb-where");
+    helper_is_trusted(&sibling).then_some(sibling)
+}
+
+/// Whether `path` may be executed as the `eb-where` helper.
+///
+/// The path is resolved first. The resolved file must be a regular file,
+/// and both it and the directory that holds it must belong to root or to
+/// the effective user and carry no group or other write bit. A helper that
+/// another account could replace is refused.
+#[must_use]
+pub fn helper_is_trusted(path: &Path) -> bool {
+    let Ok(real) = fs::canonicalize(path) else {
+        return false;
+    };
+    let Some(dir) = real.parent() else {
+        return false;
+    };
+    let Ok(file) = fs::symlink_metadata(&real) else {
+        return false;
+    };
+    let Ok(holder) = fs::symlink_metadata(dir) else {
+        return false;
+    };
+    file.file_type().is_file() && only_owner_writes(&file) && only_owner_writes(&holder)
+}
+
+#[cfg(unix)]
+fn only_owner_writes(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: `geteuid` takes no argument, cannot fail, and touches no memory.
+    let user = unsafe { libc::geteuid() };
+    (meta.uid() == 0 || meta.uid() == user) && meta.mode() & 0o022 == 0
+}
+
+#[cfg(not(unix))]
+fn only_owner_writes(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 /// Run the fast Zig `eb-where` companion binary directly (zero shell) with the

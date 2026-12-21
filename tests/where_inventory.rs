@@ -413,3 +413,122 @@ fn cross_language_zig_and_rust_ed25519_byte_compatibility() {
         json!(["x86_64-zen2", "x86_64-zen4"])
     );
 }
+
+#[cfg(unix)]
+mod helper_trust {
+    use eb_stack::where_inventory::helper_is_trusted;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn helper_in(dir: &std::path::Path, dir_mode: u32, file_mode: u32) -> std::path::PathBuf {
+        let path = dir.join("eb-where");
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(file_mode)).unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(dir_mode)).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_private_helper_in_a_private_directory_is_trusted() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(helper_is_trusted(&helper_in(tmp.path(), 0o755, 0o755)));
+    }
+
+    #[test]
+    fn a_group_writable_helper_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(!helper_is_trusted(&helper_in(tmp.path(), 0o755, 0o775)));
+    }
+
+    #[test]
+    fn a_helper_in_a_group_writable_directory_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(!helper_is_trusted(&helper_in(tmp.path(), 0o775, 0o755)));
+    }
+
+    #[test]
+    fn a_helper_in_a_world_writable_directory_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(!helper_is_trusted(&helper_in(tmp.path(), 0o1777, 0o755)));
+    }
+
+    #[test]
+    fn a_link_into_a_writable_directory_is_refused() {
+        let safe = tempfile::tempdir().unwrap();
+        let open = tempfile::tempdir().unwrap();
+        let target = helper_in(open.path(), 0o777, 0o755);
+        let link = safe.path().join("eb-where");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(!helper_is_trusted(&link));
+    }
+
+    #[test]
+    fn a_missing_helper_and_a_directory_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(!helper_is_trusted(&tmp.path().join("eb-where")));
+        assert!(!helper_is_trusted(tmp.path()));
+    }
+
+    /// A helper named by `EB_WHERE_BIN` is not given the signing key and is
+    /// not asked for the verification verdict: with a key, and with
+    /// `--verify`, the helper does not run at all.
+    #[test]
+    fn signing_and_verification_do_not_run_the_helper() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (z2, _z4, _gpu, _noarch, inv) = super::setup_fake_trees(tmp.path());
+        let (priv_pem, pub_pem) = super::write_pem_keypair(tmp.path(), [0x31u8; 32]);
+        let bin_dir = tmp.path().join("helper");
+        std::fs::create_dir(&bin_dir).unwrap();
+        let ran = tmp.path().join("helper-ran");
+        let helper = bin_dir.join("eb-where");
+        std::fs::write(
+            &helper,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 0\n", ran.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(helper_is_trusted(&helper));
+
+        let emit = std::process::Command::new(super::eb_stack_bin())
+            .env("EB_WHERE_BIN", &helper)
+            .args([
+                "stack",
+                "inventory",
+                "--target",
+                "x86_64-zen2",
+                "--shard",
+                "shard-01",
+                "--modules-dir",
+                z2.to_str().unwrap(),
+                "--out-dir",
+                inv.to_str().unwrap(),
+                "--key",
+                priv_pem.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            emit.status.success(),
+            "emit stderr: {}",
+            String::from_utf8_lossy(&emit.stderr)
+        );
+        let verify = std::process::Command::new(super::eb_stack_bin())
+            .env("EB_WHERE_BIN", &helper)
+            .args([
+                "where",
+                "--verify",
+                "--inventory-dir",
+                inv.to_str().unwrap(),
+                "--public-key",
+                pub_pem.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            verify.status.success(),
+            "verify stderr: {}",
+            String::from_utf8_lossy(&verify.stderr)
+        );
+        assert!(!ran.exists(), "the helper ran: {:?}", std::fs::read_to_string(&ran));
+    }
+}
