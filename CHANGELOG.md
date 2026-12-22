@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.19.0 - 2026-12-22
+
+### Added
+
+- `stack order --build-list-out FILE` writes the build order as a build list: one easyconfig file name per line, the form `stack shard --build-list` reads. The paths that `--out` writes are refused by `stack shard`, so the output of one command had to be edited before the other could read it.
+
+
 ## 0.18.1 - 2026-12-20
 
 ### Fixed
