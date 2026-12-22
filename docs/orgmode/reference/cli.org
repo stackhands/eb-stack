@@ -2852,7 +2852,8 @@ table and the derived-key rules. ~eb_recipe_hierarchy~ takes ~export~.
 The plain call prints the fixture generations. ~export~ true adds the
 synthetic GCC-family rule, the same split as ~recipe hierarchy --export~.
 ~eb_stack_order~ requires ~easyconfigs~ and ~root~, and takes ~out~,
-~oldest~, ~easystack_out~, ~hashes_out~, ~filter_deps~, and ~installed~.
+~oldest~, ~easystack_out~, ~build_list_out~, ~hashes_out~, ~filter_deps~,
+and ~installed~.
 ~filter_deps~ drops the same dependencies ~--filter-deps~ drops.
 ~installed~ is the module list or Lmod tree ~--installed~ reads. A
 module it names is left out of the order. The result field ~installed~

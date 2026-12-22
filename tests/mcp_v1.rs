@@ -3934,6 +3934,7 @@ fn mcp_stack_order_matches_the_cli() {
             ("out", "string"),
             ("oldest", "boolean"),
             ("easystack_out", "string"),
+            ("build_list_out", "string"),
             ("hashes_out", "string"),
             ("filter_deps", "array"),
             ("installed", "array"),

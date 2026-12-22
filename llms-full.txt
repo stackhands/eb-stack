@@ -12702,7 +12702,8 @@ table and the derived-key rules. `eb_recipe_hierarchy` takes `export`.
 The plain call prints the fixture generations. `export` true adds the
 synthetic GCC-family rule, the same split as `recipe hierarchy --export`.
 `eb_stack_order` requires `easyconfigs` and `root`, and takes `out`,
-`oldest`, `easystack_out`, `hashes_out`, `filter_deps`, and `installed`.
+`oldest`, `easystack_out`, `build_list_out`, `hashes_out`, `filter_deps`,
+and `installed`.
 `filter_deps` drops the same dependencies `--filter-deps` drops.
 `installed` is the module list or Lmod tree `--installed` reads. A
 module it names is left out of the order. The result field `installed`
@@ -13265,7 +13266,7 @@ element.
 | `eb_module_lint` | `modules`, `base` | - |
 | `eb_stack_solve` | `easyconfigs`, `stack_policy`, `policy`, `roots_from_build_list`, `baseline_easyconfigs`, `baseline_easystack`, `baseline_commits_from`, `jenkins_flags_from` | `lock_out`, `sbom_out`, `build_list_out`, `jenkins_build_list_out`, `stack_diff_out`, `dot_out` |
 | `eb_stack_sbom` | `lock`, `osv_cache`, `reachability` | `out`, `backport_list` |
-| `eb_stack_order` | `easyconfigs`, `installed` | `out`, `easystack_out`, `hashes_out` |
+| `eb_stack_order` | `easyconfigs`, `installed` | `out`, `easystack_out`, `build_list_out`, `hashes_out` |
 | `eb_stack_easystack` | `lock`, `build_list`, `licensed_file` | `out`, `out_dir` |
 | `eb_stack_sections` | `list`, `from` | `out` |
 | `eb_stack_from_commit` | `easystack`, `easyconfigs_repo`, `easyblocks_repo` | `easystack` with `rewrite` |

@@ -151,6 +151,8 @@ pub struct StackOrderReport {
     pub multiple: Vec<(String, Vec<String>)>,
     /// Easystack path when one was written.
     pub easystack: Option<PathBuf>,
+    /// Build-list path when one was written.
+    pub build_list: Option<PathBuf>,
     /// Hash-file summary when one was written.
     pub hashes: Option<StackOrderHashes>,
     /// Installed modules the walk stopped at, when `--installed` was given.
@@ -292,6 +294,7 @@ pub fn stack_order(request: &StackOrderRequest) -> Result<StackOrderReport> {
         builds: order.len(),
         multiple,
         easystack: request.easystack_out.clone(),
+        build_list: request.build_list_out.clone(),
         hashes,
         installed_modules: installed_names.as_ref().map(|_| ordered.installed.len()),
     })
