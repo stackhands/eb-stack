@@ -689,6 +689,260 @@ pub fn static_makespan(
     total.saturating_add(list_makespan(&shards, workers.min(concurrent.max(1))))
 }
 
+/// A task a worker holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    /// The worker's name.
+    pub worker: String,
+    /// RFC 3339 time the task was handed out.
+    pub since: String,
+}
+
+/// A task that ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    /// The worker's name.
+    pub worker: String,
+    /// Seconds the worker reported, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+}
+
+/// Where a run of the graph stands. Workers change it one at a time, under
+/// the plan directory's lock.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RunState {
+    /// Format of this record.
+    pub schema_version: u32,
+    /// SHA-256 of the task graph the state belongs to.
+    pub graph_sha256: String,
+    /// Tasks handed out and not reported back.
+    #[serde(default)]
+    pub running: BTreeMap<String, Held>,
+    /// Tasks that built.
+    #[serde(default)]
+    pub done: BTreeMap<String, Ended>,
+    /// Tasks that failed. Every task that needs one of them stays unbuilt.
+    #[serde(default)]
+    pub failed: BTreeMap<String, Ended>,
+}
+
+/// What a worker that asks for work is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// Build this task; the index is into the graph's tasks.
+    Start {
+        /// Index into the graph's tasks.
+        task: usize,
+        /// How the choice was reached.
+        method: Method,
+        /// The worker already held the task and is told it again.
+        resumed: bool,
+    },
+    /// Nothing is ready or fits yet; other workers hold tasks. Ask again.
+    Wait,
+    /// Every task built.
+    Complete,
+    /// Nothing runs and the tasks left all wait on a failed task.
+    Stuck {
+        /// Ids of the tasks that cannot build, in graph order.
+        blocked: Vec<String>,
+    },
+}
+
+/// The limits one request for work is answered under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Workers that may hold a task at once.
+    pub workers: usize,
+    /// Inodes the tasks held at once may use together. `None` is no limit.
+    pub inode_budget: Option<u64>,
+}
+
+/// A worker name: 1 to 64 of ASCII letters, digits, `.`, `_` and `-`,
+/// starting with a letter or digit.
+#[must_use]
+pub fn is_worker_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    name.len() <= 64
+        && first.is_ascii_alphanumeric()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+impl RunState {
+    /// Record that `worker` ended `task`. A task the worker does not hold is
+    /// an error, so a late or repeated report cannot mark another worker's
+    /// task.
+    pub fn report(
+        &mut self,
+        task: &str,
+        worker: &str,
+        built: bool,
+        seconds: Option<u64>,
+    ) -> Result<(), String> {
+        match self.running.get(task) {
+            Some(held) if held.worker == worker => {}
+            Some(held) => {
+                return Err(format!(
+                    "task {task} is held by {}, not by {worker}",
+                    held.worker
+                ))
+            }
+            None => return Err(format!("task {task} is not held by any worker")),
+        }
+        self.running.remove(task);
+        let ended = Ended {
+            worker: worker.to_string(),
+            seconds,
+        };
+        if built {
+            self.done.insert(task.to_string(), ended);
+        } else {
+            self.failed.insert(task.to_string(), ended);
+        }
+        Ok(())
+    }
+
+    /// Answer `worker`'s request for work and record a task handed out.
+    /// `now` is written as the hand-out time.
+    pub fn next(
+        &mut self,
+        graph: &TaskGraph,
+        limits: Limits,
+        worker: &str,
+        now: &str,
+    ) -> Result<Next, ScheduleError> {
+        let index = graph.index()?;
+        let levels = graph.bottom_levels()?;
+        if let Some(budget) = limits.inode_budget {
+            if let Some(task) = graph.tasks.iter().find(|t| t.inodes > budget) {
+                return Err(ScheduleError::NeverFits {
+                    task: task.id.clone(),
+                    inodes: task.inodes,
+                    budget,
+                });
+            }
+        }
+        if let Some((id, _)) = self.running.iter().find(|(_, held)| held.worker == worker) {
+            if let Some(&task) = index.get(id.as_str()) {
+                return Ok(Next::Start {
+                    task,
+                    method: Method::Priority,
+                    resumed: true,
+                });
+            }
+        }
+        let n = graph.tasks.len();
+        // A task is blocked when a task it needs failed or is blocked. The
+        // tasks are in an order that respects `needs`, but that is checked
+        // here by iterating to a fixed point, not assumed.
+        let mut blocked = vec![false; n];
+        loop {
+            let mut changed = false;
+            for (i, task) in graph.tasks.iter().enumerate() {
+                if blocked[i] || self.done.contains_key(&task.id) {
+                    continue;
+                }
+                let stops = task
+                    .needs
+                    .iter()
+                    .any(|need| self.failed.contains_key(need) || blocked[index[need.as_str()]]);
+                if stops {
+                    blocked[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let open = |i: usize| -> bool {
+            let id = &graph.tasks[i].id;
+            !self.done.contains_key(id)
+                && !self.failed.contains_key(id)
+                && !self.running.contains_key(id)
+        };
+        let left: Vec<usize> = (0..n).filter(|&i| open(i)).collect();
+        if left.is_empty() && self.running.is_empty() {
+            return Ok(if self.failed.is_empty() {
+                Next::Complete
+            } else {
+                Next::Stuck {
+                    blocked: Vec::new(),
+                }
+            });
+        }
+        let exclusive_running = self
+            .running
+            .keys()
+            .filter_map(|id| index.get(id.as_str()))
+            .any(|&i| graph.tasks[i].exclusive);
+        let ready: Vec<Candidate> = left
+            .iter()
+            .copied()
+            .filter(|&i| !blocked[i])
+            .filter(|&i| {
+                graph.tasks[i]
+                    .needs
+                    .iter()
+                    .all(|need| self.done.contains_key(need))
+            })
+            .filter(|&i| {
+                !exclusive_running && (!graph.tasks[i].exclusive || self.running.is_empty())
+            })
+            .map(|i| Candidate {
+                task: i,
+                priority: levels[i],
+                inodes: graph.tasks[i].inodes,
+            })
+            .collect();
+        let idle = limits.workers.max(1).saturating_sub(self.running.len());
+        let in_use: u64 = self
+            .running
+            .keys()
+            .filter_map(|id| index.get(id.as_str()))
+            .fold(0u64, |sum, &i| sum.saturating_add(graph.tasks[i].inodes));
+        let free = limits
+            .inode_budget
+            .map(|budget| budget.saturating_sub(in_use));
+        let choice = dispatch(&ready, idle, free)?;
+        // The asking worker takes the highest priority of the chosen set; the
+        // rest of the set goes to the workers that ask next.
+        let first = by_priority(
+            &ready
+                .iter()
+                .copied()
+                .filter(|c| choice.start.contains(&c.task))
+                .collect::<Vec<_>>(),
+        )
+        .first()
+        .map(|c| c.task);
+        match first {
+            Some(task) => {
+                self.running.insert(
+                    graph.tasks[task].id.clone(),
+                    Held {
+                        worker: worker.to_string(),
+                        since: now.to_string(),
+                    },
+                );
+                Ok(Next::Start {
+                    task,
+                    method: choice.method,
+                    resumed: false,
+                })
+            }
+            None if !self.running.is_empty() => Ok(Next::Wait),
+            None => Ok(Next::Stuck {
+                blocked: left.iter().map(|&i| graph.tasks[i].id.clone()).collect(),
+            }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1054,5 +1308,127 @@ mod tests {
             static_makespan(&[2], &[vec![4, 4], vec![3]], &[10, 6, 6], 2, 1),
             2 + 4 + 3 + 22
         );
+    }
+
+    fn limits(workers: usize) -> Limits {
+        Limits {
+            workers,
+            inode_budget: None,
+        }
+    }
+
+    fn started(next: Next) -> usize {
+        match next {
+            Next::Start { task, .. } => task,
+            other => panic!("expected a task, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn workers_pull_until_the_graph_is_complete() {
+        let closures = [
+            closure("A/1", &["s/1", "A/1"]),
+            closure("B/1", &["s/1", "B/1"]),
+        ];
+        let graph = graph_of(&closures, &["s/1", "A/1", "B/1"], &[("A/1", 9), ("B/1", 3)]);
+        let mut state = RunState::default();
+        let first = started(state.next(&graph, limits(2), "w1", "t0").unwrap());
+        assert_eq!(graph.tasks[first].id, "M:s/1");
+        // The second worker has nothing: both lines wait for the module.
+        assert_eq!(
+            state.next(&graph, limits(2), "w2", "t0").unwrap(),
+            Next::Wait
+        );
+        // Asking again gives the first worker the task it holds.
+        assert!(matches!(
+            state.next(&graph, limits(2), "w1", "t0").unwrap(),
+            Next::Start { resumed: true, .. }
+        ));
+        state.report("M:s/1", "w1", true, Some(4)).unwrap();
+        let a = started(state.next(&graph, limits(2), "w1", "t1").unwrap());
+        let b = started(state.next(&graph, limits(2), "w2", "t1").unwrap());
+        assert_eq!(graph.tasks[a].id, "L1");
+        assert_eq!(graph.tasks[b].id, "L2");
+        state.report("L1", "w1", true, None).unwrap();
+        assert_eq!(
+            state.next(&graph, limits(2), "w1", "t2").unwrap(),
+            Next::Wait
+        );
+        state.report("L2", "w2", true, None).unwrap();
+        assert_eq!(
+            state.next(&graph, limits(2), "w2", "t3").unwrap(),
+            Next::Complete
+        );
+    }
+
+    #[test]
+    fn a_failure_stops_the_tasks_behind_it_and_no_others() {
+        let closures = [
+            closure("A/1", &["s/1", "A/1"]),
+            closure("B/1", &["s/1", "B/1"]),
+            closure("C/1", &["C/1"]),
+        ];
+        let graph = graph_of(&closures, &["s/1", "A/1", "B/1", "C/1"], &[("s/1", 50)]);
+        let mut state = RunState::default();
+        let s = started(state.next(&graph, limits(1), "w1", "t0").unwrap());
+        assert_eq!(graph.tasks[s].id, "M:s/1");
+        state.report("M:s/1", "w1", false, None).unwrap();
+        // C does not need the failed module and still builds.
+        let c = started(state.next(&graph, limits(1), "w1", "t1").unwrap());
+        assert_eq!(graph.tasks[c].id, "L3");
+        state.report("L3", "w1", true, None).unwrap();
+        assert_eq!(
+            state.next(&graph, limits(1), "w1", "t2").unwrap(),
+            Next::Stuck {
+                blocked: vec!["L1".to_string(), "L2".to_string()]
+            }
+        );
+    }
+
+    #[test]
+    fn a_report_for_a_task_the_worker_does_not_hold_is_refused() {
+        let closures = [closure("A/1", &["A/1"])];
+        let graph = graph_of(&closures, &["A/1"], &[]);
+        let mut state = RunState::default();
+        assert!(state.report("L1", "w1", true, None).is_err());
+        started(state.next(&graph, limits(1), "w1", "t0").unwrap());
+        assert!(state.report("L1", "w2", true, None).is_err());
+        assert!(state.report("L1", "w1", true, None).is_ok());
+        assert!(state.report("L1", "w1", true, None).is_err());
+    }
+
+    #[test]
+    fn no_more_tasks_are_held_than_there_are_workers() {
+        let closures = [
+            closure("A/1", &["A/1"]),
+            closure("B/1", &["B/1"]),
+            closure("C/1", &["C/1"]),
+        ];
+        let graph = graph_of(&closures, &["A/1", "B/1", "C/1"], &[]);
+        let mut state = RunState::default();
+        started(state.next(&graph, limits(2), "w1", "t0").unwrap());
+        started(state.next(&graph, limits(2), "w2", "t0").unwrap());
+        assert_eq!(
+            state.next(&graph, limits(2), "w3", "t0").unwrap(),
+            Next::Wait
+        );
+        // The inode budget holds a third task back the same way.
+        let mut tight = RunState::default();
+        let budget = Limits {
+            workers: 3,
+            inode_budget: Some(150),
+        };
+        started(tight.next(&graph, budget, "w1", "t0").unwrap());
+        assert_eq!(tight.next(&graph, budget, "w2", "t0").unwrap(), Next::Wait);
+    }
+
+    #[test]
+    fn worker_names_are_plain() {
+        assert!(is_worker_name("node-12.job_4242"));
+        assert!(!is_worker_name(""));
+        assert!(!is_worker_name("-x"));
+        assert!(!is_worker_name("a/b"));
+        assert!(!is_worker_name("a b"));
+        assert!(!is_worker_name(&"a".repeat(65)));
     }
 }
