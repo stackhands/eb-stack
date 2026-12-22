@@ -613,6 +613,7 @@ eb-stack stack order \
   [--out /tmp/build-order.txt] \
   [--oldest] \
   [--easystack-out /tmp/order.yml] \
+  [--build-list-out /tmp/order.list] \
   [--hashes-out /tmp/hashes.txt]
 
 eb-stack stack easystack \
@@ -869,7 +870,9 @@ the walk stopped at. ~--oldest~ takes the oldest
 admissible version of an unpinned requirement, and the default is the
 newest. ~--out~ is one easyconfig path per line (default
 ~build-order.txt~). ~--easystack-out~ writes that same sequence as an
-easystack. ~--hashes-out~ writes one line per module,
+easystack. ~--build-list-out~ writes it as a build list, one easyconfig
+file name per line with no directory, the form ~stack shard --build-list~
+reads; ~stack shard~ refuses the paths of ~--out~. ~--hashes-out~ writes one line per module,
 ~<sha256>  <module>~, a digest of the easyconfig and of the hashes of
 everything it needs. A module whose recipe could not be read is still
 listed, and the stdout line ~incomplete=~ counts those. Stdout ends

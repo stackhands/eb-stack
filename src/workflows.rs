@@ -117,6 +117,8 @@ pub struct StackOrderRequest {
     pub oldest: bool,
     /// Easystack to write in build order.
     pub easystack_out: Option<PathBuf>,
+    /// Build list to write: one easyconfig file name per line, in build order.
+    pub build_list_out: Option<PathBuf>,
     /// Input-hash file to write.
     pub hashes_out: Option<PathBuf>,
     /// Dependencies to drop the way EasyBuild's `--filter-deps` drops them.
@@ -224,6 +226,23 @@ pub fn stack_order(request: &StackOrderRequest) -> Result<StackOrderReport> {
             easystack::easystack_from_paths(&paths, &EasystackOptions::new()),
         )?;
         stdout.push_str(&format!("easystack={}\n", path.display()));
+    }
+
+    if let Some(path) = request.build_list_out.as_deref() {
+        // File names, not paths: a build list names each easyconfig the way
+        // the robot path finds it, and `stack shard` looks a line up by name.
+        let mut text = String::new();
+        for candidate in &order {
+            let recipe = Path::new(&candidate.easyconfig_path);
+            let name = recipe
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&candidate.easyconfig_path);
+            text.push_str(name);
+            text.push('\n');
+        }
+        std::fs::write(path, text)?;
+        stdout.push_str(&format!("build-list={}\n", path.display()));
     }
 
     let hashes = if let Some(path) = request.hashes_out.as_deref() {

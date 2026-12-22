@@ -4218,6 +4218,7 @@ fn stack_order_tool(arguments: &Value) -> Result<Value, String> {
         out: output_path(arguments, "out", crate::workflows::STACK_ORDER_OUT)?,
         oldest: optional_bool(arguments, "oldest"),
         easystack_out: optional_path(arguments, "easystack_out"),
+        build_list_out: None,
         hashes_out: optional_path(arguments, "hashes_out"),
         filter_deps: filter_dep_specs(arguments)?,
         installed: optional_paths(arguments, "installed")?,
