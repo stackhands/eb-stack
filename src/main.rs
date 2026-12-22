@@ -2070,6 +2070,10 @@ enum StackCommand {
         /// Also write the order as an easystack for `eb --easystack`.
         #[arg(long)]
         easystack_out: Option<PathBuf>,
+        /// Also write the order as a build list: one easyconfig file name
+        /// per line, the form `stack shard --build-list` reads.
+        #[arg(long)]
+        build_list_out: Option<PathBuf>,
         /// Write one input hash per module: a digest over the easyconfig's own
         /// bytes and the hashes of everything it needs. Two plans with the same
         /// hashes are the same plan, and a changed hash is a rebuild.
@@ -4500,6 +4504,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
             out,
             oldest,
             easystack_out,
+            build_list_out,
             hashes_out,
             filter_deps,
             installed,
@@ -4511,6 +4516,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     out,
                     oldest,
                     easystack_out,
+                    build_list_out,
                     hashes_out,
                     filter_deps,
                     installed,

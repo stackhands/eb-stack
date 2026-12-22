@@ -256,6 +256,7 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
             ("installed", R),
             ("out", W),
             ("easystack_out", W),
+            ("build_list_out", W),
             ("hashes_out", W),
         ],
     ),
@@ -1027,12 +1028,13 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_order",
-            "Order every pinned build a set of roots needs, and write the same order, easystack, and hash files as `stack order`. filter_deps drops dependencies the way --filter-deps does. installed is a module list or an Lmod tree; a module it names is left out of the order, and so are the dependencies that were installed with it.",
+            "Order every pinned build a set of roots needs, and write the same order, easystack, build-list, and hash files as `stack order`. filter_deps drops dependencies the way --filter-deps does. installed is a module list or an Lmod tree; a module it names is left out of the order, and so are the dependencies that were installed with it.",
             &[("easyconfigs", "array"), ("root", "array")],
             &[
                 ("out", "string"),
                 ("oldest", "boolean"),
                 ("easystack_out", "string"),
+                ("build_list_out", "string"),
                 ("hashes_out", "string"),
                 ("filter_deps", "array"),
                 ("installed", "array"),
@@ -4218,6 +4220,7 @@ fn stack_order_tool(arguments: &Value) -> Result<Value, String> {
         out: output_path(arguments, "out", crate::workflows::STACK_ORDER_OUT)?,
         oldest: optional_bool(arguments, "oldest"),
         easystack_out: optional_path(arguments, "easystack_out"),
+        build_list_out: optional_path(arguments, "build_list_out"),
         hashes_out: optional_path(arguments, "hashes_out"),
         filter_deps: filter_dep_specs(arguments)?,
         installed: optional_paths(arguments, "installed")?,
@@ -4241,6 +4244,7 @@ fn stack_order_tool(arguments: &Value) -> Result<Value, String> {
         "builds": report.builds,
         "multiple": multiple,
         "easystack": report.easystack,
+        "build_list": report.build_list,
         "hashes": hashes,
         "installed": report.installed_modules,
     }))

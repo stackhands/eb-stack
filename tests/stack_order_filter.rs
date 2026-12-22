@@ -241,3 +241,47 @@ fn installed_modules_are_leaves_and_filter_deps_still_drops_the_rest() {
         "{err}"
     );
 }
+
+#[test]
+fn build_list_out_writes_the_order_as_file_names() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let out = tmp.path().join("order.txt");
+    let list = tmp.path().join("order.list");
+    let status = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .args(["stack", "order", "--easyconfigs"])
+        .arg(easyconfigs())
+        .args(["--root", "GROMACS", "--out"])
+        .arg(&out)
+        .arg("--build-list-out")
+        .arg(&list)
+        .env_remove("EASYBUILD_FILTER_DEPS")
+        .output()
+        .expect("run stack order");
+    let stdout = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    assert!(
+        stdout.contains(&format!("build-list={}\n", list.display())),
+        "{stdout}"
+    );
+    let order = std::fs::read_to_string(&out).expect("order file");
+    let written = std::fs::read_to_string(&list).expect("build list");
+    let lines: Vec<&str> = written.lines().collect();
+    assert!(!lines.is_empty(), "the build list is empty");
+    assert!(
+        order.lines().any(|line| line.contains('/')),
+        "the order file should hold paths:\n{order}"
+    );
+    for line in &lines {
+        assert!(!line.contains('/'), "{line} carries a directory");
+        assert!(line.ends_with(".eb"), "{line} is not an easyconfig name");
+    }
+    assert_eq!(
+        lines,
+        names(&order),
+        "the build list is not the order by file name"
+    );
+}
