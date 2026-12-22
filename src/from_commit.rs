@@ -789,9 +789,14 @@ mod tests {
     #[test]
     fn a_directory_that_is_no_repository_is_refused_with_gits_reason() {
         let dir = tempfile::tempdir().unwrap();
-        let error = require_repo(dir.path(), "--easyconfigs-repo").unwrap_err().to_string();
+        let error = require_repo(dir.path(), "--easyconfigs-repo")
+            .unwrap_err()
+            .to_string();
         assert!(
-            error.starts_with(&format!("--easyconfigs-repo {} is not a git checkout: ", dir.path().display())),
+            error.starts_with(&format!(
+                "--easyconfigs-repo {} is not a git checkout: ",
+                dir.path().display()
+            )),
             "{error}"
         );
         assert!(error.contains("not a git repository"), "{error}");
