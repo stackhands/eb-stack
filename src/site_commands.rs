@@ -4464,6 +4464,50 @@ pub fn run_stack_shard_with_storage(
         crate::write_text(&args.out_dir.join(name), text)?;
     }
     crate::write_json_pretty(&args.out_dir.join("plan.json"), &document)?;
+    // The same list as a task graph, for workers that pull tasks one at a
+    // time (`stack next`) in place of fixed shards. A line planned without a
+    // closure is exclusive: nothing is known about what it shares.
+    let schedule_lines: Vec<crate::schedule::LineInput<'_>> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| crate::schedule::LineInput {
+            number: line.number,
+            text: &line.text,
+            closure: &closures[i],
+            exclusive: opaque[i].is_some(),
+            cpu: cpu_root_lines.contains(&i),
+        })
+        .collect();
+    let graph = crate::schedule::build_graph(
+        &schedule_lines,
+        &order,
+        &direct_deps,
+        &cpu_lift,
+        &weight,
+        &|modules| {
+            crate::inode_budget::shard_footprint(
+                modules,
+                1,
+                &budget.footprints,
+                budget.line_overhead,
+            )
+            .inodes
+        },
+        &prelude_line,
+    );
+    graph
+        .bottom_levels()
+        .map_err(|error| anyhow!("schedule.json: {error}"))?;
+    crate::write_json_pretty(
+        &args.out_dir.join(crate::schedule::SCHEDULE_FILE),
+        &json!({
+            "schema_version": 1,
+            "generated_at": stamp,
+            "plan_inputs_sha256": inputs_digest,
+            "inode_budget": budget.budget(),
+            "tasks": graph.tasks,
+        }),
+    )?;
     Ok(StackShardRun {
         shards: written_shards.len(),
         prelude: planned.prelude.len(),

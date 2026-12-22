@@ -26,6 +26,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::shard::LineClosure;
 
+/// The task graph `stack shard` writes beside `plan.json`.
+pub const SCHEDULE_FILE: &str = "schedule.json";
+/// Where a run of the graph stands, beside the graph.
+pub const STATE_FILE: &str = "schedule-state.json";
+/// The lock workers take to change the state.
+pub const LOCK_FILE: &str = "schedule-state.lock";
+/// Exit status of `stack next` when nothing can start yet.
+pub const WAIT_EXIT: i32 = 75;
+/// Exit status of `stack next` when every task built.
+pub const COMPLETE_EXIT: i32 = 76;
+/// Exit status of `stack next` when the tasks left wait on a failed task.
+pub const STUCK_EXIT: i32 = 77;
+
 /// What a task builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -61,6 +74,9 @@ pub struct Task {
     /// The task runs with no other task: its closure is unknown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exclusive: bool,
+    /// The task builds under the CPU prefix of an accelerator plan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cpu: bool,
 }
 
 /// The tasks of one build list, in an order that respects `needs`.
@@ -81,6 +97,8 @@ pub struct LineInput<'a> {
     pub closure: &'a LineClosure,
     /// The closure could not be computed, so nothing may run beside the line.
     pub exclusive: bool,
+    /// The line builds under the CPU prefix of an accelerator plan.
+    pub cpu: bool,
 }
 
 /// Why a graph or a choice cannot be made.
@@ -131,7 +149,9 @@ pub fn module_id(module: &str) -> String {
 ///
 /// `order` is a dependency order over the modules the closures name; a task's
 /// modules are written in it. `deps` gives each module's direct dependencies,
-/// which is how a shared module finds the tasks it waits for. `weight` is a module's build time, `inodes` the
+/// which is how a shared module finds the tasks it waits for. A module in
+/// `lifted` is a task of its own even when one line needs it, and is marked
+/// as built under the CPU prefix. `weight` is a module's build time, `inodes` the
 /// peak scratch inodes of a task that builds the given modules, and
 /// `module_line` the `eb` arguments that build a shared module by itself.
 ///
@@ -142,6 +162,7 @@ pub fn build_graph(
     lines: &[LineInput<'_>],
     order: &[String],
     deps: &BTreeMap<String, BTreeSet<String>>,
+    lifted: &BTreeSet<String>,
     weight: &dyn Fn(&str) -> u64,
     inodes: &dyn Fn(&[String]) -> u64,
     module_line: &dyn Fn(&str) -> String,
@@ -172,7 +193,9 @@ pub fn build_graph(
     }
     let shared: BTreeSet<&str> = needed_by
         .iter()
-        .filter(|(module, users)| users.len() > 1 && !root_owner.contains_key(*module))
+        .filter(|(module, users)| {
+            (users.len() > 1 || lifted.contains(**module)) && !root_owner.contains_key(*module)
+        })
         .map(|(module, _)| *module)
         .collect();
 
@@ -229,6 +252,7 @@ pub fn build_graph(
             modules,
             needs: needs.into_iter().collect(),
             exclusive: false,
+            cpu: lifted.contains(module),
         });
     }
 
@@ -281,6 +305,7 @@ pub fn build_graph(
             modules: own,
             needs: needs.into_iter().collect(),
             exclusive: line.exclusive,
+            cpu: line.cpu,
         });
     }
     TaskGraph { tasks }
@@ -984,12 +1009,14 @@ mod tests {
                 text: &texts[i],
                 closure: c,
                 exclusive: false,
+                cpu: false,
             })
             .collect();
         build_graph(
             &lines,
             &order,
             &deps,
+            &BTreeSet::new(),
             &|m| table.get(m).copied().unwrap_or(1),
             &|modules| 100 * modules.len() as u64,
             &|m| format!("{m}.eb"),
@@ -1078,12 +1105,14 @@ mod tests {
                 text: "A.eb --from-pr 1",
                 closure: &closures[0],
                 exclusive: true,
+                cpu: false,
             },
             LineInput {
                 number: 2,
                 text: "B.eb",
                 closure: &closures[1],
                 exclusive: false,
+                cpu: false,
             },
         ];
         let graph = build_graph(&lines, &order, &BTreeMap::new(), &|_| 5, &|_| 1, &|m| {
@@ -1129,6 +1158,7 @@ mod tests {
                     inodes: 0,
                     needs: vec!["L2".into()],
                     exclusive: false,
+                    cpu: false,
                 },
                 Task {
                     id: "L2".into(),
@@ -1141,6 +1171,7 @@ mod tests {
                     inodes: 0,
                     needs: vec!["L1".into()],
                     exclusive: false,
+                    cpu: false,
                 },
             ],
         };

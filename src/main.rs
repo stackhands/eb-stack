@@ -1740,6 +1740,57 @@ struct CapacityArgs {
 }
 
 #[derive(clap::Args, Debug)]
+struct ScheduleArgs {
+    /// Directory `stack shard` wrote: `plan.json` and `schedule.json`.
+    #[arg(long)]
+    plan_dir: PathBuf,
+    /// Workers that build at once.
+    #[arg(long)]
+    workers: usize,
+    /// Print the report as JSON, with every task's worker, start and end.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args, Debug)]
+struct NextArgs {
+    /// Directory `stack shard` wrote, holding `schedule.json`.
+    #[arg(long)]
+    plan_dir: PathBuf,
+    /// This worker's name: letters, digits, `.`, `_` and `-`.
+    #[arg(long)]
+    worker: String,
+    /// Workers that may hold a task at once.
+    #[arg(long)]
+    workers: usize,
+    /// The task this worker built since it last asked.
+    #[arg(long, conflicts_with = "failed")]
+    done: Option<String>,
+    /// Seconds the `--done` task took.
+    #[arg(long, requires = "done")]
+    seconds: Option<u64>,
+    /// The task this worker failed to build since it last asked.
+    #[arg(long)]
+    failed: Option<String>,
+    /// Report only and take no new task.
+    #[arg(long)]
+    stop: bool,
+    /// The lock taken on the state: `flock` or `posix`. Workers on several
+    /// nodes need the kind the shared filesystem carries between nodes.
+    #[arg(long, default_value = "flock")]
+    lock_kind: String,
+    /// Seconds to wait for the lock; 0 waits without limit.
+    #[arg(long, default_value_t = 60)]
+    lock_wait: u64,
+    /// RFC 3339 time written as the hand-out time. Absent is now.
+    #[arg(long)]
+    now: Option<String>,
+    /// Print the answer as one JSON line in place of the task line.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args, Debug)]
 struct ShardArgs {
     /// Jenkins build list of one node type: `Name-version-toolchain.eb
     /// [eb options]` per line, `#` comments skipped.
@@ -2327,6 +2378,37 @@ enum StackCommand {
         after_long_help = "Examples:\n  eb-stack stack footprints --ledger ledger/2025.jsonl --table site-footprints.tsv --out footprints.json"
     )]
     Footprints(Box<FootprintsArgs>),
+    /// Compare the fixed shards of a plan with workers that pull tasks.
+    ///
+    /// Reads `plan.json` and `schedule.json` from a `stack shard` output
+    /// directory. `static` is the time of the fixed plan in the plan's
+    /// weight unit: the CPU prerequisites and the prelude wave by wave, then
+    /// the shards, at most `max_concurrent_shards` at once. `pulled` is the
+    /// time when `--workers` workers take tasks from the graph as they come
+    /// free, under the plan's inode budget. `bound` is the time no schedule
+    /// on that many workers beats: the heaviest dependency chain, or the
+    /// whole weight shared evenly.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack stack schedule --plan-dir shards --workers 4\n  eb-stack stack schedule --plan-dir shards --workers 4 --json"
+    )]
+    Schedule(Box<ScheduleArgs>),
+    /// Hand one worker its next task from a plan's task graph.
+    ///
+    /// A worker calls this in a loop: the first call takes a task, each
+    /// later call reports the task it ended with `--done` or `--failed` and
+    /// takes the next. On a task, prints `<id><TAB><eb arguments>` and exits
+    /// 0. Exits 75 when nothing can start yet (ask again), 76 when every
+    /// task built, and 77 when the tasks left all wait on a failed task.
+    /// The task is the ready one with the heaviest chain of work behind it;
+    /// when the plan's inode budget cannot hold the heaviest ready tasks
+    /// together, a mixed-integer program picks the set that fits. The state
+    /// is `schedule-state.json` in the plan directory, changed under
+    /// `schedule-state.lock`. A worker that asks while it holds a task is
+    /// told the same task.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --done L12 --seconds 840\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --failed M:zlib/1.3.1 --stop"
+    )]
+    Next(Box<NextArgs>),
     /// Decide whether one build job fits under the scratch inode quota.
     ///
     /// Admits when the inodes the quota still allows, minus the reservations
@@ -4792,6 +4874,49 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 eprintln!("warning: {warning}");
             }
             println!("{}", run.summary());
+            Ok(())
+        }
+        StackCommand::Schedule(args) => {
+            let report = eb_stack::schedule_run::run_stack_schedule(&args.plan_dir, args.workers)?;
+            if args.json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                println!("{}", report.summary());
+            }
+            Ok(())
+        }
+        StackCommand::Next(args) => {
+            let report = match (&args.done, &args.failed) {
+                (Some(task), _) => Some(eb_stack::schedule_run::Report::Done {
+                    task: task.clone(),
+                    seconds: args.seconds,
+                }),
+                (None, Some(task)) => {
+                    Some(eb_stack::schedule_run::Report::Failed { task: task.clone() })
+                }
+                (None, None) => None,
+            };
+            let run =
+                eb_stack::schedule_run::run_stack_next(&eb_stack::schedule_run::NextRequest {
+                    plan_dir: args.plan_dir.clone(),
+                    worker: args.worker.clone(),
+                    workers: args.workers,
+                    report,
+                    stop: args.stop,
+                    lock_kind: eb_stack::inode_budget::LockKind::parse(&args.lock_kind)?,
+                    lock_wait_s: args.lock_wait,
+                    now: args.now.clone(),
+                })?;
+            if args.json {
+                println!("{}", serde_json::to_string(&run)?);
+            } else if let Some(line) = run.line() {
+                println!("{line}");
+            }
+            eprintln!("{}", run.summary());
+            let code = run.exit_code();
+            if code != 0 {
+                std::process::exit(code);
+            }
             Ok(())
         }
         StackCommand::Footprints(args) => {
