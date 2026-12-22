@@ -90,6 +90,13 @@ path = "src/main.rs"
 inherits = "release"
 lto = "thin"
 
+[features]
+default = ["solver-highs"]
+# HiGHS, built from source by `highs-sys` (CMake and a C++ compiler).
+solver-highs = ["good_lp/highs"]
+# A solver in Rust alone, for targets where HiGHS does not build.
+solver-microlp = ["good_lp/microlp"]
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
@@ -108,6 +115,8 @@ toml = "1.2"
 cyclonedx-bom = "0.9"
 uuid = { version = "1", default-features = false, features = ["v5"] }
 fs2 = "0.4"
+# The dispatch model of `stack schedule`. One solver feature is on.
+good_lp = { version = "1.16", default-features = false }
 sha2 = "0.11"
 ureq = "3"
 flate2 = "1"

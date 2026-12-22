@@ -98,6 +98,7 @@ pub mod sbom;
 pub mod sbom_det;
 pub mod select;
 pub mod shadow;
+pub mod schedule;
 pub mod shard;
 mod shard_sources;
 pub mod shard_trees;
