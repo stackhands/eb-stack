@@ -1,1 +1,0 @@
-`stack order --build-list-out FILE` writes the build order as a build list: one easyconfig file name per line, the form `stack shard --build-list` reads. The paths that `--out` writes are refused by `stack shard`, so the output of one command had to be edited before the other could read it.
