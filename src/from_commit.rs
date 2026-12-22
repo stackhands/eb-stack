@@ -370,7 +370,13 @@ fn require_repo(path: &Path, flag: &str) -> Result<()> {
     }
     let out = git(path, &["rev-parse", "--is-inside-work-tree"])?;
     if !out.status.success() || std::str::from_utf8(&out.stdout).unwrap_or("").trim() != "true" {
-        bail!("{flag} {} is not a git checkout", path.display());
+        // git's own words say why: a directory that is no repository, or a
+        // `git` on PATH that refuses the settings this crate passes.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        match stderr.lines().map(str::trim).find(|line| !line.is_empty()) {
+            Some(reason) => bail!("{flag} {} is not a git checkout: {reason}", path.display()),
+            None => bail!("{flag} {} is not a git checkout", path.display()),
+        }
     }
     Ok(())
 }
@@ -778,6 +784,17 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_directory_that_is_no_repository_is_refused_with_gits_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = require_repo(dir.path(), "--easyconfigs-repo").unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!("--easyconfigs-repo {} is not a git checkout: ", dir.path().display())),
+            "{error}"
+        );
+        assert!(error.contains("not a git repository"), "{error}");
     }
 
     #[test]
