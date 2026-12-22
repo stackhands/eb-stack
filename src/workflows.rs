@@ -117,6 +117,8 @@ pub struct StackOrderRequest {
     pub oldest: bool,
     /// Easystack to write in build order.
     pub easystack_out: Option<PathBuf>,
+    /// Build list to write: one easyconfig file name per line, in build order.
+    pub build_list_out: Option<PathBuf>,
     /// Input-hash file to write.
     pub hashes_out: Option<PathBuf>,
     /// Dependencies to drop the way EasyBuild's `--filter-deps` drops them.
@@ -149,6 +151,8 @@ pub struct StackOrderReport {
     pub multiple: Vec<(String, Vec<String>)>,
     /// Easystack path when one was written.
     pub easystack: Option<PathBuf>,
+    /// Build-list path when one was written.
+    pub build_list: Option<PathBuf>,
     /// Hash-file summary when one was written.
     pub hashes: Option<StackOrderHashes>,
     /// Installed modules the walk stopped at, when `--installed` was given.
@@ -226,6 +230,23 @@ pub fn stack_order(request: &StackOrderRequest) -> Result<StackOrderReport> {
         stdout.push_str(&format!("easystack={}\n", path.display()));
     }
 
+    if let Some(path) = request.build_list_out.as_deref() {
+        // File names, not paths: a build list names each easyconfig the way
+        // the robot path finds it, and `stack shard` looks a line up by name.
+        let mut text = String::new();
+        for candidate in &order {
+            let recipe = Path::new(&candidate.easyconfig_path);
+            let name = recipe
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&candidate.easyconfig_path);
+            text.push_str(name);
+            text.push('\n');
+        }
+        std::fs::write(path, text)?;
+        stdout.push_str(&format!("build-list={}\n", path.display()));
+    }
+
     let hashes = if let Some(path) = request.hashes_out.as_deref() {
         let (graph, _) =
             build_order::build_graph_against_installed(&candidates, &request.roots, choice, &stop)
@@ -273,6 +294,7 @@ pub fn stack_order(request: &StackOrderRequest) -> Result<StackOrderReport> {
         builds: order.len(),
         multiple,
         easystack: request.easystack_out.clone(),
+        build_list: request.build_list_out.clone(),
         hashes,
         installed_modules: installed_names.as_ref().map(|_| ordered.installed.len()),
     })
