@@ -37,14 +37,21 @@ fn section<'a>(manifest: &'a str, header: &str) -> &'a str {
     &rest[..end]
 }
 
-fn good_lp_features(edge: &str) -> String {
+fn good_lp_solver(edge: &str) -> Option<&str> {
     let line = edge
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("good_lp"))
-        .expect("good_lp edge");
-    let features = line.split("features = [").nth(1).expect("good_lp features");
-    features.to_string()
+        .find(|line| line.starts_with("good_lp"))?;
+    if !line.contains("default-features = false") {
+        return None;
+    }
+    let inside = line.split("features = [").nth(1)?.split(']').next()?;
+    let mut names = inside
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let name = names.next()?;
+    names.next().is_none().then_some(name)
 }
 
 fn lean_body<'a>(model: &'a str, name: &str) -> &'a str {
@@ -74,22 +81,29 @@ fn cargo_links_one_solver_per_target() {
         !manifest.contains("solver-highs") && !manifest.contains("solver-microlp"),
         "Cargo.toml still declares a solver feature"
     );
-    let other = good_lp_features(section(
+    let other = good_lp_solver(section(
         &manifest,
         "[target.'cfg(not(target_env = \"musl\"))'.dependencies]",
     ));
-    assert!(
-        other.contains("\"highs\"") && !other.contains("microlp"),
-        "{other}"
-    );
-    let musl = good_lp_features(section(
+    assert_eq!(other, Some("\"highs\""));
+    let musl = good_lp_solver(section(
         &manifest,
         "[target.'cfg(target_env = \"musl\")'.dependencies]",
     ));
-    assert!(
-        musl.contains("\"microlp\"") && !musl.contains("highs"),
-        "{musl}"
+    assert_eq!(musl, Some("\"microlp\""));
+}
+
+#[test]
+fn good_lp_edge_rejects_default_features() {
+    let dropped = "good_lp = { version = \"1.16\", features = [\"microlp\"] }";
+    assert_eq!(good_lp_solver(dropped), None);
+    let extra = concat!(
+        "good_lp = { version = \"1.16\", default-features = false, ",
+        "features = [\"microlp\", \"coin_cbc\"] }"
     );
+    assert_eq!(good_lp_solver(extra), None);
+    let kept = "good_lp = { version = \"1.16\", default-features = false, features = [\"highs\"] }";
+    assert_eq!(good_lp_solver(kept), Some("\"highs\""));
 }
 
 #[test]
