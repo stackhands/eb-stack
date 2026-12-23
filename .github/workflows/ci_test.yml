@@ -258,6 +258,7 @@ jobs:
             --test optimisation_criteria \
             --test parity_audit_script \
             --test pr_merge_order \
+            --test pr_merge_order_parity \
             --test pr_overlap \
             --test pr_overlap_arch \
             --test pr_overlap_easyconfigs \

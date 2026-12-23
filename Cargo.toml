@@ -121,7 +121,7 @@ rfc9162 = "=0.12.0"
 rfc9162-tiles = "=0.12.0"
 rfc9162-log = "=0.12.0"
 # Shard, wave and merge-order planning, shared with other schedulers.
-wavesched = "0.2"
+wavesched = "0.3"
 # Private directories for verifying copies of a ledger and staging anchors.
 tempfile = "3"
 
