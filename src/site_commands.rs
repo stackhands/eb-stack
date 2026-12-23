@@ -3817,8 +3817,29 @@ pub fn run_stack_shard_with_storage(
     // A prelude or CPU prerequisite line starts with a file name found in a
     // recipe tree or a fetched tree, not one a person wrote in the list. All
     // of them are checked here, before any list or sources file is written.
+    // A module that two or more lines need, or one lifted to the CPU prefix,
+    // is a task of its own in the schedule, so it has a line as well.
+    let mut needed_times: BTreeMap<&str, usize> = BTreeMap::new();
+    for closure in &closures {
+        for module in &closure.to_build {
+            *needed_times.entry(module.as_str()).or_default() += 1;
+        }
+    }
+    let task_modules: Vec<String> = needed_times
+        .iter()
+        .filter(|(module, times)| **times > 1 || cpu_lift.contains(**module))
+        .map(|(module, _)| (*module).to_string())
+        .collect();
     let mut prelude_lines: BTreeMap<String, String> = BTreeMap::new();
-    for module in planned.prelude.iter().chain(&planned.cpu_prerequisites) {
+    for module in planned
+        .prelude
+        .iter()
+        .chain(&planned.cpu_prerequisites)
+        .chain(&task_modules)
+    {
+        if prelude_lines.contains_key(module) {
+            continue;
+        }
         let no_options: &[String] = &[];
         let (found, options) = match origin.get(module.as_str()) {
             Some(o) => (o.path.as_str(), o.options.as_slice()),
