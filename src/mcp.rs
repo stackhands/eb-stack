@@ -344,7 +344,7 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
         "eb_stack_footprints",
         &[("ledger", R), ("table", R), ("out", W)],
     ),
-    ("eb_stack_schedule", &[("plan_dir", R)]),
+    ("eb_stack_schedule", &[("plan_dir", R), ("profiles", R)]),
     ("eb_stack_next", &[("plan_dir", W)]),
     ("eb_stack_fill", &[("plan_dir", W), ("profiles", R)]),
     (
@@ -1201,9 +1201,14 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_schedule",
-            "Compare the fixed shards of a plan with workers that pull tasks, as `stack schedule` does. Reads plan.json and schedule.json from plan_dir, the directory `stack shard` wrote. static_makespan is the time of the fixed plan in the plan's weight unit: the CPU prerequisites and the prelude wave by wave, then the shards, at most max_concurrent_shards at once. pulled_makespan is the time when workers workers take tasks from the graph as they come free, under the plan's inode budget. lower_bound is the time no schedule on that many workers beats. The result also carries tasks, module_tasks, inodes_peak, inode_budget, milp_choices, solver, and slots: every task with its worker, start and end. text is the line the command prints (tasks= modules= workers= static= pulled= bound= milp_choices= solver=, with inodes_peak= and inode_budget= when the plan has a budget), or the report as one JSON line with json. Writes nothing.",
+            "Compare the fixed shards of a plan with workers that pull tasks, as `stack schedule` does. Reads plan.json and schedule.json from plan_dir, the directory `stack shard` wrote. static_makespan is the time of the fixed plan in the plan's weight unit: the CPU prerequisites and the prelude wave by wave, then the shards, at most max_concurrent_shards at once. pulled_makespan is the time when workers workers take tasks from the graph as they come free, under the plan's inode budget. lower_bound is the time no schedule on that many workers beats. The result also carries tasks, module_tasks, inodes_peak, inode_budget, milp_choices, solver, and slots: every task with its worker, start and end. text is the line the command prints (tasks= modules= workers= static= pulled= bound= milp_choices= solver=, with inodes_peak= and inode_budget= when the plan has a budget), or the report as one JSON line with json. cores adds filled: the run in which every worker is a node of that many cores that `stack fill` answers, with makespan_s in seconds, busy_core_seconds given to builds, held_core_seconds the nodes were held for, built, widest and starts; text then ends with cores= filled_s= built= busy_core_s= held_core_s= widest=. mem_mb is the memory of each node in MiB and profiles the file of scaling profiles `stack fill` reads; both need cores. With the default profiles a one-core build takes its weight in seconds, so filled_s compares with pulled_makespan. Writes nothing.",
             &[("plan_dir", "string"), ("workers", "integer")],
-            &[("json", "boolean")],
+            &[
+                ("json", "boolean"),
+                ("cores", "integer"),
+                ("mem_mb", "integer"),
+                ("profiles", "string"),
+            ],
         ),
         tool_with_optional(
             "eb_stack_next",
@@ -4562,9 +4567,23 @@ fn stack_footprints_tool(arguments: &Value) -> Result<Value, String> {
 
 fn stack_schedule_tool(arguments: &Value) -> Result<Value, String> {
     let workers = optional_u64(arguments, "workers")?.ok_or("workers is required")?;
-    let report = crate::schedule_run::run_stack_schedule(
+    let mem_mb = optional_u64(arguments, "mem_mb")?;
+    let profiles = optional_path(arguments, "profiles");
+    let nodes = match optional_u64(arguments, "cores")? {
+        Some(cores) => Some(crate::schedule_run::ScheduleNodes {
+            cores: u32::try_from(cores).map_err(|error| format!("cores: {error}"))?,
+            mem_mb,
+            profiles,
+        }),
+        None if mem_mb.is_some() || profiles.is_some() => {
+            return Err("mem_mb and profiles need cores".to_string())
+        }
+        None => None,
+    };
+    let report = crate::schedule_run::run_stack_schedule_on(
         &required_path(arguments, "plan_dir")?,
         usize::try_from(workers).map_err(|error| format!("workers: {error}"))?,
+        nodes.as_ref(),
     )
     .map_err(workflow_error)?;
     let text = if optional_bool(arguments, "json") {

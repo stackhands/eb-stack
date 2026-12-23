@@ -107,8 +107,23 @@ pub struct ScheduleReport {
     pub milp_choices: usize,
     /// The solver this build links.
     pub solver: &'static str,
+    /// The run with every worker a node of `--cores` cores that
+    /// `stack fill` answers, when the request names a core count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filled: Option<crate::schedule_node::FillSimulation>,
     /// Every task with its worker, start and end.
     pub slots: Vec<crate::schedule::Slot>,
+}
+
+/// The node shape `stack schedule` fills when it is given a core count.
+#[derive(Debug, Clone, Default)]
+pub struct ScheduleNodes {
+    /// Cores of each node.
+    pub cores: u32,
+    /// Memory of each node in MiB.
+    pub mem_mb: Option<u64>,
+    /// File of scaling profiles; the default profile without it.
+    pub profiles: Option<PathBuf>,
 }
 
 impl ScheduleReport {
@@ -134,6 +149,17 @@ impl ScheduleReport {
             " milp_choices={} solver={}",
             self.milp_choices, self.solver
         ));
+        if let Some(filled) = &self.filled {
+            text.push_str(&format!(
+                " cores={} filled_s={} built={} busy_core_s={} held_core_s={} widest={}",
+                filled.cores,
+                filled.makespan_s,
+                filled.built,
+                filled.busy_core_seconds,
+                filled.held_core_seconds,
+                filled.widest
+            ));
+        }
         text
     }
 }
@@ -156,8 +182,21 @@ fn weights_of(value: &Value) -> Vec<Vec<u64>> {
 
 /// Compare the fixed plan of a directory with workers pulling from its graph.
 pub fn run_stack_schedule(plan_dir: &Path, workers: usize) -> Result<ScheduleReport> {
+    run_stack_schedule_on(plan_dir, workers, None)
+}
+
+/// [`run_stack_schedule`], and with `nodes` also the run in which every
+/// worker is a node of that shape that `stack fill` answers.
+pub fn run_stack_schedule_on(
+    plan_dir: &Path,
+    workers: usize,
+    nodes: Option<&ScheduleNodes>,
+) -> Result<ScheduleReport> {
     if workers == 0 {
         return Err(crate::cli_parse::usage("--workers is at least 1"));
+    }
+    if nodes.is_some_and(|shape| shape.cores == 0) {
+        return Err(crate::cli_parse::usage("--cores is at least 1"));
     }
     let (graph, inode_budget, _) = load_graph(plan_dir)?;
     let plan_path = plan_dir.join("plan.json");
@@ -182,6 +221,23 @@ pub fn run_stack_schedule(plan_dir: &Path, workers: usize) -> Result<ScheduleRep
     let fixed = static_makespan(&first, &prelude, &shards, workers, concurrent);
     let run = simulate(&graph, workers, inode_budget)
         .map_err(|error| anyhow!("{}: {error}", plan_dir.join(SCHEDULE_FILE).display()))?;
+    let filled = match nodes {
+        Some(shape) => {
+            let profiles = load_profiles(shape.profiles.as_deref())?;
+            let node = crate::schedule_node::Node {
+                cores: shape.cores,
+                mem_mb: shape.mem_mb,
+                seconds_left: None,
+                inode_budget,
+            };
+            Some(
+                crate::schedule_node::simulate_fill(&graph, &profiles, workers, node).map_err(
+                    |error| anyhow!("{}: {error}", plan_dir.join(SCHEDULE_FILE).display()),
+                )?,
+            )
+        }
+        None => None,
+    };
     Ok(ScheduleReport {
         tasks: graph.tasks.len(),
         module_tasks: graph
@@ -199,6 +255,7 @@ pub fn run_stack_schedule(plan_dir: &Path, workers: usize) -> Result<ScheduleRep
         inode_budget,
         milp_choices: run.milp_choices,
         solver: crate::schedule::solver_name(),
+        filled,
         slots: run.slots,
     })
 }
@@ -946,6 +1003,18 @@ mod tests {
         assert!(report
             .summary()
             .starts_with("tasks=4 modules=1 workers=2 static=70 pulled=60 bound=60"));
+        assert!(report.filled.is_none());
+        assert!(!report.summary().contains("filled_s="));
+        let nodes = ScheduleNodes {
+            cores: 8,
+            ..ScheduleNodes::default()
+        };
+        let wide = run_stack_schedule_on(&dir, 2, Some(&nodes)).unwrap();
+        let filled = wide.filled.as_ref().unwrap();
+        assert_eq!(filled.built, 4);
+        assert!(filled.makespan_s < wide.pulled_makespan, "{filled:?}");
+        assert!(wide.summary().contains(" cores=8 filled_s="));
+        assert!(run_stack_schedule_on(&dir, 2, Some(&ScheduleNodes::default())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

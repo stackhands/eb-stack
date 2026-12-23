@@ -300,7 +300,7 @@ element.
 | ~eb_stack_shard~ | ~build_list~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~pr_tree~ (after ~KEY=~), ~installed~, ~installed_modules_dir~, ~weights~, ~inode_footprints~, ~easyconfigs_repo~, ~storage_policy~ | ~commit_cache~, ~out_dir~ |
 | ~eb_stack_capacity~ | ~snapshot~ | - |
 | ~eb_stack_footprints~ | ~ledger~, ~table~ | ~out~ |
-| ~eb_stack_schedule~ | ~plan_dir~ | - |
+| ~eb_stack_schedule~ | ~plan_dir~, ~profiles~ | - |
 | ~eb_stack_next~ | - | ~plan_dir~ (~schedule-state.json~ and ~schedule-state.lock~ inside it) |
 | ~eb_stack_fill~ | ~profiles~ | ~plan_dir~ (~schedule-state.json~ and ~schedule-state.lock~ inside it) |
 | ~eb_stack_admit~ | ~quota_json~ | ~lock~, ~reservations~ |
