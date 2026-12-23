@@ -18,6 +18,7 @@ use crate::schedule::{
     is_worker_name, simulate, static_makespan, Limits, Next, RunState, Task, TaskGraph, LOCK_FILE,
     SCHEDULE_FILE, STATE_FILE,
 };
+use crate::schedule_node::{Fill, Node, Profiles};
 
 /// The largest `schedule.json` or state file read: a plan of this size is
 /// far past any build list, and a larger file is not a plan.
@@ -364,6 +365,8 @@ pub fn run_stack_next(args: &NextRequest) -> Result<NextRun> {
         .now
         .clone()
         .unwrap_or_else(|| chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    // A node that asked with a lease and was lost gives its tasks back.
+    state.expire(&now);
     let next = if args.stop {
         None
     } else {
@@ -410,6 +413,321 @@ pub fn run_stack_next(args: &NextRequest) -> Result<NextRun> {
         Some(Next::Wait) => run.status = "wait",
         Some(Next::Complete) => run.status = "complete",
         Some(Next::Stuck { blocked }) => {
+            run.status = "stuck";
+            run.blocked = blocked;
+        }
+    }
+    Ok(run)
+}
+
+/// One task a node ended, as `stack fill` is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    /// The task id.
+    pub task: String,
+    /// Whether it built.
+    pub built: bool,
+    /// Seconds the build took, when the node timed it.
+    pub seconds: Option<u64>,
+}
+
+/// One `stack fill` call.
+#[derive(Debug, Clone)]
+pub struct FillRequest {
+    /// Directory holding `schedule.json`.
+    pub plan_dir: PathBuf,
+    /// The asking node.
+    pub worker: String,
+    /// Cores of the node's allocation.
+    pub cores: u32,
+    /// Memory of the allocation in MiB.
+    pub mem_mb: Option<u64>,
+    /// Seconds the allocation has left.
+    pub seconds_left: Option<u64>,
+    /// File of scaling profiles. Absent is the default profile for all.
+    pub profiles: Option<PathBuf>,
+    /// What the node ended since it last asked.
+    pub ended: Vec<Ended>,
+    /// Report and renew only; take no new task.
+    pub stop: bool,
+    /// Seconds after `now` at which the node's tasks count as lost.
+    pub lease_s: Option<u64>,
+    /// The lock to take on the state.
+    pub lock_kind: LockKind,
+    /// Seconds to wait for the lock; 0 waits without limit.
+    pub lock_wait_s: u64,
+    /// RFC 3339 time of the call. Absent is now.
+    pub now: Option<String>,
+}
+
+/// One task of a `stack fill` answer.
+#[derive(Debug, Clone, Serialize)]
+pub struct FillTask {
+    /// The task id.
+    pub id: String,
+    /// Cores for the build.
+    pub cores: u32,
+    /// Memory in MiB set aside for it.
+    pub mem_mb: u64,
+    /// Expected seconds at that core count.
+    pub seconds: u64,
+    /// The `eb` arguments.
+    pub text: String,
+    /// The task builds under the CPU prefix of an accelerator plan.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cpu: bool,
+}
+
+/// The answer to one `stack fill` call.
+#[derive(Debug, Clone, Serialize)]
+pub struct FillRun {
+    /// `start`, `wait`, `complete`, `stuck` or `stopped`.
+    pub status: &'static str,
+    /// The tasks to start, on `start`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub start: Vec<FillTask>,
+    /// How the tasks were chosen, on `start`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<crate::schedule::Method>,
+    /// Tasks that cannot start, on `stuck`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<String>,
+    /// Tasks whose lease ended and that are handed out again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub expired: Vec<String>,
+    /// Tasks that built so far.
+    pub done: usize,
+    /// Tasks that failed so far.
+    pub failed: usize,
+    /// Tasks held by nodes after this call.
+    pub running: usize,
+    /// Tasks in the graph.
+    pub tasks: usize,
+}
+
+impl FillRun {
+    /// The process exit status for this answer.
+    #[must_use]
+    pub fn exit_code(&self) -> i32 {
+        match self.status {
+            "wait" => crate::schedule::WAIT_EXIT,
+            "complete" => crate::schedule::COMPLETE_EXIT,
+            "stuck" => crate::schedule::STUCK_EXIT,
+            _ => 0,
+        }
+    }
+
+    /// The lines for stdout: one per task to start, holding the task id, the
+    /// cores, the memory in MiB and the `eb` arguments, tab-separated.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        self.start
+            .iter()
+            .map(|t| format!("{}\t{}\t{}\t{}", t.id, t.cores, t.mem_mb, t.text))
+            .collect()
+    }
+
+    /// One line for stderr.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let mut text = format!(
+            "status={} start={} done={} failed={} running={} tasks={}",
+            self.status,
+            self.start.len(),
+            self.done,
+            self.failed,
+            self.running,
+            self.tasks
+        );
+        if !self.expired.is_empty() {
+            text.push_str(&format!(" expired={}", self.expired.join(",")));
+        }
+        if !self.blocked.is_empty() {
+            text.push_str(&format!(" blocked={}", self.blocked.join(",")));
+        }
+        text
+    }
+}
+
+/// Read the scaling profiles of `path`, or the defaults when there is none.
+fn load_profiles(path: Option<&Path>) -> Result<Profiles> {
+    let Some(path) = path else {
+        return Ok(Profiles::default());
+    };
+    let profiles: Profiles = serde_json::from_slice(&read_capped(path)?)
+        .with_context(|| format!("parse {}", path.display()))?;
+    if let Some(why) = profiles.problem() {
+        return Err(crate::cli_parse::usage(format!(
+            "{}: {why}",
+            path.display()
+        )));
+    }
+    Ok(profiles)
+}
+
+/// Answer one node: record what it ended, renew its lease, hand out the
+/// tasks that fill its free cores and memory, and write the state back, all
+/// under the plan directory's lock.
+pub fn run_stack_fill(args: &FillRequest) -> Result<FillRun> {
+    if !is_worker_name(&args.worker) {
+        return Err(crate::cli_parse::usage(
+            "--worker is 1 to 64 of letters, digits, '.', '_' and '-', starting with a letter or digit",
+        ));
+    }
+    if args.cores == 0 {
+        return Err(crate::cli_parse::usage("--cores is at least 1"));
+    }
+    let profiles = load_profiles(args.profiles.as_deref())?;
+    let now = args
+        .now
+        .clone()
+        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    let lease_until = match args.lease_s {
+        None => None,
+        Some(seconds) => {
+            let at = chrono::DateTime::parse_from_rfc3339(&now)
+                .map_err(|_| crate::cli_parse::usage("--now is an RFC 3339 time"))?;
+            let seconds = i64::try_from(seconds)
+                .ok()
+                .and_then(chrono::Duration::try_seconds)
+                .ok_or_else(|| crate::cli_parse::usage("--lease is too large"))?;
+            let until = at
+                .checked_add_signed(seconds)
+                .ok_or_else(|| crate::cli_parse::usage("--lease is too large"))?;
+            Some(
+                until
+                    .with_timezone(&chrono::Utc)
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            )
+        }
+    };
+    let (graph, inode_budget, graph_sha256) = load_graph(&args.plan_dir)?;
+    let lock_path = args.plan_dir.join(LOCK_FILE);
+    let lock = open_lock(&lock_path)?;
+    if !crate::inode_budget::wait_for_lock(&lock, args.lock_kind, args.lock_wait_s)? {
+        bail!(
+            "{} is held by another worker after {} s",
+            lock_path.display(),
+            args.lock_wait_s
+        );
+    }
+    let state_path = args.plan_dir.join(STATE_FILE);
+    let mut state = match std::fs::symlink_metadata(&state_path) {
+        Ok(_) => {
+            let state: RunState = serde_json::from_slice(&read_capped(&state_path)?)
+                .with_context(|| format!("parse {}", state_path.display()))?;
+            if state.schema_version != 1 {
+                bail!(
+                    "{} has schema_version {}, and this build reads 1",
+                    state_path.display(),
+                    state.schema_version
+                );
+            }
+            if state.graph_sha256 != graph_sha256 {
+                bail!(
+                    "{} belongs to another {}: the plan changed after the run began. Move the state file away to start the new plan",
+                    state_path.display(),
+                    SCHEDULE_FILE
+                );
+            }
+            state
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => RunState {
+            schema_version: 1,
+            graph_sha256,
+            ..RunState::default()
+        },
+        Err(error) => return Err(error).with_context(|| format!("{}", state_path.display())),
+    };
+    for ended in &args.ended {
+        let flag = if ended.built { "--done" } else { "--failed" };
+        if !graph.tasks.iter().any(|t| t.id == ended.task) {
+            bail!("{flag}: task {} is not in the plan", ended.task);
+        }
+        let open = !state.running.contains_key(&ended.task)
+            && !state.done.contains_key(&ended.task)
+            && !state.failed.contains_key(&ended.task);
+        if open && ended.built {
+            // The node's lease ended while it built. The module is installed,
+            // so the task counts as done and is not handed out again.
+            state.done.insert(
+                ended.task.clone(),
+                crate::schedule::Ended {
+                    worker: args.worker.clone(),
+                    seconds: ended.seconds,
+                },
+            );
+            continue;
+        }
+        if open {
+            continue;
+        }
+        state
+            .report(&ended.task, &args.worker, ended.built, ended.seconds)
+            .map_err(|why| anyhow!("{flag}: {why}"))?;
+    }
+    let expired = state.expire(&now);
+    if let Some(until) = &lease_until {
+        state.renew(&args.worker, until);
+    }
+    let fill = if args.stop {
+        None
+    } else {
+        Some(
+            state
+                .fill(
+                    &graph,
+                    &profiles,
+                    Node {
+                        cores: args.cores,
+                        mem_mb: args.mem_mb,
+                        seconds_left: args.seconds_left,
+                        inode_budget,
+                    },
+                    &args.worker,
+                    &now,
+                    lease_until.as_deref(),
+                )
+                .map_err(|error| anyhow!("{error}"))?,
+        )
+    };
+    let text = serde_json::to_string_pretty(&state)? + "\n";
+    crate::ledger::replace_file(&state_path, text.as_bytes())
+        .with_context(|| format!("write {}", state_path.display()))?;
+    let mut run = FillRun {
+        status: "stopped",
+        start: Vec::new(),
+        method: None,
+        blocked: Vec::new(),
+        expired,
+        done: state.done.len(),
+        failed: state.failed.len(),
+        running: state.running.len(),
+        tasks: graph.tasks.len(),
+    };
+    match fill {
+        None => {}
+        Some(Fill::Start { placements, method }) => {
+            run.status = "start";
+            run.method = Some(method);
+            run.start = placements
+                .iter()
+                .map(|p| {
+                    let task = &graph.tasks[p.task];
+                    FillTask {
+                        id: p.id.clone(),
+                        cores: p.cores,
+                        mem_mb: p.mem_mb,
+                        seconds: p.seconds,
+                        text: task.text.clone(),
+                        cpu: task.cpu,
+                    }
+                })
+                .collect();
+        }
+        Some(Fill::Wait) => run.status = "wait",
+        Some(Fill::Complete) => run.status = "complete",
+        Some(Fill::Stuck { blocked }) => {
             run.status = "stuck";
             run.blocked = blocked;
         }

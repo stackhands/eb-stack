@@ -3,8 +3,9 @@
 
 What it does: ~stack shard~ writes ~schedule.json~ beside ~plan.json~,
 the same build list as a graph of tasks. ~stack schedule~ compares the
-fixed shards with workers that take tasks from that graph, and
-~stack next~ hands one worker its next task.
+fixed shards with workers that take tasks from that graph,
+~stack next~ hands one worker its next task, and ~stack fill~ hands one
+node several tasks, each with a core count.
 
 Why you'd use it: a fixed plan decides the split once. Every shard waits
 for the prelude, and a lane that ends early cannot take a line from a
@@ -155,4 +156,169 @@ unbuilt for that run. A changed ~schedule.json~ is another plan:
 ~stack next~ refuses the state file of the earlier one, and moving that
 file away starts the changed plan from its first task.
 
-~eb_stack_schedule~ and ~eb_stack_next~ are the same commands over MCP.
+* Fill a node
+
+~stack next~ suits a worker that builds one task at a time. A node with
+many cores runs several builds at once, and each build needs its own
+core count. 64 cores on one package leave most of them idle through the
+configure and install steps. 64 one-core builds take long on the
+package that the rest of the plan waits for. ~stack fill~ answers one
+node agent per node. The agent states the cores, the memory and the
+time its allocation has, and gets the tasks to start with a core count
+for each. Workers with ~stack next~ and nodes with ~stack fill~ share
+one state file, so pick one of the two for a node name.
+
+A scaling profile says how a build changes with its width. Without
+~--profiles~ every task uses the default profile. A file names the
+software that differs:
+
+#+begin_src json
+{
+  "reference_cores": 8,
+  "seconds_per_weight": 1.0,
+  "default": {
+    "parallel_fraction": 0.8,
+    "min_cores": 1,
+    "mem_base_mb": 2048,
+    "mem_per_core_mb": 1024
+  },
+  "software": {
+    "LLVM": {
+      "parallel_fraction": 0.95,
+      "min_cores": 8,
+      "mem_base_mb": 4096,
+      "mem_per_core_mb": 2048
+    },
+    "R": {
+      "parallel_fraction": 0.5,
+      "max_cores": 8
+    }
+  }
+}
+#+end_src
+
+~reference_cores~ is the core count the plan's weights were measured
+at, and ~seconds_per_weight~ turns a weight into seconds.
+~parallel_fraction~ is the share of the one-core build time that more
+cores shorten. ~max_cores~ is the count past which the build gets no
+faster. The memory of a build is ~mem_base_mb~ plus ~mem_per_core_mb~
+for each core. A key of ~software~ is the part of a module name before
+the first ~/~. The numbers above and the built-in defaults are
+placeholders. Measure your own builds: time a package at two or three
+core counts, read its peak memory from the scheduler's accounting, and
+write what you find.
+
+A first call on a 64-core node asks for work:
+
+#+begin_src bash
+eb-stack stack fill --plan-dir shards --worker node1 \
+  --cores 64 --mem-mb 240000 --seconds-left 14000 --lease 600
+#+end_src
+
+Each line on stdout is one task to start: the task id, the cores, the
+memory in MiB and the ~eb~ arguments, with a tab between them. The
+output has this shape; the tasks and the counts depend on the plan and
+the profiles:
+
+#+begin_example
+L12	32	34816	GROMACS-2026.1-foss-2026.1.eb
+L3	16	18432	HDF5-1.14.6-gompi-2026.1.eb
+L7	16	18432	Boost-1.90.0-GCC-15.2.0.eb
+#+end_example
+
+Stderr carries the status line:
+
+#+begin_example
+status=start start=3 done=0 failed=0 running=3 tasks=41
+#+end_example
+
+With many tasks ready the cores go to many narrow builds. With few
+ready the builds get wider, and the task with the longest chain of work
+behind it is widened first.
+
+| Status | Meaning | The node agent |
+|-
+| 0 | Tasks are on stdout | starts each one with its core count |
+| 75 | Nothing more fits now | keeps its builds running and asks again |
+| 76 | Every task built | exits 0 |
+| 77 | No task runs on any node and no task left can start here | exits 1 |
+
+The agent below polls every 30 seconds. Each pass collects the builds
+that ended, reports them with ~--done ID=SECONDS~ or ~--failed ID~, and
+starts the tasks the call returns. The ~eb~ line is a stand-in: put the
+site's own launcher there, and give the build the core count from the
+task line.
+
+#+begin_src bash
+#!/usr/bin/env bash
+plan=shards
+node="$(hostname -s)"
+cores=64
+mem_mb=240000
+lease=600
+declare -A pid_of start_of
+report=()
+
+while true; do
+  # Collect the builds that ended since the last pass.
+  for id in "${!pid_of[@]}"; do
+    if ! kill -0 "${pid_of[$id]}" 2>/dev/null; then
+      if wait "${pid_of[$id]}"; then
+        report+=(--done "$id=$((SECONDS - start_of[$id]))")
+      else
+        report+=(--failed "$id")
+      fi
+      unset 'pid_of[$id]' 'start_of[$id]'
+    fi
+  done
+
+  lines=$(eb-stack stack fill --plan-dir "$plan" --worker "$node" \
+    --cores "$cores" --mem-mb "$mem_mb" --lease "$lease" "${report[@]}")
+  status=$?
+  case "$status" in
+    0 | 75) report=() ;;
+    76) exit 0 ;;
+    77) exit 1 ;;
+    *) exit "$status" ;;
+  esac
+
+  while IFS=$'\t' read -r id n mem arguments; do
+    [ -n "$id" ] || continue
+    # SITE LAUNCHER: replace this line. The arguments are a build-list
+    # line and split on spaces; n is the core count of this build.
+    eb --parallel="$n" $arguments &
+    pid_of[$id]=$!
+    start_of[$id]=$SECONDS
+  done <<< "$lines"
+
+  sleep 30
+done
+#+end_src
+
+Start one agent per node, each with its own ~--worker~ name. Pass
+~--seconds-left~ with the time the allocation still has, so that a task
+expected to outlast the allocation is not started. A plan made with
+~--lift-cpu-prerequisites~ has tasks that build under the CPU prefix;
+~--json~ marks them with ~cpu~, and the agent reads ~start~ from the
+JSON line in place of the task lines. An agent whose allocation is
+about to end reports its last tasks and takes no others with ~--stop~.
+
+~--lease 600~ says that the node's tasks count as lost when the node
+has not called for 600 seconds. Every call renews the lease of every
+task the node holds, so an agent that polls every 30 seconds keeps its
+tasks. When a node dies or its job is cancelled, its calls stop. The
+first call from any node after the lease ends takes the lost tasks out
+of the running set, names them after ~expired=~ on stderr, and hands
+them out again as ready tasks. Without ~--lease~ a task stays with its
+node until that node reports it. Choose a lease several times the poll
+interval, so that a slow lock or a busy file system does not cost a
+healthy node its tasks.
+
+A node that comes back after its lease ended may still finish a build.
+Its ~--done~ for a task that no node holds is recorded as done, since
+the module is installed. Its ~--failed~ for such a task is dropped and
+the task stays ready. When another node holds the task by then, the
+report is status 1 and the agent stops.
+
+~eb_stack_schedule~, ~eb_stack_next~ and ~eb_stack_fill~ are the same
+commands over MCP.

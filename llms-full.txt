@@ -6669,8 +6669,9 @@ same files.
 
 What it does: `stack shard` writes `schedule.json` beside `plan.json`,
 the same build list as a graph of tasks. `stack schedule` compares the
-fixed shards with workers that take tasks from that graph, and
-`stack next` hands one worker its next task.
+fixed shards with workers that take tasks from that graph,
+`stack next` hands one worker its next task, and `stack fill` hands one
+node several tasks, each with a core count.
 
 Why you'd use it: a fixed plan decides the split once. Every shard waits
 for the prelude, and a lane that ends early cannot take a line from a
@@ -6821,7 +6822,172 @@ unbuilt for that run. A changed `schedule.json` is another plan:
 `stack next` refuses the state file of the earlier one, and moving that
 file away starts the changed plan from its first task.
 
-`eb_stack_schedule` and `eb_stack_next` are the same commands over MCP.
+# Fill a node
+
+`stack next` suits a worker that builds one task at a time. A node with
+many cores runs several builds at once, and each build needs its own
+core count. 64 cores on one package leave most of them idle through the
+configure and install steps. 64 one-core builds take long on the
+package that the rest of the plan waits for. `stack fill` answers one
+node agent per node. The agent states the cores, the memory and the
+time its allocation has, and gets the tasks to start with a core count
+for each. Workers with `stack next` and nodes with `stack fill` share
+one state file, so pick one of the two for a node name.
+
+A scaling profile says how a build changes with its width. Without
+`--profiles` every task uses the default profile. A file names the
+software that differs:
+
+```json
+{
+  "reference_cores": 8,
+  "seconds_per_weight": 1.0,
+  "default": {
+    "parallel_fraction": 0.8,
+    "min_cores": 1,
+    "mem_base_mb": 2048,
+    "mem_per_core_mb": 1024
+  },
+  "software": {
+    "LLVM": {
+      "parallel_fraction": 0.95,
+      "min_cores": 8,
+      "mem_base_mb": 4096,
+      "mem_per_core_mb": 2048
+    },
+    "R": {
+      "parallel_fraction": 0.5,
+      "max_cores": 8
+    }
+  }
+}
+```
+
+`reference_cores` is the core count the plan's weights were measured
+at, and `seconds_per_weight` turns a weight into seconds.
+`parallel_fraction` is the share of the one-core build time that more
+cores shorten. `max_cores` is the count past which the build gets no
+faster. The memory of a build is `mem_base_mb` plus `mem_per_core_mb`
+for each core. A key of `software` is the part of a module name before
+the first `/`. The numbers above and the built-in defaults are
+placeholders. Measure your own builds: time a package at two or three
+core counts, read its peak memory from the scheduler's accounting, and
+write what you find.
+
+A first call on a 64-core node asks for work:
+
+```bash
+eb-stack stack fill --plan-dir shards --worker node1 \
+  --cores 64 --mem-mb 240000 --seconds-left 14000 --lease 600
+```
+
+Each line on stdout is one task to start: the task id, the cores, the
+memory in MiB and the `eb` arguments, with a tab between them. The
+output has this shape; the tasks and the counts depend on the plan and
+the profiles:
+
+```
+L12	32	34816	GROMACS-2026.1-foss-2026.1.eb
+L3	16	18432	HDF5-1.14.6-gompi-2026.1.eb
+L7	16	18432	Boost-1.90.0-GCC-15.2.0.eb
+```
+
+Stderr carries the status line:
+
+```
+status=start start=3 done=0 failed=0 running=3 tasks=41
+```
+
+With many tasks ready the cores go to many narrow builds. With few
+ready the builds get wider, and the task with the longest chain of work
+behind it is widened first.
+
+| Status | Meaning | The node agent |
+| --- | --- | --- |
+| 0 | Tasks are on stdout | starts each one with its core count |
+| 75 | Nothing more fits now | keeps its builds running and asks again |
+| 76 | Every task built | exits 0 |
+| 77 | No task runs on any node and no task left can start here | exits 1 |
+
+The agent below polls every 30 seconds. Each pass collects the builds
+that ended, reports them with `--done ID=SECONDS` or `--failed ID`, and
+starts the tasks the call returns. The `eb` line is a stand-in: put the
+site's own launcher there, and give the build the core count from the
+task line.
+
+```bash
+#!/usr/bin/env bash
+plan=shards
+node="$(hostname -s)"
+cores=64
+mem_mb=240000
+lease=600
+declare -A pid_of start_of
+report=()
+
+while true; do
+  # Collect the builds that ended since the last pass.
+  for id in "${!pid_of[@]}"; do
+    if ! kill -0 "${pid_of[$id]}" 2>/dev/null; then
+      if wait "${pid_of[$id]}"; then
+        report+=(--done "$id=$((SECONDS - start_of[$id]))")
+      else
+        report+=(--failed "$id")
+      fi
+      unset 'pid_of[$id]' 'start_of[$id]'
+    fi
+  done
+
+  lines=$(eb-stack stack fill --plan-dir "$plan" --worker "$node" \
+    --cores "$cores" --mem-mb "$mem_mb" --lease "$lease" "${report[@]}")
+  status=$?
+  case "$status" in
+    0 | 75) report=() ;;
+    76) exit 0 ;;
+    77) exit 1 ;;
+    *) exit "$status" ;;
+  esac
+
+  while IFS=$'\t' read -r id n mem arguments; do
+    [ -n "$id" ] || continue
+    # SITE LAUNCHER: replace this line. The arguments are a build-list
+    # line and split on spaces; n is the core count of this build.
+    eb --parallel="$n" $arguments &
+    pid_of[$id]=$!
+    start_of[$id]=$SECONDS
+  done <<< "$lines"
+
+  sleep 30
+done
+```
+
+Start one agent per node, each with its own `--worker` name. Pass
+`--seconds-left` with the time the allocation still has, so that a task
+expected to outlast the allocation is not started. A plan made with
+`--lift-cpu-prerequisites` has tasks that build under the CPU prefix;
+`--json` marks them with `cpu`, and the agent reads `start` from the
+JSON line in place of the task lines. An agent whose allocation is
+about to end reports its last tasks and takes no others with `--stop`.
+
+`--lease 600` says that the node's tasks count as lost when the node
+has not called for 600 seconds. Every call renews the lease of every
+task the node holds, so an agent that polls every 30 seconds keeps its
+tasks. When a node dies or its job is cancelled, its calls stop. The
+first call from any node after the lease ends takes the lost tasks out
+of the running set, names them after `expired=` on stderr, and hands
+them out again as ready tasks. Without `--lease` a task stays with its
+node until that node reports it. Choose a lease several times the poll
+interval, so that a slow lock or a busy file system does not cost a
+healthy node its tasks.
+
+A node that comes back after its lease ended may still finish a build.
+Its `--done` for a task that no node holds is recorded as done, since
+the module is installed. Its `--failed` for such a task is dropped and
+the task stays ready. When another node holds the task by then, the
+report is status 1 and the agent stops.
+
+`eb_stack_schedule`, `eb_stack_next` and `eb_stack_fill` are the same
+commands over MCP.
 
 # Plan software-layer pull requests that do not overlap
 
@@ -9799,7 +9965,7 @@ table. `reverse=0` again, for the same reason as the CMakeMake run.
 
 # The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 74 tools. `tools/list` prints
+The Model Context Protocol (MCP) catalog has 75 tools. `tools/list` prints
 their names:
 
 ```bash
@@ -9846,6 +10012,7 @@ eb_stack_shard
 eb_stack_footprints
 eb_stack_schedule
 eb_stack_next
+eb_stack_fill
 eb_stack_admit
 eb_stack_arch
 eb_stack_files
@@ -9885,7 +10052,7 @@ eb_ledger_ingest_closure
 eb_ledger_move
 ```
 
-That is 74 tools.
+That is 75 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 `eb_stack_sbom` reads the Cbc lock. The server writes only inside its
@@ -10049,9 +10216,9 @@ reachability, toolchain family, and the claim ladder are defined in
 | 2 | The command line was rejected before that work: a missing or unknown flag (clap), or a flag value or combination the command does not accept |
 | 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, the quota or scheduler observation failed, or `--lock` stayed held for `--lock-timeout-s` seconds |
 | 75 | `ledger backfill` or `ledger anchor`: an append or a signature did not finish, so a record may or may not be in the log. Run the same command again |
-| 75 | `stack next`: no task can start yet, and other workers hold tasks. Ask again. |
-| 76 | `stack next`: every task of the plan built. |
-| 77 | `stack next`: no task runs, and the tasks left all wait for a failed task. |
+| 75 | `stack next` and `stack fill`: no task can start yet, and other workers hold tasks. Ask again. |
+| 76 | `stack next` and `stack fill`: every task of the plan built. |
+| 77 | `stack next` and `stack fill`: no task runs, and the tasks left cannot start. For `stack next` they all wait for a failed task. |
 
 A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `recipe review` is status 0 unless `--strict` is set and a difference is gratuitous, which is status 1; neither `--easyconfigs-repo` nor `--easyconfigs` is status 2. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish. `stack next` is status 0 when it prints a task, 75 when no task can start yet, 76 when every task built, and 77 when the tasks left all wait for a failed task.
 
@@ -10084,6 +10251,7 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `stack footprints` | Write the peak build-tree inode count per software name from ledger records, a static table, and a class table |
 | `stack schedule` | Compare the fixed shards of a plan with workers that pull tasks from its task graph |
 | `stack next` | Hand one worker its next task from a plan's task graph, and record the task it ended |
+| `stack fill` | Fill one node with tasks from a plan's task graph, each at a core count, and record the tasks it ended |
 | `stack admit` | Admit one build job under the scratch inode quota, counting the reservations of the jobs still running |
 | `stack easystack` | Write a lock as the YAML `eb --easystack` reads |
 | `stack sections` | Regroup a Jenkins build list under a previous list's headers |
@@ -11439,6 +11607,165 @@ the form above and `--workers 0` are status 2.
 `eb_stack_next` is the same command over MCP. A tool call has no exit
 status, so `wait`, `complete` and `stuck` are results with `status` and
 `exit_code`, not tool errors. A worker loop is in
+[Run a shard plan with workers that pull tasks](https://eb-stack.rgoswami.me/../howto/stack-schedule.html.md).
+
+## `stack fill`
+
+```bash
+eb-stack stack fill \
+  --plan-dir SHARDS --worker NAME --cores 64 \
+  [--mem-mb 240000] [--seconds-left 14000] [--profiles profiles.json] \
+  [--done ID[=SECONDS]]... [--failed ID]... [--stop] [--lease 600] \
+  [--lock-kind flock|posix] [--lock-wait 60] \
+  [--now 2026-11-03T00:00:00Z] [--json]
+```
+
+`stack next` hands a worker one task and says nothing about its width.
+`stack fill` answers a node that states what its allocation has, and
+returns several tasks, each with a core count. A node agent calls it in
+a loop. Each call reports the tasks that ended since the last one and
+takes the tasks that fit what is free.
+
+| Flag | Meaning |
+| --- | --- |
+| `--plan-dir` | The directory `stack shard` wrote, holding `schedule.json` |
+| `--worker` | This node's name: 1 to 64 of letters, digits, `.`, `_` and `-`, starting with a letter or digit |
+| `--cores` | Cores of the node's allocation, at least 1 |
+| `--mem-mb` | Memory of the allocation in MiB. Absent is no memory limit |
+| `--seconds-left` | Seconds the allocation has left. A task expected to take longer is not started. Absent is no time limit |
+| `--profiles` | JSON file of scaling profiles. Absent, every task uses the default profile |
+| `--done` | A task this node built since it last asked, as `ID` or `ID=SECONDS` with the time the build took. Repeatable |
+| `--failed` | A task this node failed to build since it last asked. Repeatable |
+| `--stop` | Record the reports, renew the lease and take no task |
+| `--lease` | Seconds from the call after which this node's tasks count as lost and are handed out again. Each call renews it. Absent is never |
+| `--lock-kind` | `flock` (default) or `posix`, as for `stack next` |
+| `--lock-wait` | Seconds to wait for the lock (60; 0 waits without limit) |
+| `--now` | RFC 3339 time of the call. Absent, the clock is read |
+| `--json` | Print the answer as one JSON line in place of the task lines |
+
+A `--done` value splits at its last `=` when a whole number follows;
+any other value is a task id as it stands.
+
+| Status | Answer | Stdout |
+| --- | --- | --- |
+| 0 | `start`: start these tasks. With `--stop`, `stopped`: the reports are recorded | one line per task; nothing with `--stop` |
+| 75 | `wait`: nothing more fits this node now. Ask again | nothing |
+| 76 | `complete`: every task built | nothing |
+| 77 | `stuck`: no task runs on any node and no task left can start on this one | nothing |
+
+A task line has four fields with one tab between them: the task id, the
+cores, the memory in MiB, and the `eb` arguments as a build-list line.
+The node starts each build with that many cores. Stderr carries
+`status=<answer> start=<s> done=<d> failed=<f> running=<r> tasks=<n>`,
+followed by `expired=<id>,<id>...` when leases ended and
+`blocked=<id>,<id>...` when `stuck` names the tasks that cannot start.
+
+`--json` prints the answer as one JSON line. The exit status is the
+same with `--json`.
+
+| Field | Value |
+| --- | --- |
+| `status` | `start`, `wait`, `complete`, `stuck` or `stopped` |
+| `start` | The tasks to start, on `start`, highest priority first |
+| `method` | How the tasks were chosen, on `start`: `milp`, or `priority` for a task that runs alone |
+| `blocked` | Ids of the tasks that cannot start, on `stuck` |
+| `expired` | Ids of the tasks whose lease ended and that are handed out again |
+| `done` | Tasks that built so far |
+| `failed` | Tasks that failed so far |
+| `running` | Tasks held by nodes after this call |
+| `tasks` | Tasks in the graph |
+
+`start`, `method`, `blocked` and `expired` are left out when empty. Each
+entry of `start` has these fields:
+
+| Field | Value |
+| --- | --- |
+| `id` | The task id |
+| `cores` | Cores for the build |
+| `mem_mb` | Memory in MiB set aside for it |
+| `seconds` | Expected seconds at that core count |
+| `text` | The `eb` arguments |
+| `cpu` | `true` when the task builds under the CPU prefix of an accelerator plan; left out otherwise |
+
+A task is ready when every task in its `needs` is done. The tasks the
+node already holds keep their cores and memory, and the call fills what
+is left. A task the node took with `stack next` has no core count and
+counts as the whole node. Each ready task is offered at several core
+counts: the powers of two from the profile's `min_cores` up, and the
+largest count the free cores and `max_cores` allow. The profile gives
+the build time and the peak memory at each count. An offer that needs
+more than the free memory, more than `--seconds-left` or more than the
+free inodes of the plan's budget is dropped. A mixed-integer program
+then picks at most one count per task so that the free cores, the free
+memory and the free inodes hold and the summed value is largest.
+
+The value of a task at a core count is its speed-up over
+`reference_cores`, times a factor from 1 to 2 that grows with the
+task's priority, the heaviest chain of work behind it. The speed-up
+follows Amdahl's law, so each further core adds less. Many ready tasks
+get narrow builds, few get wide ones, and a task on the longest chain
+is widened before a leaf without keeping the leaf from starting. One
+call offers the 64 ready tasks with the highest priority; the rest wait
+for the next call.
+
+An `exclusive` task starts when no other task runs, and takes the node:
+all its cores, or `max_cores` when the profile sets one. When it does
+not fit the node's memory, time or inodes, the answer is `stuck` with
+that task in `blocked`.
+
+`--profiles` names a JSON object. Every field has a default, and an
+unknown field is an error.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `reference_cores` | 1 | The core count a task's weight was measured at |
+| `seconds_per_weight` | 1.0 | Seconds one unit of weight stands for |
+| `default` | the profile defaults | The profile of software with no entry in `software` |
+| `software` | empty | Profiles by software name, the part of a module name before the first `/` |
+
+A profile has these fields:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `parallel_fraction` | 0.8 | The share of the build time at one core that more cores shorten, from 0 to 1 |
+| `min_cores` | 1 | The fewest cores the build is given |
+| `max_cores` | 0 | Cores past this count do not shorten the build. 0 is no such count |
+| `mem_base_mb` | 2048 | Memory in MiB the build needs whatever its width |
+| `mem_per_core_mb` | 1024 | Memory in MiB each core adds |
+
+The expected time of a task on `c` cores is its weight times
+`seconds_per_weight` times `(1 - p + p / c) / (1 - p + p / r)`, where
+`p` is `parallel_fraction`, `r` is `reference_cores`, and a count above
+`max_cores` counts as `max_cores`. The peak memory is `mem_base_mb`
+plus `mem_per_core_mb` times the cores. The defaults are placeholders,
+not measurements; a site measures its own builds and writes the result
+here. `reference_cores` of 0, a `seconds_per_weight` that is not above
+0, a `parallel_fraction` outside 0 to 1, `min_cores` of 0, and a
+`max_cores` below `min_cores` other than 0 are each status 2.
+
+The state is the `schedule-state.json` that `stack next` uses, read and
+replaced under `schedule-state.lock`. A task handed out by `stack fill`
+also records `cores`, `mem_mb` and, with `--lease`, `lease_until`.
+`--lease N` sets that time to `N` seconds after the call for every task
+the node holds, the new ones included, so a node that keeps calling
+keeps its tasks. A task whose `lease_until` lies before the time of a
+later call, from any node, is no longer held: it is named in `expired`
+and is ready again. `stack next` ends leases the same way.
+
+A `--done` for a task that no node holds and that has not ended is
+recorded as done: the node's lease ended while it built, and the module
+is installed. A `--failed` for such a task is dropped, and the task
+stays ready. A report for a task another node holds, or for a task that
+already ended, is status 1. A `--done` or `--failed` id that is not in
+the plan is status 1. A state file whose `graph_sha256` is not that of
+`schedule.json` is status 1, as for `stack next`. A `--worker` name
+outside the form above, `--cores 0`, a `--now` that is not an RFC 3339
+time when `--lease` is set, and a `--lease` too large to add to the
+time are status 2.
+
+`eb_stack_fill` is the same command over MCP. `done` and `failed` are
+arrays of strings, and the result carries `exit_code` and `lines`, the
+task lines, beside the fields above. A node agent loop is in
 [Run a shard plan with workers that pull tasks](https://eb-stack.rgoswami.me/../howto/stack-schedule.html.md).
 
 ## `stack arch`
@@ -12968,7 +13295,7 @@ plus sandboxed recipe and easyblock tools:
   `eb_stack_easystack`, `eb_stack_gap`, `eb_stack_provided`,
   `eb_stack_buildenv`, `eb_stack_shadow`, `eb_stack_batch`,
   `eb_stack_shard`, `eb_stack_capacity`, `eb_stack_footprints`,
-  `eb_stack_schedule`, `eb_stack_next`,
+  `eb_stack_schedule`, `eb_stack_next`, `eb_stack_fill`,
   `eb_stack_admit`, `eb_stack_arch`, `eb_stack_files`,
   `eb_stack_generation`, `eb_stack_cuda_cc`, `eb_stack_known_failures`,
   `eb_stack_oom`, `eb_stack_bot_classify`, `eb_stack_sections`,
@@ -13404,7 +13731,7 @@ absolute path there.
 
 # Tools
 
-The catalog has 74 tools. `tools/list` returns one tool for each CLI
+The catalog has 75 tools. `tools/list` returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. `mcp` publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The `text` field
@@ -13438,6 +13765,7 @@ name in the schema `tools/list` returns. The
 | `stack footprints` | `eb_stack_footprints` |
 | `stack schedule` | `eb_stack_schedule` |
 | `stack next` | `eb_stack_next` |
+| `stack fill` | `eb_stack_fill` |
 | `stack admit` | `eb_stack_admit` |
 | `stack easystack` | `eb_stack_easystack` |
 | `stack sections` | `eb_stack_sections` |
@@ -13504,6 +13832,13 @@ command exits with (0, 75, 76 or 77), `task` and `line` carry the task
 on `start`, and `text` is the status line the command writes to standard
 error. The state is `schedule-state.json` in `plan_dir`, so `plan_dir`
 is written and lies inside the workspace root.
+
+`eb_stack_fill` answers a node the way `stack fill` does, with the same
+`status` and `exit_code`. `done` and `failed` are arrays of strings; a
+`done` entry is a task id, or the id, `=` and the seconds the build
+took. `start` lists the tasks to start with `id`, `cores`, `mem_mb`,
+`seconds` and `text`, and `lines` carries the task lines the command
+prints. `plan_dir` is written, and `profiles` is read.
 
 # What a tool call cannot do
 
@@ -13606,6 +13941,7 @@ element.
 | `eb_stack_footprints` | `ledger`, `table` | `out` |
 | `eb_stack_schedule` | `plan_dir` | - |
 | `eb_stack_next` | - | `plan_dir` (`schedule-state.json` and `schedule-state.lock` inside it) |
+| `eb_stack_fill` | `profiles` | `plan_dir` (`schedule-state.json` and `schedule-state.lock` inside it) |
 | `eb_stack_admit` | `quota_json` | `lock`, `reservations` |
 | `eb_stack_arch` | `easystack`, `easyconfigs`, `installed` (after `KEY=`), `additional_arch` (after `KEY=`), `unsupported` | - |
 | `eb_stack_files` | `easystack`, `easyconfigs`, `commit_tree` (after `KEY=`), `easyconfigs_repo`, `sourcepath`, `path_map` (after `KEY=`) | - |

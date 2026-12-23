@@ -38,7 +38,7 @@ fn is_usage(error: &anyhow::Error) -> bool {
     name = "eb-stack",
     version,
     about = "Canonical SBOM, build-manifest, Resolvo, EasyBuild, and campaign workflows",
-    after_long_help = "Exit status is 0 when the command finished, 1 when the work failed, and 2 when the command line was rejected. `stack admit` exits 78 when it refuses the job. `ledger backfill`, `anchor`, `verify-anchors` and `project` exit 2 when they refuse, and `ledger backfill` and `anchor` exit 75 when an append or a signature did not finish. `stack next` exits 75 when no task can start yet, 76 when every task built, and 77 when the tasks left wait for a failed task.\n\nA directory of artifacts is --out-dir. A single output file is --out.\n\nExamples:\n  eb-stack package inspect --source recipe.yaml --format conda-forge --toolchain foss/2026.1 --out-dir bundle\n  eb-stack --help"
+    after_long_help = "Exit status is 0 when the command finished, 1 when the work failed, and 2 when the command line was rejected. `stack admit` exits 78 when it refuses the job. `ledger backfill`, `anchor`, `verify-anchors` and `project` exit 2 when they refuse, and `ledger backfill` and `anchor` exit 75 when an append or a signature did not finish. `stack next` and `stack fill` exit 75 when no task can start yet, 76 when every task built, and 77 when the tasks left cannot start.\n\nA directory of artifacts is --out-dir. A single output file is --out.\n\nExamples:\n  eb-stack package inspect --source recipe.yaml --format conda-forge --toolchain foss/2026.1 --out-dir bundle\n  eb-stack --help"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -1793,6 +1793,57 @@ struct NextArgs {
 }
 
 #[derive(clap::Args, Debug)]
+struct FillArgs {
+    /// Directory `stack shard` wrote, holding `schedule.json`.
+    #[arg(long)]
+    plan_dir: PathBuf,
+    /// This node's name: letters, digits, `.`, `_` and `-`.
+    #[arg(long)]
+    worker: String,
+    /// Cores of this node's allocation.
+    #[arg(long)]
+    cores: u32,
+    /// Memory of the allocation in MiB. Absent is no memory limit.
+    #[arg(long)]
+    mem_mb: Option<u64>,
+    /// Seconds the allocation has left. A task expected to take longer is
+    /// not started. Absent is no time limit.
+    #[arg(long)]
+    seconds_left: Option<u64>,
+    /// JSON file of scaling profiles: how build time and memory change with
+    /// the core count, by software name. Absent uses the default profile.
+    #[arg(long)]
+    profiles: Option<PathBuf>,
+    /// A task this node built since it last asked, as `ID` or `ID=SECONDS`.
+    /// Repeatable.
+    #[arg(long)]
+    done: Vec<String>,
+    /// A task this node failed to build since it last asked. Repeatable.
+    #[arg(long)]
+    failed: Vec<String>,
+    /// Report and renew the lease only; take no new task.
+    #[arg(long)]
+    stop: bool,
+    /// Seconds from now after which this node's tasks count as lost and are
+    /// handed out again. Each call renews it. Absent is never.
+    #[arg(long)]
+    lease: Option<u64>,
+    /// The lock taken on the state: `flock` or `posix`. Nodes need the kind
+    /// the shared filesystem carries between them.
+    #[arg(long, default_value = "flock")]
+    lock_kind: String,
+    /// Seconds to wait for the lock; 0 waits without limit.
+    #[arg(long, default_value_t = 60)]
+    lock_wait: u64,
+    /// RFC 3339 time of the call. Absent is now.
+    #[arg(long)]
+    now: Option<String>,
+    /// Print the answer as one JSON line in place of the task lines.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args, Debug)]
 struct ShardArgs {
     /// Jenkins build list of one node type: `Name-version-toolchain.eb
     /// [eb options]` per line, `#` comments skipped.
@@ -2414,6 +2465,28 @@ enum StackCommand {
         after_long_help = "Examples:\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --done L12 --seconds 840\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --failed M:zlib/1.3.1 --stop"
     )]
     Next(Box<NextArgs>),
+    /// Fill one node with tasks from a plan's task graph, each at a core
+    /// count.
+    ///
+    /// A node agent calls this in a loop with the cores, the memory and the
+    /// time its allocation has. Each call reports the tasks that ended with
+    /// `--done` and `--failed` and takes the tasks that fit what is free. A
+    /// ready task is offered at several core counts; a scaling profile gives
+    /// the build time and the peak memory at each, and a mixed-integer
+    /// program picks at most one count per task so that the cores, the
+    /// memory and the plan's inode budget hold. Many ready tasks get narrow
+    /// builds, few get wide ones, and a task with a long chain of work
+    /// behind it is widened first. Prints one line per task to start: the
+    /// task id, the cores, the memory in MiB and the `eb` arguments,
+    /// tab-separated. Exits 0 with tasks, 75 when nothing more fits now (ask
+    /// again), 76 when every task built, and 77 when no task left can start.
+    /// With `--lease`, a node that stops calling loses its tasks after that
+    /// many seconds and they are handed out again. The state is the
+    /// `schedule-state.json` that `stack next` uses.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --mem-mb 240000 --seconds-left 14000 --lease 600\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --done L12=840 --failed M:zlib/1.3.1 --lease 600\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --profiles profiles.json --stop"
+    )]
+    Fill(Box<FillArgs>),
     /// Decide whether one build job fits under the scratch inode quota.
     ///
     /// Admits when the inodes the quota still allows, minus the reservations
@@ -4916,6 +4989,58 @@ fn run_stack(command: StackCommand) -> Result<()> {
                 println!("{}", serde_json::to_string(&run)?);
             } else if let Some(line) = run.line() {
                 println!("{line}");
+            }
+            eprintln!("{}", run.summary());
+            let code = run.exit_code();
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
+        StackCommand::Fill(args) => {
+            let mut ended: Vec<eb_stack::schedule_run::Ended> = Vec::new();
+            for done in &args.done {
+                let (task, seconds) = match done.rsplit_once('=') {
+                    Some((task, seconds)) => match seconds.parse::<u64>() {
+                        Ok(seconds) => (task, Some(seconds)),
+                        Err(_) => (done.as_str(), None),
+                    },
+                    None => (done.as_str(), None),
+                };
+                ended.push(eb_stack::schedule_run::Ended {
+                    task: task.to_string(),
+                    built: true,
+                    seconds,
+                });
+            }
+            for failed in &args.failed {
+                ended.push(eb_stack::schedule_run::Ended {
+                    task: failed.clone(),
+                    built: false,
+                    seconds: None,
+                });
+            }
+            let run =
+                eb_stack::schedule_run::run_stack_fill(&eb_stack::schedule_run::FillRequest {
+                    plan_dir: args.plan_dir.clone(),
+                    worker: args.worker.clone(),
+                    cores: args.cores,
+                    mem_mb: args.mem_mb,
+                    seconds_left: args.seconds_left,
+                    profiles: args.profiles.clone(),
+                    ended,
+                    stop: args.stop,
+                    lease_s: args.lease,
+                    lock_kind: eb_stack::inode_budget::LockKind::parse(&args.lock_kind)?,
+                    lock_wait_s: args.lock_wait,
+                    now: args.now.clone(),
+                })?;
+            if args.json {
+                println!("{}", serde_json::to_string(&run)?);
+            } else {
+                for line in run.lines() {
+                    println!("{line}");
+                }
             }
             eprintln!("{}", run.summary());
             let code = run.exit_code();
