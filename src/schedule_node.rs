@@ -21,7 +21,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::schedule::{Frontier, Held, Method, RunState, ScheduleError, Task, TaskGraph};
+use crate::schedule::{Frontier, Held, Method, RunState, ScheduleError, Seen, Task, TaskGraph};
 
 /// How one piece of software builds on more or fewer cores.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -274,11 +274,13 @@ fn ladder(min: u32, max: u32, free: u32) -> Vec<u32> {
     counts
 }
 
-/// Pick at most one offer per task within the free cores, memory and inodes
-/// so that the summed value is largest. Returns positions in `offers`.
+/// Pick at most one offer per task, and at most `most` tasks, within the
+/// free cores, memory and inodes so that the summed value is largest.
+/// Returns positions in `offers`.
 fn solve_fill(
     offers: &[Offer],
     slots: usize,
+    most: usize,
     cores_free: u32,
     mem_free: Option<u64>,
     inodes_free: Option<u64>,
@@ -325,6 +327,11 @@ fn solve_fill(
             .sum();
         model = model.with(constraint!(load <= 1.0));
     }
+    if most < slots {
+        let limit = most as f64;
+        let count: Expression = x.iter().map(|v| 1.0 * *v).sum();
+        model = model.with(constraint!(count <= limit));
+    }
     for slot in 0..slots {
         let once: Expression = x
             .iter()
@@ -352,6 +359,7 @@ fn solve_fill(
         twice |= std::mem::replace(&mut seen[offers[i].slot], true);
     }
     if twice
+        || picked.len() > most
         || cores_used > u64::from(cores_free)
         || mem_free.is_some_and(|free| mem_used > free)
         || inodes_free.is_some_and(|free| inodes_used > free)
@@ -405,6 +413,16 @@ impl RunState {
         let cores_free =
             u32::try_from(u64::from(node.cores).saturating_sub(cores_held)).unwrap_or(u32::MAX);
         let mem_free = node.mem_mb.map(|total| total.saturating_sub(mem_held));
+        // Free cores the other nodes stated. This node leaves them their
+        // share of the ready tasks.
+        let others_free = self
+            .nodes
+            .iter()
+            .filter(|(name, _)| name.as_str() != worker)
+            .fold(0u64, |sum, (_, seen)| {
+                sum.saturating_add(u64::from(seen.free_cores))
+            });
+        self.see(worker, cores_free, lease_until);
         let inodes_in_use: u64 = self
             .running
             .keys()
@@ -446,6 +464,7 @@ impl RunState {
                     seconds,
                 };
                 self.hold(&placement, worker, now, lease_until);
+                self.see(worker, 0, lease_until);
                 return Ok(Fill::Start {
                     placements: vec![placement],
                     method: Method::Priority,
@@ -492,6 +511,11 @@ impl RunState {
             }
         }
         if offers.is_empty() {
+            if !ready.is_empty() {
+                // Nothing that is ready fits this node, so the others do
+                // not wait for it.
+                self.see(worker, 0, lease_until);
+            }
             return Ok(if !self.running.is_empty() {
                 Fill::Wait
             } else {
@@ -500,7 +524,16 @@ impl RunState {
                 }
             });
         }
-        let picked = solve_fill(&offers, slots, cores_free, mem_free, inodes_free)?;
+        let most = if others_free == 0 {
+            slots
+        } else {
+            let mine = u64::from(cores_free);
+            let share = (slots as u64)
+                .saturating_mul(mine)
+                .div_ceil(mine.saturating_add(others_free));
+            usize::try_from(share).unwrap_or(slots).clamp(1, slots)
+        };
+        let picked = solve_fill(&offers, slots, most, cores_free, mem_free, inodes_free)?;
         let placements: Vec<Placement> = picked
             .iter()
             .map(|&i| {
@@ -520,6 +553,10 @@ impl RunState {
         for placement in &placements {
             self.hold(placement, worker, now, lease_until);
         }
+        let placed = placements
+            .iter()
+            .fold(0u32, |sum, p| sum.saturating_add(p.cores));
+        self.see(worker, cores_free.saturating_sub(placed), lease_until);
         Ok(Fill::Start {
             placements,
             method: Method::Milp,
@@ -539,6 +576,17 @@ impl RunState {
         );
     }
 
+    /// Record what `worker` has free and until when the record counts.
+    fn see(&mut self, worker: &str, free_cores: u32, until: Option<&str>) {
+        self.nodes.insert(
+            worker.to_string(),
+            Seen {
+                free_cores,
+                until: until.map(str::to_string),
+            },
+        );
+    }
+
     /// Set the lease of every task `worker` holds to `lease_until`.
     pub fn renew(&mut self, worker: &str, lease_until: &str) {
         for held in self.running.values_mut() {
@@ -547,6 +595,90 @@ impl RunState {
             }
         }
     }
+}
+
+/// A run of the graph on equal nodes that each ask [`RunState::fill`] for
+/// work, with every build taking the seconds its profile gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FillSimulation {
+    /// Nodes that ask for work.
+    pub nodes: usize,
+    /// Cores of each node.
+    pub cores: u32,
+    /// Seconds until the last build ends.
+    pub makespan_s: u64,
+    /// Core-seconds the builds were given.
+    pub busy_core_seconds: u64,
+    /// Core-seconds the nodes were held for: nodes times cores times
+    /// `makespan_s`.
+    pub held_core_seconds: u64,
+    /// Tasks that built.
+    pub built: usize,
+    /// The most cores one build was given.
+    pub widest: u32,
+    /// Answers that started a set of tasks.
+    pub starts: usize,
+}
+
+/// Run `graph` on `nodes` nodes of the shape `node`. The nodes ask in turn
+/// at time 0 and again each time a build ends. A graph that cannot finish
+/// on such nodes ends with `built` below its task count.
+pub fn simulate_fill(
+    graph: &TaskGraph,
+    profiles: &Profiles,
+    nodes: usize,
+    node: Node,
+) -> Result<FillSimulation, ScheduleError> {
+    let mut state = RunState {
+        schema_version: 1,
+        ..RunState::default()
+    };
+    let names: Vec<String> = (0..nodes).map(|n| format!("node{n}")).collect();
+    // End time, task id and node of every build that runs.
+    let mut running: Vec<(u64, String, usize)> = Vec::new();
+    let mut clock = 0u64;
+    let mut busy = 0u64;
+    let mut widest = 0u32;
+    let mut starts = 0usize;
+    loop {
+        for (n, name) in names.iter().enumerate() {
+            if let Fill::Start { placements, .. } =
+                state.fill(graph, profiles, node, name, "", None)?
+            {
+                starts += 1;
+                for placement in placements {
+                    let seconds = placement.seconds.max(1);
+                    busy = busy.saturating_add(u64::from(placement.cores).saturating_mul(seconds));
+                    widest = widest.max(placement.cores);
+                    running.push((clock.saturating_add(seconds), placement.id, n));
+                }
+            }
+        }
+        let Some(next) = running.iter().map(|(end, _, _)| *end).min() else {
+            break;
+        };
+        clock = next;
+        let (ended, still): (Vec<_>, Vec<_>) =
+            running.into_iter().partition(|(end, _, _)| *end == next);
+        running = still;
+        for (_, id, n) in ended {
+            state
+                .report(&id, &names[n], true, None)
+                .map_err(ScheduleError::Solver)?;
+        }
+    }
+    Ok(FillSimulation {
+        nodes,
+        cores: node.cores,
+        makespan_s: clock,
+        busy_core_seconds: busy,
+        held_core_seconds: (nodes as u64)
+            .saturating_mul(u64::from(node.cores))
+            .saturating_mul(clock),
+        built: state.done.len(),
+        widest,
+        starts,
+    })
 }
 
 #[cfg(test)]
@@ -778,5 +910,123 @@ mod tests {
         assert_eq!(profiles.problem(), None);
         profiles.default.parallel_fraction = 1.5;
         assert!(profiles.problem().unwrap().contains("parallel_fraction"));
+    }
+
+    #[test]
+    fn a_node_leaves_an_idle_node_its_share_of_the_ready_tasks() {
+        let graph = TaskGraph {
+            tasks: vec![
+                task("a", 10, &[]),
+                task("b", 10, &["a"]),
+                task("c", 10, &["a"]),
+            ],
+        };
+        let profiles = Profiles::default();
+        // One node alone spreads its cores over both ready tasks.
+        let mut alone = state();
+        alone
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        alone.report("a", "n1", true, None).unwrap();
+        let both = alone
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&both), [("b".to_string(), 4), ("c".to_string(), 4)]);
+        // With a second node that asked and has 8 cores free, each node
+        // takes one task at the node's width.
+        let mut run = state();
+        let first = run
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&first), [("a".to_string(), 8)]);
+        assert_eq!(
+            run.fill(&graph, &profiles, node(8), "n2", "t", None)
+                .unwrap(),
+            Fill::Wait
+        );
+        assert_eq!(run.nodes["n2"].free_cores, 8);
+        run.report("a", "n1", true, None).unwrap();
+        let mine = run
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&mine), [("b".to_string(), 8)]);
+        assert_eq!(run.nodes["n1"].free_cores, 0);
+        let theirs = run
+            .fill(&graph, &profiles, node(8), "n2", "t", None)
+            .unwrap();
+        assert_eq!(started(&theirs), [("c".to_string(), 8)]);
+    }
+
+    #[test]
+    fn a_node_whose_record_ran_out_no_longer_counts() {
+        let graph = TaskGraph {
+            tasks: vec![task("a", 10, &[]), task("b", 10, &[])],
+        };
+        let profiles = Profiles::default();
+        let mut run = state();
+        run.nodes.insert(
+            "gone".to_string(),
+            Seen {
+                free_cores: 8,
+                until: Some("2026-01-01T00:10:00Z".to_string()),
+            },
+        );
+        run.expire("2026-01-01T00:20:00Z");
+        assert!(run.nodes.is_empty());
+        let fill = run
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&fill), [("a".to_string(), 4), ("b".to_string(), 4)]);
+    }
+
+    #[test]
+    fn a_one_core_node_takes_the_summed_weights() {
+        let graph = TaskGraph {
+            tasks: vec![task("a", 10, &[]), task("b", 5, &["a"]), task("c", 7, &[])],
+        };
+        let run = simulate_fill(&graph, &Profiles::default(), 1, node(1)).unwrap();
+        assert_eq!(run.built, 3);
+        assert_eq!(run.makespan_s, 22);
+        assert_eq!(run.busy_core_seconds, 22);
+        assert_eq!(run.held_core_seconds, 22);
+        assert_eq!(run.widest, 1);
+    }
+
+    #[test]
+    fn wider_nodes_end_sooner_and_stay_within_what_they_hold() {
+        let graph = TaskGraph {
+            tasks: vec![
+                task("a", 100, &[]),
+                task("b", 100, &["a"]),
+                task("c", 100, &[]),
+                task("d", 100, &[]),
+            ],
+        };
+        let profiles = Profiles::default();
+        let narrow = simulate_fill(&graph, &profiles, 1, node(1)).unwrap();
+        let wide = simulate_fill(&graph, &profiles, 2, node(8)).unwrap();
+        assert_eq!(narrow.makespan_s, 400);
+        assert_eq!(wide.built, 4);
+        assert!(wide.makespan_s < narrow.makespan_s, "{wide:?}");
+        assert!(wide.busy_core_seconds <= wide.held_core_seconds, "{wide:?}");
+        assert!(wide.widest <= 8, "{wide:?}");
+    }
+
+    #[test]
+    fn a_graph_no_node_can_finish_reports_what_built() {
+        let graph = TaskGraph {
+            tasks: vec![task("a", 10, &[]), task("b", 10, &[])],
+        };
+        let profiles = Profiles::default();
+        // Each build needs 2048 MiB and 1024 MiB a core; 1000 MiB holds none.
+        let small = Node {
+            cores: 4,
+            mem_mb: Some(1000),
+            seconds_left: None,
+            inode_budget: None,
+        };
+        let run = simulate_fill(&graph, &profiles, 1, small).unwrap();
+        assert_eq!(run.built, 0);
+        assert_eq!(run.makespan_s, 0);
     }
 }

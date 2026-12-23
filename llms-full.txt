@@ -6725,6 +6725,21 @@ it. Run it with the worker counts you can get and read `static` against
 `--json` adds `slots`: every task with its worker, start and end, which
 is the schedule the comparison simulates.
 
+`--cores` adds the run in which each worker is a node of that many cores
+that `stack fill` answers, described under "Fill a node":
+
+```bash
+eb-stack stack schedule --plan-dir shards --workers 4 --cores 32 --mem-mb 240000
+```
+
+The line gains `filled_s`, the seconds until the last build ends, and
+`busy_core_s` against `held_core_s`: the core-seconds the builds were
+given, and the core-seconds four 32-core nodes were held for. Their
+ratio is the share of the allocation that built something. `built` below
+`tasks` means the nodes cannot hold a build, most often for memory.
+`--profiles` takes the file `stack fill` reads, so the comparison uses
+the numbers the nodes will use.
+
 # Run a worker
 
 Each worker runs one loop. `stack next` prints a task as
@@ -6833,6 +6848,14 @@ node agent per node. The agent states the cores, the memory and the
 time its allocation has, and gets the tasks to start with a core count
 for each. Workers with `stack next` and nodes with `stack fill` share
 one state file, so pick one of the two for a node name.
+
+Nodes that fill from one plan see each other through the state file.
+Each request records the cores the node has free. A node that asks
+while another has free cores takes its share of the ready tasks and
+leaves the rest, so the builds are spread over the nodes at full width
+and no node waits beside one that runs everything at a quarter of it.
+Pass `--lease` on every node: the record of a node that stopped asking
+ends with its lease.
 
 A scaling profile says how a build changes with its width. Without
 `--profiles` every task uses the default profile. A file names the
@@ -11495,7 +11518,8 @@ summed with saturation, so no set of them wraps to a small total.
 ## `stack schedule`
 
 ```bash
-eb-stack stack schedule --plan-dir SHARDS --workers 4 [--json]
+eb-stack stack schedule --plan-dir SHARDS --workers 4 [--json] \
+  [--cores 32 [--mem-mb 240000] [--profiles profiles.json]]
 ```
 
 `stack shard` writes `schedule.json` beside `plan.json`: the build list
@@ -11525,6 +11549,28 @@ It prints one line:
 | `inodes_peak`, `inode_budget` | Largest sum of inodes of tasks running at once, and the budget it stays under; printed when the plan has a budget |
 | `milp_choices` | Choices the mixed-integer program made because the budget could not hold the heaviest ready tasks together |
 | `solver` | The solver the binary links: `highs`, or `microlp` in a static musl build |
+
+`--cores` adds a third run, in which every worker is a node of that many
+cores that `stack fill` answers: the nodes ask in turn, each build takes
+the seconds its scaling profile gives at the core count it got, and a
+node asks again when a build ends. `--mem-mb` is the memory of each node
+and `--profiles` the file `stack fill` reads; both need `--cores`. The
+line then ends with:
+
+`cores=<c> filled_s=<t> built=<n> busy_core_s=<u> held_core_s=<h> widest=<w>`
+
+| Field | Meaning |
+| --- | --- |
+| `filled_s` | Seconds until the last build ends |
+| `built` | Tasks that built; below `tasks` when the nodes cannot hold a build |
+| `busy_core_s` | Core-seconds the builds were given |
+| `held_core_s` | Core-seconds the nodes were held for: workers times cores times `filled_s` |
+| `widest` | The most cores one build was given |
+
+With the default profiles a one-core build takes its weight in seconds,
+so `filled_s` compares with `pulled`. `--cores 0` is status 2. With
+`--json` the run is the object `filled`: `nodes`, `cores`, `makespan_s`,
+`busy_core_seconds`, `held_core_seconds`, `built`, `widest` and `starts`.
 
 `--json` prints the report as one JSON line: `tasks`, `module_tasks`,
 `workers`, `static_makespan`, `pulled_makespan`, `lower_bound`,
@@ -11751,6 +11797,17 @@ the node holds, the new ones included, so a node that keeps calling
 keeps its tasks. A task whose `lease_until` lies before the time of a
 later call, from any node, is no longer held: it is named in `expired`
 and is ready again. `stack next` ends leases the same way.
+
+The state also records each node that asked, under `nodes`: the cores it
+had free after its answer (`free_cores`) and, with `--lease`, the time
+the record ends (`until`). A node that asks while other nodes have free
+cores takes its share of the ready tasks: the count of ready tasks times
+its free cores over the free cores of all nodes, rounded up, and at
+least one. The other nodes take the rest when they ask next, so two
+nodes with two ready tasks build one each at the node's width where one
+node alone would build both at half of it. A node that nothing ready
+fits records 0 free cores, and a record past its `until` is dropped, so
+a node that cannot build or has left keeps no task from the others.
 
 A `--done` for a task that no node holds and that has not ended is
 recorded as done: the node's lease ended while it built, and the module
@@ -13939,7 +13996,7 @@ element.
 | `eb_stack_shard` | `build_list`, `easyconfigs`, `commit_tree` (after `KEY=`), `pr_tree` (after `KEY=`), `installed`, `installed_modules_dir`, `weights`, `inode_footprints`, `easyconfigs_repo`, `storage_policy` | `commit_cache`, `out_dir` |
 | `eb_stack_capacity` | `snapshot` | - |
 | `eb_stack_footprints` | `ledger`, `table` | `out` |
-| `eb_stack_schedule` | `plan_dir` | - |
+| `eb_stack_schedule` | `plan_dir`, `profiles` | - |
 | `eb_stack_next` | - | `plan_dir` (`schedule-state.json` and `schedule-state.lock` inside it) |
 | `eb_stack_fill` | `profiles` | `plan_dir` (`schedule-state.json` and `schedule-state.lock` inside it) |
 | `eb_stack_admit` | `quota_json` | `lock`, `reservations` |

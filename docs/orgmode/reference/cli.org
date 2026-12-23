@@ -1298,7 +1298,8 @@ summed with saturation, so no set of them wraps to a small total.
 ** ~stack schedule~
 
 #+begin_src bash
-eb-stack stack schedule --plan-dir SHARDS --workers 4 [--json]
+eb-stack stack schedule --plan-dir SHARDS --workers 4 [--json] \
+  [--cores 32 [--mem-mb 240000] [--profiles profiles.json]]
 #+end_src
 
 ~stack shard~ writes ~schedule.json~ beside ~plan.json~: the build list
@@ -1328,6 +1329,28 @@ It prints one line:
 | ~inodes_peak~, ~inode_budget~ | Largest sum of inodes of tasks running at once, and the budget it stays under; printed when the plan has a budget |
 | ~milp_choices~ | Choices the mixed-integer program made because the budget could not hold the heaviest ready tasks together |
 | ~solver~ | The solver the binary links: ~highs~, or ~microlp~ in a static musl build |
+
+~--cores~ adds a third run, in which every worker is a node of that many
+cores that ~stack fill~ answers: the nodes ask in turn, each build takes
+the seconds its scaling profile gives at the core count it got, and a
+node asks again when a build ends. ~--mem-mb~ is the memory of each node
+and ~--profiles~ the file ~stack fill~ reads; both need ~--cores~. The
+line then ends with:
+
+~cores=<c> filled_s=<t> built=<n> busy_core_s=<u> held_core_s=<h> widest=<w>~
+
+| Field | Meaning |
+|-
+| ~filled_s~ | Seconds until the last build ends |
+| ~built~ | Tasks that built; below ~tasks~ when the nodes cannot hold a build |
+| ~busy_core_s~ | Core-seconds the builds were given |
+| ~held_core_s~ | Core-seconds the nodes were held for: workers times cores times ~filled_s~ |
+| ~widest~ | The most cores one build was given |
+
+With the default profiles a one-core build takes its weight in seconds,
+so ~filled_s~ compares with ~pulled~. ~--cores 0~ is status 2. With
+~--json~ the run is the object ~filled~: ~nodes~, ~cores~, ~makespan_s~,
+~busy_core_seconds~, ~held_core_seconds~, ~built~, ~widest~ and ~starts~.
 
 ~--json~ prints the report as one JSON line: ~tasks~, ~module_tasks~,
 ~workers~, ~static_makespan~, ~pulled_makespan~, ~lower_bound~,
@@ -1554,6 +1577,17 @@ the node holds, the new ones included, so a node that keeps calling
 keeps its tasks. A task whose ~lease_until~ lies before the time of a
 later call, from any node, is no longer held: it is named in ~expired~
 and is ready again. ~stack next~ ends leases the same way.
+
+The state also records each node that asked, under ~nodes~: the cores it
+had free after its answer (~free_cores~) and, with ~--lease~, the time
+the record ends (~until~). A node that asks while other nodes have free
+cores takes its share of the ready tasks: the count of ready tasks times
+its free cores over the free cores of all nodes, rounded up, and at
+least one. The other nodes take the rest when they ask next, so two
+nodes with two ready tasks build one each at the node's width where one
+node alone would build both at half of it. A node that nothing ready
+fits records 0 free cores, and a record past its ~until~ is dropped, so
+a node that cannot build or has left keeps no task from the others.
 
 A ~--done~ for a task that no node holds and that has not ended is
 recorded as done: the node's lease ended while it built, and the module
