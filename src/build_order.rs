@@ -1431,6 +1431,9 @@ pub fn format_order(order: &[Candidate]) -> Result<String, crate::cli_parse::Usa
 pub fn format_order_names(order: &[Candidate]) -> Result<String, crate::cli_parse::UsageError> {
     let mut out = String::new();
     for c in order {
+        if c.easyconfig_path.is_empty() {
+            continue;
+        }
         let name = std::path::Path::new(&c.easyconfig_path)
             .file_name()
             .and_then(|name| name.to_str())
@@ -2680,5 +2683,10 @@ mod tests {
             format_order_names(&order).unwrap(),
             "Base-0.9.eb\nApp-1.0.eb\n"
         );
+        // A module without an easyconfig has no line in either list.
+        let mut bare = candidate("Bare", "1.0", tc("GCCcore", "15.2.0"), vec![]);
+        bare.easyconfig_path = String::new();
+        assert_eq!(format_order(&[bare.clone()]).unwrap(), "");
+        assert_eq!(format_order_names(&[bare]).unwrap(), "");
     }
 }
