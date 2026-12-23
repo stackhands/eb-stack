@@ -344,6 +344,8 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
         "eb_stack_footprints",
         &[("ledger", R), ("table", R), ("out", W)],
     ),
+    ("eb_stack_schedule", &[("plan_dir", R)]),
+    ("eb_stack_next", &[("plan_dir", W)]),
     (
         "eb_stack_admit",
         &[("quota_json", R), ("lock", W), ("reservations", W)],
@@ -1197,6 +1199,31 @@ fn tool_catalog() -> Vec<Value> {
             ],
         ),
         tool_with_optional(
+            "eb_stack_schedule",
+            "Compare the fixed shards of a plan with workers that pull tasks, as `stack schedule` does. Reads plan.json and schedule.json from plan_dir, the directory `stack shard` wrote. static_makespan is the time of the fixed plan in the plan's weight unit: the CPU prerequisites and the prelude wave by wave, then the shards, at most max_concurrent_shards at once. pulled_makespan is the time when workers workers take tasks from the graph as they come free, under the plan's inode budget. lower_bound is the time no schedule on that many workers beats. The result also carries tasks, module_tasks, inodes_peak, inode_budget, milp_choices, solver, and slots: every task with its worker, start and end. text is the line the command prints (tasks= modules= workers= static= pulled= bound= milp_choices= solver=, with inodes_peak= and inode_budget= when the plan has a budget), or the report as one JSON line with json. Writes nothing.",
+            &[("plan_dir", "string"), ("workers", "integer")],
+            &[("json", "boolean")],
+        ),
+        tool_with_optional(
+            "eb_stack_next",
+            "Hand one worker its next task from a plan's task graph, as `stack next` does. plan_dir holds schedule.json from `stack shard`; the state is schedule-state.json in that directory, changed under schedule-state.lock. worker is 1 to 64 of letters, digits, '.', '_' and '-', starting with a letter or digit; workers is how many may hold a task at once. A worker calls this in a loop: the first call takes a task, each later call reports the task it ended with done (and seconds, the time the build took) or failed, and takes the next. done and failed do not go together, and seconds needs done. stop reports and takes no task. status is start, wait, complete, stuck or stopped, and each is a result, not a tool error: start carries task (id, text with the eb arguments, modules, weight, inodes, needs), method (priority or milp), resumed when the worker already held the task, and line, `<id><TAB><eb arguments>`; wait means nothing can start yet, so ask again; complete means every task built; stuck means the tasks left all wait on a failed task, named in blocked. exit_code is the status the command exits with: 0, 75 for wait, 76 for complete, 77 for stuck. done, failed, running and tasks count the run. The task is the ready one with the heaviest chain of work behind it; when the plan's inode budget cannot hold the heaviest ready tasks together, a mixed-integer program picks the set that fits. lock_kind is flock (default) or posix; lock_wait is the seconds to wait for the lock (60; 0 waits without limit). now is the RFC 3339 hand-out time, absent for the clock. text is the status line the command writes to standard error, or the answer as one JSON line with json.",
+            &[
+                ("plan_dir", "string"),
+                ("worker", "string"),
+                ("workers", "integer"),
+            ],
+            &[
+                ("done", "string"),
+                ("seconds", "integer"),
+                ("failed", "string"),
+                ("stop", "boolean"),
+                ("lock_kind", "string"),
+                ("lock_wait", "integer"),
+                ("now", "string"),
+                ("json", "boolean"),
+            ],
+        ),
+        tool_with_optional(
             "eb_stack_admit",
             "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is required and is a file with inodes_available, or inodes_soft and inodes_used; `-` is not read as standard input. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error. The tool runs no program: quota_gpfs, quota_user, and mmlsquota (the CLI's mmlsquota read), live_jobs_user, live_jobs_skip, and squeue (the CLI's squeue read), and the removed quota_cmd and live_jobs_cmd are each a tool error: pass quota_json and live_jobs.",
             &[
@@ -1871,6 +1898,8 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_stack_shard" => stack_shard_tool(arguments),
         "eb_stack_capacity" => stack_capacity_tool(arguments),
         "eb_stack_footprints" => stack_footprints_tool(arguments),
+        "eb_stack_schedule" => stack_schedule_tool(arguments),
+        "eb_stack_next" => stack_next_tool(arguments),
         "eb_stack_admit" => stack_admit_tool(arguments),
         "eb_stack_arch" => stack_arch_tool(arguments),
         "eb_stack_files" => stack_files_tool(arguments),
@@ -4505,6 +4534,66 @@ fn stack_footprints_tool(arguments: &Value) -> Result<Value, String> {
         "class": run.from_class,
         "records": run.records,
     }))
+}
+
+fn stack_schedule_tool(arguments: &Value) -> Result<Value, String> {
+    let workers = optional_u64(arguments, "workers")?.ok_or("workers is required")?;
+    let report = crate::schedule_run::run_stack_schedule(
+        &required_path(arguments, "plan_dir")?,
+        usize::try_from(workers).map_err(|error| format!("workers: {error}"))?,
+    )
+    .map_err(workflow_error)?;
+    let text = if optional_bool(arguments, "json") {
+        serde_json::to_string(&report).map_err(|error| error.to_string())?
+    } else {
+        report.summary()
+    };
+    let mut result = serde_json::to_value(&report).map_err(|error| error.to_string())?;
+    result["text"] = Value::String(text);
+    Ok(result)
+}
+
+/// `stack next` exits 75, 76 or 77 for wait, complete and stuck. A tool call
+/// has no exit status, so those answers are results: `status` names the
+/// answer and `exit_code` carries the status the command exits with.
+fn stack_next_tool(arguments: &Value) -> Result<Value, String> {
+    let workers = optional_u64(arguments, "workers")?.ok_or("workers is required")?;
+    let done = optional_string(arguments, "done");
+    let failed = optional_string(arguments, "failed");
+    let seconds = optional_u64(arguments, "seconds")?;
+    let report = match (done, failed) {
+        (Some(_), Some(_)) => return Err("done and failed do not go together".to_string()),
+        (Some(task), None) => Some(crate::schedule_run::Report::Done { task, seconds }),
+        (None, _) if seconds.is_some() => return Err("seconds needs done".to_string()),
+        (None, Some(task)) => Some(crate::schedule_run::Report::Failed { task }),
+        (None, None) => None,
+    };
+    let request = crate::schedule_run::NextRequest {
+        plan_dir: required_path(arguments, "plan_dir")?,
+        worker: required_string(arguments, "worker")?,
+        workers: usize::try_from(workers).map_err(|error| format!("workers: {error}"))?,
+        report,
+        stop: optional_bool(arguments, "stop"),
+        lock_kind: match optional_string(arguments, "lock_kind") {
+            None => crate::inode_budget::LockKind::default(),
+            Some(name) => crate::inode_budget::LockKind::parse(&name).map_err(|e| e.to_string())?,
+        },
+        lock_wait_s: optional_u64(arguments, "lock_wait")?.unwrap_or(60),
+        now: optional_string(arguments, "now"),
+    };
+    let run = crate::schedule_run::run_stack_next(&request).map_err(workflow_error)?;
+    let text = if optional_bool(arguments, "json") {
+        serde_json::to_string(&run).map_err(|error| error.to_string())?
+    } else {
+        run.summary()
+    };
+    let mut result = serde_json::to_value(&run).map_err(|error| error.to_string())?;
+    result["text"] = Value::String(text);
+    result["exit_code"] = json!(run.exit_code());
+    if let Some(line) = run.line() {
+        result["line"] = Value::String(line);
+    }
+    Ok(result)
 }
 
 /// The CLI's quota and scheduler reads run a program (mmlsquota, squeue).

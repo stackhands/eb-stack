@@ -80,6 +80,7 @@ fn wave_one_splits_into_three_shards_and_a_prelude() {
         [
             "plan.json",
             "prelude.list",
+            "schedule.json",
             "shard-01.list",
             "shard-02.list",
             "shard-03.list"
@@ -172,7 +173,12 @@ fn a_short_force_line_rebuilds_its_module_before_the_line_that_needs_it() {
     );
     assert_eq!(
         listing(&out),
-        ["plan.json", "prelude.list", "shard-01.list"]
+        [
+            "plan.json",
+            "prelude.list",
+            "schedule.json",
+            "shard-01.list"
+        ]
     );
     assert_eq!(
         read(out.join("shard-01.list")),
@@ -255,7 +261,12 @@ fn a_rerun_with_fewer_shards_leaves_no_stale_shard_list() {
     );
     assert_eq!(
         listing(&out),
-        ["plan.json", "prelude.list", "shard-01.list"]
+        [
+            "plan.json",
+            "prelude.list",
+            "schedule.json",
+            "shard-01.list"
+        ]
     );
     assert_eq!(read(out.join("shard-01.list")).lines().count(), 4);
 }
