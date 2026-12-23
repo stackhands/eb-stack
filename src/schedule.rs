@@ -52,7 +52,8 @@ pub enum TaskKind {
 /// One unit of work a worker runs with one `eb` call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
-    /// `L<number>` for a line, `M:<Name/VersionFull>` for a shared module.
+    /// `L` and the line number for a line, `M:` and the module name for a
+    /// shared module, as in `L12` and `M:GCCcore/14.3.0`.
     pub id: String,
     /// Line or shared module.
     pub kind: TaskKind,
