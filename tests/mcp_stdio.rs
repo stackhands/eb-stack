@@ -407,13 +407,15 @@ fn mcp_stdio_catalog_lists_the_overlap_and_reach_tools() {
         "eb_ledger_ingest_closure",
         "eb_ledger_move",
         "eb_stack_footprints",
+        "eb_stack_schedule",
+        "eb_stack_next",
         "eb_stack_admit",
         "eb_stack_inventory",
         "eb_where",
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 72, "{names:?}");
+    assert_eq!(names.len(), 74, "{names:?}");
 }
 
 fn software_layer_prs() -> Vec<PrInput> {
