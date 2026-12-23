@@ -314,7 +314,7 @@ pub fn build_graph(
 
 impl TaskGraph {
     /// Index of each task id, after checking ids and edges.
-    fn index(&self) -> Result<BTreeMap<&str, usize>, ScheduleError> {
+    pub(crate) fn index(&self) -> Result<BTreeMap<&str, usize>, ScheduleError> {
         let mut index = BTreeMap::new();
         for (i, task) in self.tasks.iter().enumerate() {
             if index.insert(task.id.as_str(), i).is_some() {
@@ -533,12 +533,12 @@ pub fn solver_name() -> &'static str {
 }
 
 #[cfg(not(target_env = "musl"))]
-fn solver() -> impl good_lp::Solver<Model = good_lp::solvers::highs::HighsProblem> {
+pub(crate) fn solver() -> impl good_lp::Solver<Model = good_lp::solvers::highs::HighsProblem> {
     good_lp::solvers::highs::highs
 }
 
 #[cfg(target_env = "musl")]
-fn solver() -> impl good_lp::Solver<Model = good_lp::solvers::microlp::MicroLpProblem> {
+pub(crate) fn solver() -> impl good_lp::Solver<Model = good_lp::solvers::microlp::MicroLpProblem> {
     good_lp::solvers::microlp::microlp
 }
 
@@ -713,12 +713,23 @@ pub fn static_makespan(
 }
 
 /// A task a worker holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Held {
     /// The worker's name.
     pub worker: String,
     /// RFC 3339 time the task was handed out.
     pub since: String,
+    /// Cores the task was given, when a node asked with its capacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cores: Option<u32>,
+    /// Memory in MiB set aside for the task, when a node asked with its
+    /// capacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mem_mb: Option<u64>,
+    /// RFC 3339 time after which the task counts as lost and is handed out
+    /// again. Absent is never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_until: Option<String>,
 }
 
 /// A task that ended.
@@ -795,6 +806,106 @@ pub fn is_worker_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// The tasks of a graph that are not ended or held, and those of them that
+/// may start now.
+pub(crate) struct Frontier<'a> {
+    /// Tasks neither done, failed nor held, in graph order.
+    pub left: Vec<usize>,
+    /// Tasks of `left` whose needs are done and that no exclusive task keeps
+    /// from starting.
+    pub ready: Vec<Candidate>,
+    /// Index of each task id.
+    pub index: BTreeMap<&'a str, usize>,
+}
+
+impl RunState {
+    /// What is left of `graph` and what may start now.
+    pub(crate) fn frontier<'a>(&self, graph: &'a TaskGraph) -> Result<Frontier<'a>, ScheduleError> {
+        let index = graph.index()?;
+        let levels = graph.bottom_levels()?;
+        let n = graph.tasks.len();
+        // A task is blocked when a task it needs failed or is blocked. The
+        // tasks are in an order that respects `needs`, but that is checked
+        // here by iterating to a fixed point, not assumed.
+        let mut blocked = vec![false; n];
+        loop {
+            let mut changed = false;
+            for (i, task) in graph.tasks.iter().enumerate() {
+                if blocked[i] || self.done.contains_key(&task.id) {
+                    continue;
+                }
+                let stops = task
+                    .needs
+                    .iter()
+                    .any(|need| self.failed.contains_key(need) || blocked[index[need.as_str()]]);
+                if stops {
+                    blocked[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let open = |i: usize| -> bool {
+            let id = &graph.tasks[i].id;
+            !self.done.contains_key(id)
+                && !self.failed.contains_key(id)
+                && !self.running.contains_key(id)
+        };
+        let left: Vec<usize> = (0..n).filter(|&i| open(i)).collect();
+        let exclusive_running = self
+            .running
+            .keys()
+            .filter_map(|id| index.get(id.as_str()))
+            .any(|&i| graph.tasks[i].exclusive);
+        let ready: Vec<Candidate> = left
+            .iter()
+            .copied()
+            .filter(|&i| !blocked[i])
+            .filter(|&i| {
+                graph.tasks[i]
+                    .needs
+                    .iter()
+                    .all(|need| self.done.contains_key(need))
+            })
+            .filter(|&i| {
+                !exclusive_running && (!graph.tasks[i].exclusive || self.running.is_empty())
+            })
+            .map(|i| Candidate {
+                task: i,
+                priority: levels[i],
+                inodes: graph.tasks[i].inodes,
+            })
+            .collect();
+        Ok(Frontier { left, ready, index })
+    }
+
+    /// Hand back every held task whose lease ended before `now`, so it can
+    /// start again. Returns their ids. A lease or a `now` that is no RFC 3339
+    /// time ends nothing.
+    pub fn expire(&mut self, now: &str) -> Vec<String> {
+        let Ok(now) = chrono::DateTime::parse_from_rfc3339(now) else {
+            return Vec::new();
+        };
+        let lost: Vec<String> = self
+            .running
+            .iter()
+            .filter(|(_, held)| {
+                held.lease_until
+                    .as_deref()
+                    .and_then(|until| chrono::DateTime::parse_from_rfc3339(until).ok())
+                    .is_some_and(|until| until < now)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &lost {
+            self.running.remove(id);
+        }
+        lost
+    }
+}
+
 impl RunState {
     /// Record that `worker` ended `task`. A task the worker does not hold is
     /// an error, so a late or repeated report cannot mark another worker's
@@ -839,7 +950,6 @@ impl RunState {
         now: &str,
     ) -> Result<Next, ScheduleError> {
         let index = graph.index()?;
-        let levels = graph.bottom_levels()?;
         if let Some(budget) = limits.inode_budget {
             if let Some(task) = graph.tasks.iter().find(|t| t.inodes > budget) {
                 return Err(ScheduleError::NeverFits {
@@ -858,37 +968,7 @@ impl RunState {
                 });
             }
         }
-        let n = graph.tasks.len();
-        // A task is blocked when a task it needs failed or is blocked. The
-        // tasks are in an order that respects `needs`, but that is checked
-        // here by iterating to a fixed point, not assumed.
-        let mut blocked = vec![false; n];
-        loop {
-            let mut changed = false;
-            for (i, task) in graph.tasks.iter().enumerate() {
-                if blocked[i] || self.done.contains_key(&task.id) {
-                    continue;
-                }
-                let stops = task
-                    .needs
-                    .iter()
-                    .any(|need| self.failed.contains_key(need) || blocked[index[need.as_str()]]);
-                if stops {
-                    blocked[i] = true;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        let open = |i: usize| -> bool {
-            let id = &graph.tasks[i].id;
-            !self.done.contains_key(id)
-                && !self.failed.contains_key(id)
-                && !self.running.contains_key(id)
-        };
-        let left: Vec<usize> = (0..n).filter(|&i| open(i)).collect();
+        let Frontier { left, ready, index } = self.frontier(graph)?;
         if left.is_empty() && self.running.is_empty() {
             return Ok(if self.failed.is_empty() {
                 Next::Complete
@@ -898,30 +978,6 @@ impl RunState {
                 }
             });
         }
-        let exclusive_running = self
-            .running
-            .keys()
-            .filter_map(|id| index.get(id.as_str()))
-            .any(|&i| graph.tasks[i].exclusive);
-        let ready: Vec<Candidate> = left
-            .iter()
-            .copied()
-            .filter(|&i| !blocked[i])
-            .filter(|&i| {
-                graph.tasks[i]
-                    .needs
-                    .iter()
-                    .all(|need| self.done.contains_key(need))
-            })
-            .filter(|&i| {
-                !exclusive_running && (!graph.tasks[i].exclusive || self.running.is_empty())
-            })
-            .map(|i| Candidate {
-                task: i,
-                priority: levels[i],
-                inodes: graph.tasks[i].inodes,
-            })
-            .collect();
         let idle = limits.workers.max(1).saturating_sub(self.running.len());
         let in_use: u64 = self
             .running
@@ -950,6 +1006,7 @@ impl RunState {
                     Held {
                         worker: worker.to_string(),
                         since: now.to_string(),
+                        ..Held::default()
                     },
                 );
                 Ok(Next::Start {
