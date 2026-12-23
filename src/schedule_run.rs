@@ -557,7 +557,7 @@ fn load_profiles(path: Option<&Path>) -> Result<Profiles> {
     let profiles: Profiles = serde_json::from_slice(&read_capped(path)?)
         .with_context(|| format!("parse {}", path.display()))?;
     if let Some(why) = profiles.problem() {
-        return Err(crate::cli_parse::usage(&format!(
+        return Err(crate::cli_parse::usage(format!(
             "{}: {why}",
             path.display()
         )));
