@@ -1749,6 +1749,16 @@ struct ScheduleArgs {
     /// Workers that build at once.
     #[arg(long)]
     workers: usize,
+    /// Cores of each worker's node. Adds the run in which every worker is a
+    /// node that `stack fill` answers.
+    #[arg(long)]
+    cores: Option<u32>,
+    /// Memory of each node in MiB, with `--cores`.
+    #[arg(long, requires = "cores")]
+    mem_mb: Option<u64>,
+    /// File of scaling profiles for `--cores`, as `stack fill` reads it.
+    #[arg(long, requires = "cores")]
+    profiles: Option<PathBuf>,
     /// Print the report as JSON, with every task's worker, start and end.
     #[arg(long)]
     json: bool,
@@ -4955,7 +4965,18 @@ fn run_stack(command: StackCommand) -> Result<()> {
             Ok(())
         }
         StackCommand::Schedule(args) => {
-            let report = eb_stack::schedule_run::run_stack_schedule(&args.plan_dir, args.workers)?;
+            let nodes = args
+                .cores
+                .map(|cores| eb_stack::schedule_run::ScheduleNodes {
+                    cores,
+                    mem_mb: args.mem_mb,
+                    profiles: args.profiles.clone(),
+                });
+            let report = eb_stack::schedule_run::run_stack_schedule_on(
+                &args.plan_dir,
+                args.workers,
+                nodes.as_ref(),
+            )?;
             if args.json {
                 println!("{}", serde_json::to_string(&report)?);
             } else {

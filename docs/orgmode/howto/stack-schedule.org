@@ -59,6 +59,21 @@ it. Run it with the worker counts you can get and read ~static~ against
 ~--json~ adds ~slots~: every task with its worker, start and end, which
 is the schedule the comparison simulates.
 
+~--cores~ adds the run in which each worker is a node of that many cores
+that ~stack fill~ answers, described under "Fill a node":
+
+#+begin_src bash
+eb-stack stack schedule --plan-dir shards --workers 4 --cores 32 --mem-mb 240000
+#+end_src
+
+The line gains ~filled_s~, the seconds until the last build ends, and
+~busy_core_s~ against ~held_core_s~: the core-seconds the builds were
+given, and the core-seconds four 32-core nodes were held for. Their
+ratio is the share of the allocation that built something. ~built~ below
+~tasks~ means the nodes cannot hold a build, most often for memory.
+~--profiles~ takes the file ~stack fill~ reads, so the comparison uses
+the numbers the nodes will use.
+
 * Run a worker
 
 Each worker runs one loop. ~stack next~ prints a task as
