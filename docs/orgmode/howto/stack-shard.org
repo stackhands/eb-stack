@@ -306,6 +306,11 @@ that runs the lanes and without group or other write permission
 unless ~--shared-reservations~ says several accounts write there.
 ~eb_stack_footprints~
 and ~eb_stack_admit~ are the same commands over MCP.
+
+~stack shard~ also writes ~shards/schedule.json~, the same list as a
+graph of tasks. Workers that pull tasks from it in place of the fixed
+shards are in
+[[file:stack-schedule.org][Run a shard plan with workers that pull tasks]].
 * Plan a list that fetches PETSc
 
 ~tests/stack_shard_fixtures/fetched.list~ is 34 lines whose easyconfigs

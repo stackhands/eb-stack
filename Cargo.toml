@@ -128,3 +128,12 @@ libc = "0.2"
 
 [dev-dependencies]
 jsonschema = { version = "0.64", default-features = false }
+
+# The dispatch model of `stack schedule`. HiGHS is built from source by
+# `highs-sys` (CMake and a C++ compiler). A static musl build has no C++
+# toolchain, so it links a solver written in Rust.
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+good_lp = { version = "1.16", default-features = false, features = ["highs"] }
+
+[target.'cfg(target_env = "musl")'.dependencies]
+good_lp = { version = "1.16", default-features = false, features = ["microlp"] }

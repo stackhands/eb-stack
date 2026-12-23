@@ -281,6 +281,7 @@ fn a_git_repository_gives_the_same_plan_as_the_commit_directory() {
         [
             "plan.json",
             "prelude.list",
+            "schedule.json",
             "shard-01.list",
             "shard-02.list"
         ]

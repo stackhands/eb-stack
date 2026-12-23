@@ -66,7 +66,7 @@ Read [[file:explanation/vs-stock-easybuild.org][Why eb-stack over stock EasyBuil
 | Walk through porting conda-forge ~eOn~ into a verified campaign | [[file:tutorial.org][Tutorial]] |
 | See an easyconfig as a maintainer's review will, before the pull request | [[file:howto/recipe-review.org][Recipe review]] |
 | Run an annual toolchain bump or port a new package | [[file:howto/run-annual-bump.org][Annual bump]], [[file:howto/new-package.org][New package]] |
-| Split a Jenkins or CI build list without filling scratch inodes | [[file:howto/stack-shard.org][Split a build list]], [[file:explanation/sharding-admission.org][Sharding and inode admission]] |
+| Split a Jenkins or CI build list without filling scratch inodes | [[file:howto/stack-shard.org][Split a build list]], [[file:howto/stack-schedule.org][Run a plan with workers that pull tasks]], [[file:explanation/sharding-admission.org][Sharding and inode admission]] |
 | Check EESSI rebuild blast radius, PR overlap, or OOM risk | [[file:howto/rebuild-set.org][Rebuild set]], [[file:howto/pr-overlap.org][PR overlap]], [[file:howto/oom-profile.org][OOM profile]] |
 | Look up CLI flags, exit statuses, MCP tools, or Rust APIs | [[file:reference/cli.org][CLI reference]], [[file:reference/mcp.org][MCP server]], [[file:reference/rust-api.org][Rust API]] |
 
@@ -150,6 +150,7 @@ These pages follow the four Diátaxis quadrants: tutorials for learning, how-to 
    howto/oom-profile
    howto/bot-classify
    howto/stack-shard
+   howto/stack-schedule
    howto/stack-batch
    howto/stack-sections
    howto/stack-easystack

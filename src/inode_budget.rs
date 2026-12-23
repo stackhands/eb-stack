@@ -1107,7 +1107,7 @@ fn try_lock(file: &std::fs::File, kind: LockKind) -> Result<bool> {
 /// 0 waits without limit. `Ok(false)` is a wait that ran out: any process
 /// that can open the lock file can hold the lock, so an unbounded wait lets
 /// one such process stall every admission.
-fn wait_for_lock(file: &std::fs::File, kind: LockKind, timeout_s: u64) -> Result<bool> {
+pub(crate) fn wait_for_lock(file: &std::fs::File, kind: LockKind, timeout_s: u64) -> Result<bool> {
     use std::time::{Duration, Instant};
     if timeout_s == 0 {
         return match kind {
