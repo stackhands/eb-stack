@@ -297,6 +297,17 @@ pub fn plan_with(
     }
 }
 
+/// The sum of the weights of `modules`, at most [`u64::MAX`].
+pub(crate) fn total_weight<'a>(
+    modules: impl IntoIterator<Item = &'a String>,
+    weight: &dyn Fn(&str) -> u64,
+) -> u64 {
+    modules
+        .into_iter()
+        .map(|module| weight(module))
+        .fold(0, u64::saturating_add)
+}
+
 /// One topological wave of mutually independent lines inside a prelude or
 /// `cpu-prerequisites` unit.
 ///

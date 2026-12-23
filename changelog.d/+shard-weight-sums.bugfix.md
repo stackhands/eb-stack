@@ -1,0 +1,1 @@
+`stack shard` no longer wraps around, or stops with an overflow panic in a debug build, when the weights of a shard, the prelude or a wave add up to more than 64 bits hold. The sum stops at the largest 64-bit value, and the packing compares the exact sums.

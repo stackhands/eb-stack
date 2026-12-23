@@ -1051,7 +1051,8 @@ sets are disjoint. Groups are packed into at most ~--shards~ shards,
 heaviest first onto the lightest shard. A module weighs its ~--weights~
 value (~Name/VersionFull~ or the easyconfig filename, a tab, then seconds;
 a fraction rounds up), or ~--default-weight~ (1) when the file does not
-list it. ~--filter-deps~, or ~EASYBUILD_FILTER_DEPS~ when the flag is
+list it. A weight or a sum of weights stops at the largest 64-bit value.
+~--filter-deps~, or ~EASYBUILD_FILTER_DEPS~ when the flag is
 absent, drops dependencies the way EasyBuild does.
 
 A line with ~--from-commit=SHA~ or ~--from-pr=N~ is resolved the way

@@ -227,6 +227,45 @@ fn weights_balance_the_shards_by_time() {
     assert!(plan["inputs"]["weights_sha256"].is_string());
 }
 
+/// A weight past 64 bits is read as the largest 64-bit value, so any sum with
+/// it has to stop there too.
+#[test]
+fn weight_sums_stop_at_the_largest_64_bit_value() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("shards");
+    let weights = tmp.path().join("weights.tsv");
+    std::fs::write(
+        &weights,
+        "Szip/2.1.1-GCCcore-15.2.0\t1e30\nHypre/2.33.0-GCCcore-15.2.0\t1e30\n",
+    )
+    .unwrap();
+    let run = shard(
+        "wave1.list",
+        &out,
+        &["--shards", "4", "--weights", weights.to_str().unwrap()],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let plan: Value = serde_json::from_str(&read(out.join("plan.json"))).unwrap();
+    assert_eq!(plan["prelude"]["weight"], u64::MAX);
+    assert_eq!(plan["shards"][0]["weight"], u64::MAX);
+    // Szip shares its wave with a module of weight 1.
+    let waves = plan["prelude"]["waves"].as_array().unwrap();
+    assert!(
+        waves
+            .iter()
+            .any(|w| w["weight"] == u64::MAX && w["modules"].as_array().unwrap().len() > 1),
+        "{waves:?}"
+    );
+    assert_eq!(
+        read(out.join("shard-01.list")).lines().next(),
+        Some("Hypre-2.33.0-GCCcore-15.2.0.eb")
+    );
+}
+
 #[test]
 fn the_same_inputs_give_identical_outputs() {
     let tmp = tempfile::tempdir().unwrap();
