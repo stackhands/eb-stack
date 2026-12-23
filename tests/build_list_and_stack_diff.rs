@@ -99,7 +99,7 @@ fn pure_formatters_match_shipped_solve_outputs() {
     }
     assert_eq!(paths.len(), lock.packages.len());
 
-    let text = format_build_list(&lock, &dep_map);
+    let text = format_build_list(&lock, &dep_map).unwrap();
     assert_eq!(text, paths.join("\n") + "\n");
 
     let changes = classify_stack_diff(&baseline, &lock);

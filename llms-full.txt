@@ -2265,7 +2265,10 @@ exists only on another generation would name that newest file instead.
 
 `roots.txt` lists the `recipe` filenames, one per line, for
 `stack batch --roots-file`. `bump-sources.txt` lists each
-`newest_elsewhere` filename, for `package bump --latest`.
+`newest_elsewhere` filename, for `package bump --latest`. A filename in
+either file that is not one plain word (whitespace, a control character, a
+quote character, or a leading `-` or `#`) is status 2, and no file is
+written.
 
 The rebuild closure of an in-place patch is
 [what an in-place patch forces EESSI to rebuild](https://eb-stack.rgoswami.me/rebuild-set.html.md).
@@ -6340,6 +6343,12 @@ HDF5-1.14.6-GCCcore-15.2.0.eb
 MathLib-1.0-GCCcore-15.2.0.eb
 ```
 
+Each prelude line starts with the file name the robot path or a fetched
+tree has for that module. A pipeline runs the line as `eb <words>`, so a
+file name that is not one plain word (whitespace, a control character, a
+quote character, or a leading `-` or `#`) is status 2 and nothing is
+written.
+
 The three shard files keep the input lines verbatim. Hypre is a line
 PETSc needs, so it is first in that shard:
 
@@ -9873,6 +9882,8 @@ reachability, toolchain family, and the claim ladder are defined in
 A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `recipe review` is status 0 unless `--strict` is set and a difference is gratuitous, which is status 1; neither `--easyconfigs-repo` nor `--easyconfigs` is status 2. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish.
 
 `--help` for every command has an example and a description of every flag. A default that the command applies is printed in that help. A directory that receives several artifacts is `--out-dir`. A single output file is `--out` (`--lock-out` for the lock `stack solve` writes). `--installed`, `--easyconfigs`, `--filter-deps`, and `--generated-at` use those names on every command that takes them.
+
+A pipeline runs each line of a build list as `eb <words>`, so a list this tool writes starts every line with one easyconfig name or path that is a single word. That covers `stack solve --build-list-out` and `--jenkins-build-list-out`, both `stack order` lists, the `prelude.list`, `cpu-prerequisites.list` and `.local.list` files of `stack shard`, and the `roots.txt` and `bump-sources.txt` of `stack gap`. A name found in a recipe tree, a fetched tree, or a lock is status 2 when it is empty, holds whitespace, a control character, `'`, `"` or a backslash, or starts with `-` or `#`. The message names the file and the list is not written. A flag the tool adds to a line, `--include-systems` or `--robot-paths`, has to be one word under the same rule. The lines of an input build list, and the flags carried from one, are written as they are.
 
 Package commands take the toolchain as `--toolchain name/version`, the spelling `stack solve` uses. `--toolchain system`, `--toolchain SYSTEM`, and `--toolchain system/` select the SYSTEM toolchain. Its version is empty. `package inspect` and `package plan` accept a lone `--toolchain-version` and use `foss`. `package bump` does not: it accepts `--toolchain-name` only together with `--toolchain-version`. Both split flags are hidden compatibility spellings. An empty `--toolchain-name` is status 2.
 

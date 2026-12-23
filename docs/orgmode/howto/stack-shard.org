@@ -65,6 +65,12 @@ HDF5-1.14.6-GCCcore-15.2.0.eb
 MathLib-1.0-GCCcore-15.2.0.eb
 #+end_example
 
+Each prelude line starts with the file name the robot path or a fetched
+tree has for that module. A pipeline runs the line as ~eb <words>~, so a
+file name that is not one plain word (whitespace, a control character, a
+quote character, or a leading ~-~ or ~#~) is status 2 and nothing is
+written.
+
 The three shard files keep the input lines verbatim. Hypre is a line
 PETSc needs, so it is first in that shard:
 

@@ -59,6 +59,7 @@ pub mod ledger;
 pub mod ledger_maintenance;
 pub mod ledger_provider;
 pub mod ledger_tiles;
+pub mod list_word;
 pub mod luarocks;
 mod manifest;
 pub mod mcp;
@@ -445,8 +446,8 @@ fn write_lock_sbom_and_extras(
         let edges = sbom::closure_edges_for_lock(lock, lock_out);
         if let Some(path) = extra.build_list_out {
             let text = match baseline.filter(|_| extra.build_list_excludes_baseline) {
-                Some(base) => report::format_build_list_excluding(lock, &edges, base),
-                None => format_build_list(lock, &edges),
+                Some(base) => report::format_build_list_excluding(lock, &edges, base)?,
+                None => format_build_list(lock, &edges)?,
             };
             write_text(path, &text)?;
         }
@@ -455,7 +456,7 @@ fn write_lock_sbom_and_extras(
             let packages = report::ordered_packages(lock, &edges)
                 .into_iter()
                 .filter(|p| provided.is_none_or(|b| !report::provides(b, p)));
-            write_text(path, &jenkins::format_build_list(packages, &extra.jenkins))?;
+            write_text(path, &jenkins::format_build_list(packages, &extra.jenkins)?)?;
         }
     }
     if let Some(path) = extra.stack_diff_out {

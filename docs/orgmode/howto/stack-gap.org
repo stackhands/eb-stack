@@ -59,7 +59,10 @@ exists only on another generation would name that newest file instead.
 
 ~roots.txt~ lists the ~recipe~ filenames, one per line, for
 ~stack batch --roots-file~. ~bump-sources.txt~ lists each
-~newest_elsewhere~ filename, for ~package bump --latest~.
+~newest_elsewhere~ filename, for ~package bump --latest~. A filename in
+either file that is not one plain word (whitespace, a control character, a
+quote character, or a leading ~-~ or ~#~) is status 2, and no file is
+written.
 
 The rebuild closure of an in-place patch is
 [[file:rebuild-set.org][what an in-place patch forces EESSI to rebuild]].

@@ -174,6 +174,27 @@ pub const ROUTE_FILES: &[(&str, &str)] = &[
     ("no-recipe", "bump.tsv"),
 ];
 
+/// Refuse rows whose easyconfig file names cannot each be one line of
+/// `roots.txt` (the recipe of a `recipe` row) or `bump-sources.txt` (the
+/// newest recipe elsewhere).
+///
+/// Those names come from the easyconfig trees. `stack batch --roots-file`
+/// reads `roots.txt` and a root becomes a word of an `eb` command line, so a
+/// name with whitespace, a control character, a quote character, or a leading
+/// `-` or `#` is a usage error naming it and the package of its row.
+pub fn check_recipe_names(rows: &[GapRow]) -> Result<(), crate::cli_parse::UsageError> {
+    for row in rows {
+        let root = row.recipe.as_deref().filter(|_| row.route == "recipe");
+        for name in [root, row.newest_elsewhere.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            crate::list_word::first_word(name, &format!("easyconfig of {}", row.name))?;
+        }
+    }
+    Ok(())
+}
+
 fn file_of(candidate: &Candidate) -> String {
     basename(&candidate.easyconfig_path)
 }
@@ -1213,5 +1234,50 @@ MATLAB\t2024b\t-\tsite-only
             None,
         );
         assert!(all.contains_key("quantumespresso"));
+    }
+
+    #[test]
+    fn a_hostile_recipe_name_is_refused_for_roots_and_bump_sources() {
+        for name in [
+            "a b.eb",
+            "x.eb\n--hooks=h.py",
+            "-x.eb",
+            "a\tb.eb",
+            "it's.eb",
+            "a\"b.eb",
+        ] {
+            let root = [row("Tool", "recipe", Some(name.to_string()), None, None)];
+            let error = check_recipe_names(&root).unwrap_err();
+            let text = error.to_string();
+            assert!(text.contains(&format!("{name:?}")), "{text}");
+            assert!(text.contains("easyconfig of Tool"), "{text}");
+            let bump = [row("Tool", "no-recipe", None, Some(name.to_string()), None)];
+            let error = check_recipe_names(&bump).unwrap_err();
+            assert!(error.to_string().contains(&format!("{name:?}")), "{error}");
+        }
+    }
+
+    #[test]
+    fn ordinary_recipe_names_and_pull_request_rows_pass_the_roots_check() {
+        let rows = [
+            row("FFTW", "in-stack", None, None, None),
+            row(
+                "LAMMPS",
+                "recipe",
+                Some("LAMMPS-2025.0-foss-2026.1.eb".to_string()),
+                None,
+                None,
+            ),
+            row(
+                "CP2K",
+                "no-recipe",
+                None,
+                Some("CP2K-2025.1-foss-2025a.eb".to_string()),
+                None,
+            ),
+            // Not a line of roots.txt: a pull request names this file.
+            row("QE", "open-layer", Some("a b.eb".to_string()), None, None),
+        ];
+        check_recipe_names(&rows).unwrap();
     }
 }

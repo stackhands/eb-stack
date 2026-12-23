@@ -1405,16 +1405,40 @@ pub fn to_dot(graph: &BuildGraph) -> String {
 }
 
 /// The order as easyconfig paths, one per line, ready for a build list.
-pub fn format_order(order: &[Candidate]) -> String {
+///
+/// A path that cannot be one word of a build-list line is a usage error
+/// naming it (see [`crate::list_word`]).
+pub fn format_order(order: &[Candidate]) -> Result<String, crate::cli_parse::UsageError> {
     let mut out = String::new();
     for c in order {
         if c.easyconfig_path.is_empty() {
             continue;
         }
-        out.push_str(&c.easyconfig_path);
+        out.push_str(crate::list_word::first_word(
+            &c.easyconfig_path,
+            &c.easyconfig_path,
+        )?);
         out.push('\n');
     }
-    out
+    Ok(out)
+}
+
+/// The order as easyconfig file names, one per line: the form
+/// `stack shard --build-list` reads, where the robot path finds each name.
+///
+/// A file name that cannot be one word of a build-list line is a usage error
+/// naming its path.
+pub fn format_order_names(order: &[Candidate]) -> Result<String, crate::cli_parse::UsageError> {
+    let mut out = String::new();
+    for c in order {
+        let name = std::path::Path::new(&c.easyconfig_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(&c.easyconfig_path);
+        out.push_str(crate::list_word::first_word(name, &c.easyconfig_path)?);
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 /// How many distinct builds of each name the order contains.
@@ -2596,6 +2620,65 @@ mod tests {
         assert!(
             satisfies(&mcr_dot, &mcr_combined_dep),
             "exact combined stem+suffix pin such as ('MCR', 'R2019b.8') must still match"
+        );
+    }
+
+    /// Easyconfig file names that would add `eb` words or lines to a list.
+    const HOSTILE_NAMES: &[&str] = &[
+        "a b.eb",
+        "x.eb\n--hooks=h.py",
+        "-x.eb",
+        "a\tb.eb",
+        "it's.eb",
+        "a\"b.eb",
+    ];
+
+    #[test]
+    fn a_hostile_easyconfig_path_is_refused_in_both_order_lists() {
+        for name in HOSTILE_NAMES {
+            let mut hostile = candidate("Tool", "1.0", tc("GCCcore", "15.2.0"), vec![]);
+            hostile.easyconfig_path = format!("/home/alice/easyconfigs/t/Tool/{name}");
+            let order = vec![
+                candidate("Base", "0.9", tc("GCCcore", "15.2.0"), vec![]),
+                hostile,
+            ];
+            let error = format_order_names(&order).unwrap_err();
+            let text = error.to_string();
+            assert!(
+                text.contains(&format!("{:?}", order[1].easyconfig_path)),
+                "{text}"
+            );
+            assert!(
+                text.contains("cannot be written into a build list"),
+                "{text}"
+            );
+            // The path list holds the whole path as its word, so a leading
+            // `-` of the file name is inside the word and harmless there.
+            if !name.starts_with('-') {
+                let error = format_order(&order).unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("cannot be written into a build list"),
+                    "{error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn order_lists_keep_ordinary_names() {
+        let order = vec![
+            candidate("Base", "0.9", tc("GCCcore", "15.2.0"), vec![]),
+            candidate("App", "1.0", tc("foss", "2026.1"), vec![]),
+        ];
+        assert_eq!(
+            format_order(&order).unwrap(),
+            "x/Base/Base-0.9.eb\nx/App/App-1.0.eb\n"
+        );
+        assert_eq!(
+            format_order_names(&order).unwrap(),
+            "Base-0.9.eb\nApp-1.0.eb\n"
         );
     }
 }

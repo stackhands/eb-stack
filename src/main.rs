@@ -2302,7 +2302,10 @@ enum StackCommand {
     /// be resolved, or a robot-path easyconfig that does not parse, is
     /// planned on its own without a closure and reported on stderr. Any other
     /// line whose easyconfig or dependency cannot be resolved fails the run
-    /// and nothing is written.
+    /// and nothing is written. An easyconfig file name found for a prelude
+    /// line that is not one plain word (whitespace, a control character, a
+    /// quote character, or a leading `-` or `#`) is a usage error, and
+    /// nothing is written.
     /// With `--inode-quota`, `plan.json` also carries each shard's
     /// `inode_footprint` and `max_concurrent_shards`, the most shards that
     /// fit under the quota minus `--inode-margin` at once.
