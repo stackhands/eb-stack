@@ -21,7 +21,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::schedule::{Frontier, Held, Method, RunState, ScheduleError, Task, TaskGraph};
+use crate::schedule::{Frontier, Held, Method, RunState, ScheduleError, Seen, Task, TaskGraph};
 
 /// How one piece of software builds on more or fewer cores.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -274,11 +274,13 @@ fn ladder(min: u32, max: u32, free: u32) -> Vec<u32> {
     counts
 }
 
-/// Pick at most one offer per task within the free cores, memory and inodes
-/// so that the summed value is largest. Returns positions in `offers`.
+/// Pick at most one offer per task, and at most `most` tasks, within the
+/// free cores, memory and inodes so that the summed value is largest.
+/// Returns positions in `offers`.
 fn solve_fill(
     offers: &[Offer],
     slots: usize,
+    most: usize,
     cores_free: u32,
     mem_free: Option<u64>,
     inodes_free: Option<u64>,
@@ -325,6 +327,11 @@ fn solve_fill(
             .sum();
         model = model.with(constraint!(load <= 1.0));
     }
+    if most < slots {
+        let limit = most as f64;
+        let count: Expression = x.iter().map(|v| 1.0 * *v).sum();
+        model = model.with(constraint!(count <= limit));
+    }
     for slot in 0..slots {
         let once: Expression = x
             .iter()
@@ -352,6 +359,7 @@ fn solve_fill(
         twice |= std::mem::replace(&mut seen[offers[i].slot], true);
     }
     if twice
+        || picked.len() > most
         || cores_used > u64::from(cores_free)
         || mem_free.is_some_and(|free| mem_used > free)
         || inodes_free.is_some_and(|free| inodes_used > free)
@@ -405,6 +413,16 @@ impl RunState {
         let cores_free =
             u32::try_from(u64::from(node.cores).saturating_sub(cores_held)).unwrap_or(u32::MAX);
         let mem_free = node.mem_mb.map(|total| total.saturating_sub(mem_held));
+        // Free cores the other nodes stated. This node leaves them their
+        // share of the ready tasks.
+        let others_free = self
+            .nodes
+            .iter()
+            .filter(|(name, _)| name.as_str() != worker)
+            .fold(0u64, |sum, (_, seen)| {
+                sum.saturating_add(u64::from(seen.free_cores))
+            });
+        self.see(worker, cores_free, lease_until);
         let inodes_in_use: u64 = self
             .running
             .keys()
@@ -446,6 +464,7 @@ impl RunState {
                     seconds,
                 };
                 self.hold(&placement, worker, now, lease_until);
+                self.see(worker, 0, lease_until);
                 return Ok(Fill::Start {
                     placements: vec![placement],
                     method: Method::Priority,
@@ -492,6 +511,11 @@ impl RunState {
             }
         }
         if offers.is_empty() {
+            if !ready.is_empty() {
+                // Nothing that is ready fits this node, so the others do
+                // not wait for it.
+                self.see(worker, 0, lease_until);
+            }
             return Ok(if !self.running.is_empty() {
                 Fill::Wait
             } else {
@@ -500,7 +524,16 @@ impl RunState {
                 }
             });
         }
-        let picked = solve_fill(&offers, slots, cores_free, mem_free, inodes_free)?;
+        let most = if others_free == 0 {
+            slots
+        } else {
+            let mine = u64::from(cores_free);
+            let share = (slots as u64)
+                .saturating_mul(mine)
+                .div_ceil(mine.saturating_add(others_free));
+            usize::try_from(share).unwrap_or(slots).clamp(1, slots)
+        };
+        let picked = solve_fill(&offers, slots, most, cores_free, mem_free, inodes_free)?;
         let placements: Vec<Placement> = picked
             .iter()
             .map(|&i| {
@@ -520,6 +553,10 @@ impl RunState {
         for placement in &placements {
             self.hold(placement, worker, now, lease_until);
         }
+        let placed = placements
+            .iter()
+            .fold(0u32, |sum, p| sum.saturating_add(p.cores));
+        self.see(worker, cores_free.saturating_sub(placed), lease_until);
         Ok(Fill::Start {
             placements,
             method: Method::Milp,
@@ -535,6 +572,17 @@ impl RunState {
                 cores: Some(placement.cores),
                 mem_mb: Some(placement.mem_mb),
                 lease_until: lease_until.map(str::to_string),
+            },
+        );
+    }
+
+    /// Record what `worker` has free and until when the record counts.
+    fn see(&mut self, worker: &str, free_cores: u32, until: Option<&str>) {
+        self.nodes.insert(
+            worker.to_string(),
+            Seen {
+                free_cores,
+                until: until.map(str::to_string),
             },
         );
     }
@@ -862,6 +910,73 @@ mod tests {
         assert_eq!(profiles.problem(), None);
         profiles.default.parallel_fraction = 1.5;
         assert!(profiles.problem().unwrap().contains("parallel_fraction"));
+    }
+
+    #[test]
+    fn a_node_leaves_an_idle_node_its_share_of_the_ready_tasks() {
+        let graph = TaskGraph {
+            tasks: vec![
+                task("a", 10, &[]),
+                task("b", 10, &["a"]),
+                task("c", 10, &["a"]),
+            ],
+        };
+        let profiles = Profiles::default();
+        // One node alone spreads its cores over both ready tasks.
+        let mut alone = state();
+        alone
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        alone.report("a", "n1", true, None).unwrap();
+        let both = alone
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&both), [("b".to_string(), 4), ("c".to_string(), 4)]);
+        // With a second node that asked and has 8 cores free, each node
+        // takes one task at the node's width.
+        let mut run = state();
+        let first = run
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&first), [("a".to_string(), 8)]);
+        assert_eq!(
+            run.fill(&graph, &profiles, node(8), "n2", "t", None)
+                .unwrap(),
+            Fill::Wait
+        );
+        assert_eq!(run.nodes["n2"].free_cores, 8);
+        run.report("a", "n1", true, None).unwrap();
+        let mine = run
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&mine), [("b".to_string(), 8)]);
+        assert_eq!(run.nodes["n1"].free_cores, 0);
+        let theirs = run
+            .fill(&graph, &profiles, node(8), "n2", "t", None)
+            .unwrap();
+        assert_eq!(started(&theirs), [("c".to_string(), 8)]);
+    }
+
+    #[test]
+    fn a_node_whose_record_ran_out_no_longer_counts() {
+        let graph = TaskGraph {
+            tasks: vec![task("a", 10, &[]), task("b", 10, &[])],
+        };
+        let profiles = Profiles::default();
+        let mut run = state();
+        run.nodes.insert(
+            "gone".to_string(),
+            Seen {
+                free_cores: 8,
+                until: Some("2026-01-01T00:10:00Z".to_string()),
+            },
+        );
+        run.expire("2026-01-01T00:20:00Z");
+        assert!(run.nodes.is_empty());
+        let fill = run
+            .fill(&graph, &profiles, node(8), "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&fill), [("a".to_string(), 4), ("b".to_string(), 4)]);
     }
 
     #[test]

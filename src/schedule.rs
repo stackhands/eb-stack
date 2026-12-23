@@ -732,6 +732,18 @@ pub struct Held {
     pub lease_until: Option<String>,
 }
 
+/// What a node stated the last time it asked `stack fill` for work.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Seen {
+    /// Cores the node had free after the answer. 0 when nothing that was
+    /// ready fits the node.
+    pub free_cores: u32,
+    /// RFC 3339 time after which the node no longer counts. Absent is
+    /// never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
 /// A task that ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ended {
@@ -759,6 +771,10 @@ pub struct RunState {
     /// Tasks that failed. Every task that needs one of them stays unbuilt.
     #[serde(default)]
     pub failed: BTreeMap<String, Ended>,
+    /// The nodes that asked `stack fill` for work, by name. A node leaves
+    /// the tasks its share of the free cores does not cover to the others.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub nodes: BTreeMap<String, Seen>,
 }
 
 /// What a worker that asks for work is told.
@@ -902,6 +918,13 @@ impl RunState {
         for id in &lost {
             self.running.remove(id);
         }
+        self.nodes.retain(|_, seen| {
+            !seen
+                .until
+                .as_deref()
+                .and_then(|until| chrono::DateTime::parse_from_rfc3339(until).ok())
+                .is_some_and(|until| until < now)
+        });
         lost
     }
 }
