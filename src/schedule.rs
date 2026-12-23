@@ -521,28 +521,25 @@ fn solve_knapsack(
 /// The name of the solver this build links.
 #[must_use]
 pub fn solver_name() -> &'static str {
-    #[cfg(feature = "solver-highs")]
+    #[cfg(not(target_env = "musl"))]
     {
         "highs"
     }
-    #[cfg(all(not(feature = "solver-highs"), feature = "solver-microlp"))]
+    #[cfg(target_env = "musl")]
     {
         "microlp"
     }
 }
 
-#[cfg(feature = "solver-highs")]
+#[cfg(not(target_env = "musl"))]
 fn solver() -> impl good_lp::Solver<Model = good_lp::solvers::highs::HighsProblem> {
     good_lp::solvers::highs::highs
 }
 
-#[cfg(all(not(feature = "solver-highs"), feature = "solver-microlp"))]
+#[cfg(target_env = "musl")]
 fn solver() -> impl good_lp::Solver<Model = good_lp::solvers::microlp::MicroLpProblem> {
     good_lp::solvers::microlp::microlp
 }
-
-#[cfg(not(any(feature = "solver-highs", feature = "solver-microlp")))]
-compile_error!("enable one of the features `solver-highs` or `solver-microlp`");
 
 /// One task in a simulated run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -784,7 +781,7 @@ pub struct Limits {
     pub inode_budget: Option<u64>,
 }
 
-/// A worker name: 1 to 64 of ASCII letters, digits, `.`, `_` and `-`,
+/// A worker name: 1 to 64 of ASCII letters, digits, dot, underscore and hyphen,
 /// starting with a letter or digit.
 #[must_use]
 pub fn is_worker_name(name: &str) -> bool {
@@ -831,7 +828,7 @@ impl RunState {
         Ok(())
     }
 
-    /// Answer `worker`'s request for work and record a task handed out.
+    /// Answer the request of `worker` for work and record a task handed out.
     /// `now` is written as the hand-out time.
     pub fn next(
         &mut self,

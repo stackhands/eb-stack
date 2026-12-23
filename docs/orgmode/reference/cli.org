@@ -1324,7 +1324,7 @@ It prints one line:
 | ~bound~ | Time no schedule on that many workers beats: the heaviest chain of tasks, or the summed weight shared evenly |
 | ~inodes_peak~, ~inode_budget~ | Largest sum of inodes of tasks running at once, and the budget it stays under; printed when the plan has a budget |
 | ~milp_choices~ | Choices the mixed-integer program made because the budget could not hold the heaviest ready tasks together |
-| ~solver~ | The solver the binary links: ~highs~ in a default build, ~microlp~ with the ~solver-microlp~ feature |
+| ~solver~ | The solver the binary links: ~highs~, or ~microlp~ in a static musl build |
 
 ~--json~ prints the report as one JSON line: ~tasks~, ~module_tasks~,
 ~workers~, ~static_makespan~, ~pulled_makespan~, ~lower_bound~,

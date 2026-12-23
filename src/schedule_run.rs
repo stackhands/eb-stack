@@ -279,7 +279,7 @@ impl NextRun {
         }
     }
 
-    /// The line for stdout: `<id><TAB><eb arguments>` on `start`, nothing
+    /// The line for stdout: the task id, a tab and the `eb` arguments on `start`, nothing
     /// otherwise.
     #[must_use]
     pub fn line(&self) -> Option<String> {

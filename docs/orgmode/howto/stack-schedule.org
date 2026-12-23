@@ -138,7 +138,7 @@ The tasks held at once also stay under the inode budget. When the
 budget holds the heaviest ready tasks together, they are the choice.
 When it cannot, a mixed-integer program picks the set of ready tasks
 that fits the free workers and the free inodes with the largest summed
-priority. HiGHS solves it in a default build; ~solver=~ on the
+priority. HiGHS solves it, and a static musl build links ~microlp~ in its place; ~solver=~ on the
 ~stack schedule~ line names the solver the binary links. ~method~ in the ~--json~ answer says which of
 the two decided, ~priority~ or ~milp~.
 
