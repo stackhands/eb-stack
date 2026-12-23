@@ -19,6 +19,33 @@ const CHECKER_BROKEN: [(&str, &str); 3] = [
     ("Schedule-broken-exclusive.cfg", "ExclusiveAlone"),
 ];
 
+const DEPWALK_LEAN_BROKEN: [&str; 11] = [
+    "unknown_dir_descends",
+    "unknown_file_is_kept",
+    "unknown_symlink_is_skipped",
+    "unknown_other_is_skipped",
+    "symlink_is_not_followed",
+    "known_dir_ignores_stated",
+    "known_file_ignores_stated",
+    "unknown_needs_stat",
+    "known_needs_no_stat",
+    "visit_admits_last",
+    "visit_refuses_at_cap",
+];
+
+const DEPWALK_CHECKER_BROKEN: [(&str, &str); 7] = [
+    ("DepWalk-broken-unknown.cfg", "UnknownDirDescended"),
+    ("DepWalk-broken-file.cfg", "UnknownFileKept"),
+    (
+        "DepWalk-broken-unknown-symlink.cfg",
+        "UnknownSymlinkSkipped",
+    ),
+    ("DepWalk-broken-other.cfg", "UnknownOtherSkipped"),
+    ("DepWalk-broken-symlink.cfg", "SymlinkNotFollowed"),
+    ("DepWalk-broken-known.cfg", "KnownNoStat"),
+    ("DepWalk-broken-bound.cfg", "VisitBound"),
+];
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -176,7 +203,11 @@ fn every_lean_theorem_has_a_broken_variant() {
         })
         .collect();
     listed.sort();
-    let mut expected: Vec<String> = LEAN_BROKEN.iter().map(|name| name.to_string()).collect();
+    let mut expected: Vec<String> = LEAN_BROKEN
+        .iter()
+        .chain(DEPWALK_LEAN_BROKEN.iter())
+        .map(|name| name.to_string())
+        .collect();
     expected.sort();
     assert_eq!(listed, expected);
     for name in LEAN_BROKEN {
@@ -291,6 +322,10 @@ fn scratch(label: &str) -> PathBuf {
 }
 
 fn run_checker(config: &str, label: &str) -> Output {
+    run_model("Schedule.tla", config, label)
+}
+
+fn run_model(model: &str, config: &str, label: &str) -> Output {
     let root = repo();
     let jar = std::env::var("FORMAL_CHECKER_JAR").unwrap_or_else(|_| "tla2tools.jar".to_string());
     let jar = root.join(jar);
@@ -315,7 +350,7 @@ fn run_checker(config: &str, label: &str) -> Output {
         .args([
             "-config",
             &format!("formal/{config}"),
-            "formal/Schedule.tla",
+            &format!("formal/{model}"),
         ])
         .current_dir(&root))
 }
@@ -348,4 +383,152 @@ fn checker_rejects_each_broken_schedule_config() {
             "{config}:\n{report}"
         );
     }
+}
+
+fn lean_theorems(model: &str) -> Vec<String> {
+    model
+        .lines()
+        .filter_map(|line| line.strip_prefix("theorem "))
+        .map(|rest| rest.split([' ', ':']).next().unwrap_or(rest).to_string())
+        .collect()
+}
+
+fn assert_broken_lean_variants(model_file: &str, names: &[&str]) {
+    let formal = repo().join("formal");
+    let model = read(&formal.join(model_file));
+    let theorems = lean_theorems(&model);
+    let expected: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+    assert_eq!(theorems, expected, "{model_file}");
+    for name in names {
+        let broken = read(&formal.join("broken").join(format!("{name}.lean")));
+        assert!(broken.contains(&format!("theorem {name}")), "{name}");
+        assert_ne!(&broken, &model, "{name} repeats {model_file}");
+    }
+}
+
+fn assert_lean_model(model_file: &str, names: &[&str]) {
+    let formal = repo().join("formal");
+    let good = run_lean(&formal, model_file);
+    assert!(good.status.success(), "{}", text(&good));
+    for name in names {
+        let file = format!("broken/{name}.lean");
+        let broken = run_lean(&formal, &file);
+        let output = text(&broken);
+        assert!(!broken.status.success(), "{file} was accepted:\n{output}");
+        assert!(
+            output.contains("is false"),
+            "{file} failed for another reason:\n{output}"
+        );
+    }
+}
+
+fn assert_model(model: &str, config: &str, label: &str) {
+    let output = run_model(model, config, label);
+    let report = text(&output);
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("Model checking completed. No error has been found."),
+        "{report}"
+    );
+}
+
+fn assert_broken_configs(model: &str, pairs: &[(&str, &str)]) {
+    for (config, invariant) in pairs {
+        let output = run_model(model, config, config);
+        let report = text(&output);
+        assert!(!output.status.success(), "{config} was accepted:\n{report}");
+        assert!(
+            report.contains(&format!("Invariant {invariant} is violated.")),
+            "{config}:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn every_depwalk_theorem_has_a_broken_variant() {
+    assert_broken_lean_variants("DepWalk.lean", &DEPWALK_LEAN_BROKEN);
+}
+
+#[test]
+fn depwalk_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("DepWalk.tla"));
+    let good = read(&formal.join("DepWalk.cfg"));
+    for invariant in [
+        "UnknownDirDescended",
+        "UnknownFileKept",
+        "UnknownSymlinkSkipped",
+        "UnknownOtherSkipped",
+        "SymlinkNotFollowed",
+        "KnownNoStat",
+        "VisitBound",
+    ] {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+    for (guard, value) in [
+        ("StatUnknown", "TRUE"),
+        ("FollowSymlink", "FALSE"),
+        ("AdmitPast", "FALSE"),
+        ("StatKnown", "FALSE"),
+        ("SkipUnknownFile", "FALSE"),
+        ("FollowUnknownSymlink", "FALSE"),
+        ("KeepUnknownOther", "FALSE"),
+    ] {
+        assert!(
+            good.contains(&format!("CONSTANT {guard} = {value}")),
+            "{guard}"
+        );
+    }
+    let pairs = [
+        ("DepWalk-broken-unknown.cfg", "StatUnknown", "FALSE"),
+        ("DepWalk-broken-file.cfg", "SkipUnknownFile", "TRUE"),
+        (
+            "DepWalk-broken-unknown-symlink.cfg",
+            "FollowUnknownSymlink",
+            "TRUE",
+        ),
+        ("DepWalk-broken-other.cfg", "KeepUnknownOther", "TRUE"),
+        ("DepWalk-broken-symlink.cfg", "FollowSymlink", "TRUE"),
+        ("DepWalk-broken-known.cfg", "StatKnown", "TRUE"),
+        ("DepWalk-broken-bound.cfg", "AdmitPast", "TRUE"),
+    ];
+    for (config, guard, value) in pairs {
+        let text = read(&formal.join(config));
+        assert!(
+            text.contains(&format!("CONSTANT {guard} = {value}")),
+            "{config}"
+        );
+    }
+    assert!(
+        !formal.join("check.sh").exists(),
+        "tests/formal_checks.rs is the one formal entry point"
+    );
+}
+
+#[test]
+fn lean_accepts_the_dependency_walk_and_rejects_each_broken_variant() {
+    if !formal_requested() {
+        return;
+    }
+    assert_lean_model("DepWalk.lean", &DEPWALK_LEAN_BROKEN);
+}
+
+#[test]
+fn checker_accepts_the_dependency_walk_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("DepWalk.tla", "DepWalk.cfg", "depwalk-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_dependency_walk_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("DepWalk.tla", &DEPWALK_CHECKER_BROKEN);
 }

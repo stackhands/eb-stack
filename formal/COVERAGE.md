@@ -34,3 +34,14 @@ java -cp tla2tools.jar tlc2.TLC -noGenerateSpecTE \
 `FORMAL_CHECKER_JAR` names `tla2tools.jar`.
 The `formal` job of `.github/workflows/ci_test.yml` runs that test.
 `pixi run -e dev formal` runs the same test.
+That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks -- --nocapture`.
+Install `elan` so that `lean` is on `PATH`.
+`formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
+`elan` reads that pin from `formal/`.
+The first Lean run needs the network to fetch that pin.
+Install `java` for the Temporal Logic of Actions model checker.
+From the top of the repository, pass that jar to the formal task:
+
+```sh
+FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal
+```
