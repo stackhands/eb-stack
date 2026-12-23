@@ -346,6 +346,7 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
     ),
     ("eb_stack_schedule", &[("plan_dir", R)]),
     ("eb_stack_next", &[("plan_dir", W)]),
+    ("eb_stack_fill", &[("plan_dir", W), ("profiles", R)]),
     (
         "eb_stack_admit",
         &[("quota_json", R), ("lock", W), ("reservations", W)],
@@ -1224,6 +1225,28 @@ fn tool_catalog() -> Vec<Value> {
             ],
         ),
         tool_with_optional(
+            "eb_stack_fill",
+            "Fill one node with tasks from a plan's task graph, each at a core count, as `stack fill` does. plan_dir holds schedule.json from `stack shard`; the state is the schedule-state.json that `eb_stack_next` uses, changed under schedule-state.lock. worker is the node's name: 1 to 64 of letters, digits, '.', '_' and '-', starting with a letter or digit. cores is the core count of the node's allocation and is at least 1; mem_mb is its memory in MiB and seconds_left the time it has left, each absent for no limit. A node agent calls this in a loop: each call reports the tasks that ended since the last one and takes the tasks that fit what is free. done is a list of tasks the node built, each `ID` or `ID=SECONDS` with the time the build took; failed is a list of tasks it failed to build. stop reports, renews the lease and takes no task. lease is the seconds from now after which the node's tasks count as lost and are handed out again; each call renews it, and absent is never. profiles is a JSON file of scaling profiles: reference_cores (1), seconds_per_weight (1.0), default, and software, a map from software name to a profile; a profile has parallel_fraction (0.8), min_cores (1), max_cores (0, no cap), mem_base_mb (2048) and mem_per_core_mb (1024). Absent, every task uses the default profile. A ready task is offered at the powers of two from min_cores up to the free cores; the profile gives the build time and the peak memory at each count, and a mixed-integer program picks at most one count per task so that the free cores, the free memory and the plan's inode budget hold. The tasks the node already holds keep their cores and memory. A task expected to take longer than seconds_left is not started. status is start, wait, complete, stuck or stopped, and each is a result, not a tool error: start carries start, a list of tasks with id, cores, mem_mb, seconds (the expected build time), text with the eb arguments, and cpu when set, with method (priority or milp) and lines, one `<id><TAB><cores><TAB><mem_mb><TAB><eb arguments>` per task; wait means nothing more fits now, so ask again; complete means every task built; stuck means no task runs and no task left can start, named in blocked. expired names the tasks whose lease ended and that are handed out again. exit_code is the status the command exits with: 0, 75 for wait, 76 for complete, 77 for stuck. done, failed, running and tasks count the run. lock_kind is flock (default) or posix; lock_wait is the seconds to wait for the lock (60; 0 waits without limit). now is the RFC 3339 time of the call, absent for the clock. text is the status line the command writes to standard error, or the answer as one JSON line with json.",
+            &[
+                ("plan_dir", "string"),
+                ("worker", "string"),
+                ("cores", "integer"),
+            ],
+            &[
+                ("mem_mb", "integer"),
+                ("seconds_left", "integer"),
+                ("profiles", "string"),
+                ("done", "array"),
+                ("failed", "array"),
+                ("stop", "boolean"),
+                ("lease", "integer"),
+                ("lock_kind", "string"),
+                ("lock_wait", "integer"),
+                ("now", "string"),
+                ("json", "boolean"),
+            ],
+        ),
+        tool_with_optional(
             "eb_stack_admit",
             "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is required and is a file with inodes_available, or inodes_soft and inodes_used; `-` is not read as standard input. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error. The tool runs no program: quota_gpfs, quota_user, and mmlsquota (the CLI's mmlsquota read), live_jobs_user, live_jobs_skip, and squeue (the CLI's squeue read), and the removed quota_cmd and live_jobs_cmd are each a tool error: pass quota_json and live_jobs.",
             &[
@@ -1900,6 +1923,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_stack_footprints" => stack_footprints_tool(arguments),
         "eb_stack_schedule" => stack_schedule_tool(arguments),
         "eb_stack_next" => stack_next_tool(arguments),
+        "eb_stack_fill" => stack_fill_tool(arguments),
         "eb_stack_admit" => stack_admit_tool(arguments),
         "eb_stack_arch" => stack_arch_tool(arguments),
         "eb_stack_files" => stack_files_tool(arguments),
@@ -4592,6 +4616,68 @@ fn stack_next_tool(arguments: &Value) -> Result<Value, String> {
     result["exit_code"] = json!(run.exit_code());
     if let Some(line) = run.line() {
         result["line"] = Value::String(line);
+    }
+    Ok(result)
+}
+
+/// `stack fill` exits 75, 76 or 77 for wait, complete and stuck. A tool call
+/// has no exit status, so those answers are results: `status` names the
+/// answer and `exit_code` carries the status the command exits with.
+fn stack_fill_tool(arguments: &Value) -> Result<Value, String> {
+    let cores = optional_u32(arguments, "cores")?.ok_or("cores is required")?;
+    let mut ended: Vec<crate::schedule_run::Ended> = Vec::new();
+    for done in string_array(arguments, "done")? {
+        // A suffix after the last `=` that is a whole number is the build
+        // time; any other entry is a task id as it stands.
+        let (task, seconds) = match done.rsplit_once('=') {
+            Some((task, seconds)) => match seconds.parse::<u64>() {
+                Ok(seconds) => (task.to_string(), Some(seconds)),
+                Err(_) => (done.clone(), None),
+            },
+            None => (done.clone(), None),
+        };
+        ended.push(crate::schedule_run::Ended {
+            task,
+            built: true,
+            seconds,
+        });
+    }
+    for task in string_array(arguments, "failed")? {
+        ended.push(crate::schedule_run::Ended {
+            task,
+            built: false,
+            seconds: None,
+        });
+    }
+    let request = crate::schedule_run::FillRequest {
+        plan_dir: required_path(arguments, "plan_dir")?,
+        worker: required_string(arguments, "worker")?,
+        cores,
+        mem_mb: optional_u64(arguments, "mem_mb")?,
+        seconds_left: optional_u64(arguments, "seconds_left")?,
+        profiles: optional_path(arguments, "profiles"),
+        ended,
+        stop: optional_bool(arguments, "stop"),
+        lease_s: optional_u64(arguments, "lease")?,
+        lock_kind: match optional_string(arguments, "lock_kind") {
+            None => crate::inode_budget::LockKind::default(),
+            Some(name) => crate::inode_budget::LockKind::parse(&name).map_err(|e| e.to_string())?,
+        },
+        lock_wait_s: optional_u64(arguments, "lock_wait")?.unwrap_or(60),
+        now: optional_string(arguments, "now"),
+    };
+    let run = crate::schedule_run::run_stack_fill(&request).map_err(workflow_error)?;
+    let text = if optional_bool(arguments, "json") {
+        serde_json::to_string(&run).map_err(|error| error.to_string())?
+    } else {
+        run.summary()
+    };
+    let mut result = serde_json::to_value(&run).map_err(|error| error.to_string())?;
+    result["text"] = Value::String(text);
+    result["exit_code"] = json!(run.exit_code());
+    let lines = run.lines();
+    if !lines.is_empty() {
+        result["lines"] = json!(lines);
     }
     Ok(result)
 }
