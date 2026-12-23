@@ -1,0 +1,158 @@
+#+TITLE: Run a shard plan with workers that pull tasks
+#+OPTIONS: toc:t num:nil author:nil
+
+What it does: ~stack shard~ writes ~schedule.json~ beside ~plan.json~,
+the same build list as a graph of tasks. ~stack schedule~ compares the
+fixed shards with workers that take tasks from that graph, and
+~stack next~ hands one worker its next task.
+
+Why you'd use it: a fixed plan decides the split once. Every shard waits
+for the prelude, and a lane that ends early cannot take a line from a
+lane that is still busy. With pulled tasks the assignment stays open
+until a worker is free, and a line starts when the tasks it needs are
+done. The flags and the fields are in
+[[file:../reference/cli.org][the CLI reference]]; the split itself is
+[[file:stack-shard.org][Split a Jenkins build list into shards]].
+
+* What ~schedule.json~ holds
+
+Write a plan as usual:
+
+#+begin_src bash
+eb-stack stack shard \
+  --build-list zen4.list \
+  --easyconfigs easyconfigs \
+  --shards 4 \
+  --inode-quota 3000000 --inode-margin 100000 \
+  --inode-footprints footprints.json \
+  --out-dir shards
+#+end_src
+
+~shards/schedule.json~ has one task per build-list line, with the id
+~L<number>~, and one task per module that two or more lines need and
+that is no line's own module, with the id ~M:<Name/VersionFull>~. A
+module only one line needs belongs to that line's task and is built by
+that line's ~eb --robot~. Each task lists in ~needs~ the ids of the
+tasks it waits for, so no two tasks build the same module. A task also
+carries ~text~, the ~eb~ arguments as a build-list line, its ~weight~,
+and ~inodes~, its peak on scratch. ~inode_budget~ is the quota minus the
+margin.
+
+* Compare the fixed plan with pulled tasks
+
+#+begin_src bash
+eb-stack stack schedule --plan-dir shards --workers 4
+#+end_src
+
+The command prints one line of ~key=value~ fields. ~static~ is the time
+of the fixed plan in the plan's weight unit: the prelude wave by wave,
+then the shards, at most ~max_concurrent_shards~ at once. ~pulled~ is
+the time when four workers take tasks from the graph as they come free,
+under the inode budget. ~bound~ is the time no schedule on four workers
+beats. With ~--weights~ in seconds all three are seconds; with the
+default weight they count modules. ~inodes_peak~ and ~inode_budget~ show
+the largest sum of inodes of tasks running at once and the budget above
+it. Run it with the worker counts you can get and read ~static~ against
+~pulled~ for each.
+
+~--json~ adds ~slots~: every task with its worker, start and end, which
+is the schedule the comparison simulates.
+
+* Run a worker
+
+Each worker runs one loop. ~stack next~ prints a task as
+~<id><TAB><eb arguments>~ and exits 0; the worker builds it and asks
+again, reporting what it ended. The other exit statuses say what to do
+when there is no task:
+
+| Status | Meaning | The worker |
+|-
+| 0 | A task is on stdout | builds it, then reports ~--done ID~ or ~--failed ID~ with the next call |
+| 75 | Nothing can start yet | sleeps and asks again |
+| 76 | Every task built | exits 0 |
+| 77 | The tasks left all wait for a failed task | exits 1 |
+
+#+begin_src bash
+#!/usr/bin/env bash
+plan=shards
+workers=4
+worker="$(hostname -s)-$$"
+report=()
+
+while true; do
+  line=$(eb-stack stack next --plan-dir "$plan" \
+    --worker "$worker" --workers "$workers" "${report[@]}")
+  status=$?
+  report=()
+  case "$status" in
+    0)
+      id=${line%%$'\t'*}
+      arguments=${line#*$'\t'}
+      start=$SECONDS
+      # The arguments are a build-list line and split on spaces.
+      if eb $arguments; then
+        report=(--done "$id" --seconds "$((SECONDS - start))")
+      else
+        report=(--failed "$id")
+      fi
+      ;;
+    75) sleep 30 ;;
+    76) exit 0 ;;
+    77) exit 1 ;;
+    *) exit "$status" ;;
+  esac
+done
+#+end_src
+
+Start the loop once per worker, each with its own ~--worker~ name, and
+give every worker the same ~--workers~ count: at most that many tasks
+are held at once. The name is letters, digits, ~.~, ~_~ and ~-~. The
+state is ~shards/schedule-state.json~, changed under
+~shards/schedule-state.lock~, so workers on several nodes share the plan
+directory. On a shared file system pass the ~--lock-kind~ that file
+system carries between nodes, the same for every worker.
+
+A worker that asks while it holds a task is told the same task. A loop
+that restarts after an interrupted job therefore builds the task it
+held. A worker whose job is about to end reports its last task and takes no other with
+~--stop~:
+
+#+begin_src bash
+eb-stack stack next --plan-dir shards --worker "$worker" --workers 4 \
+  --done "$id" --stop
+#+end_src
+
+A plan made with ~--lift-cpu-prerequisites~ has tasks that build under
+the CPU prefix. ~--json~ prints the task with ~cpu~ set for those, in
+place of the task line, and the loop reads ~task.id~ and ~task.text~
+from it.
+
+* How a task is chosen
+
+A task is ready when every task in its ~needs~ is done. Its priority is
+the heaviest chain of work behind it: its own weight plus the heaviest
+path through the tasks that wait for it. The asking worker is told the
+ready task with the highest priority, so the longest chain goes first.
+
+The tasks held at once also stay under the inode budget. When the
+budget holds the heaviest ready tasks together, they are the choice.
+When it cannot, a mixed-integer program picks the set of ready tasks
+that fits the free workers and the free inodes with the largest summed
+priority. HiGHS solves it in a default build; ~solver=~ on the
+~stack schedule~ line names the solver the binary links. ~method~ in the ~--json~ answer says which of
+the two decided, ~priority~ or ~milp~.
+
+* When a task fails
+
+~--failed ID~ records the task as failed. The tasks that wait for it,
+directly or through another task, cannot build; every other task goes on
+as before. The workers keep pulling until the tasks left all wait for a
+failed task, and then each gets status 77 with the ids on stderr after
+~blocked=~.
+
+The state file keeps the failed task, so the tasks behind it stay
+unbuilt for that run. A changed ~schedule.json~ is another plan:
+~stack next~ refuses the state file of the earlier one, and moving that
+file away starts the changed plan from its first task.
+
+~eb_stack_schedule~ and ~eb_stack_next~ are the same commands over MCP.

@@ -92,7 +92,7 @@ absolute path there.
 
 * Tools
 
-The catalog has 72 tools. ~tools/list~ returns one tool for each CLI
+The catalog has 74 tools. ~tools/list~ returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. ~mcp~ publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The ~text~ field
@@ -124,6 +124,8 @@ name in the schema ~tools/list~ returns. The
 | ~stack shard~ | ~eb_stack_shard~ |
 | ~stack capacity~ | ~eb_stack_capacity~ |
 | ~stack footprints~ | ~eb_stack_footprints~ |
+| ~stack schedule~ | ~eb_stack_schedule~ |
+| ~stack next~ | ~eb_stack_next~ |
 | ~stack admit~ | ~eb_stack_admit~ |
 | ~stack easystack~ | ~eb_stack_easystack~ |
 | ~stack sections~ | ~eb_stack_sections~ |
@@ -182,6 +184,14 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 
 ~eb_build_test~, ~eb_easyblock_dry_run~ and ~eb_campaign_run~ run only
 when ~EB_STACK_ALLOW_BUILD=1~; see [[*The build switch][the build switch]].
+
+~eb_stack_next~ answers a worker the way ~stack next~ does, and a tool
+call has no exit status. ~wait~, ~complete~ and ~stuck~ are results, not
+tool errors: ~status~ names the answer, ~exit_code~ is the status the
+command exits with (0, 75, 76 or 77), ~task~ and ~line~ carry the task
+on ~start~, and ~text~ is the status line the command writes to standard
+error. The state is ~schedule-state.json~ in ~plan_dir~, so ~plan_dir~
+is written and lies inside the workspace root.
 
 * What a tool call cannot do
 
@@ -282,6 +292,8 @@ element.
 | ~eb_stack_shard~ | ~build_list~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~pr_tree~ (after ~KEY=~), ~installed~, ~installed_modules_dir~, ~weights~, ~inode_footprints~, ~easyconfigs_repo~, ~storage_policy~ | ~commit_cache~, ~out_dir~ |
 | ~eb_stack_capacity~ | ~snapshot~ | - |
 | ~eb_stack_footprints~ | ~ledger~, ~table~ | ~out~ |
+| ~eb_stack_schedule~ | ~plan_dir~ | - |
+| ~eb_stack_next~ | - | ~plan_dir~ (~schedule-state.json~ and ~schedule-state.lock~ inside it) |
 | ~eb_stack_admit~ | ~quota_json~ | ~lock~, ~reservations~ |
 | ~eb_stack_arch~ | ~easystack~, ~easyconfigs~, ~installed~ (after ~KEY=~), ~additional_arch~ (after ~KEY=~), ~unsupported~ | - |
 | ~eb_stack_files~ | ~easystack~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~easyconfigs_repo~, ~sourcepath~, ~path_map~ (after ~KEY=~) | - |
