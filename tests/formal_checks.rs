@@ -1,0 +1,337 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const LEAN_PIN: &str = "leanprover/lean4:v4.34.1";
+
+const LEAN_BROKEN: [&str; 6] = [
+    "musl_selects_microlp",
+    "other_selects_highs",
+    "musl_links_microlp",
+    "other_links_highs",
+    "name_is_linked",
+    "targets_choose_different_solvers",
+];
+
+const CHECKER_BROKEN: [(&str, &str); 3] = [
+    ("Schedule-broken.cfg", "NeedsComeFirst"),
+    ("Schedule-broken-workers.cfg", "WorkerBound"),
+    ("Schedule-broken-exclusive.cfg", "ExclusiveAlone"),
+];
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
+fn section<'a>(manifest: &'a str, header: &str) -> &'a str {
+    let start = manifest
+        .find(header)
+        .unwrap_or_else(|| panic!("Cargo.toml has no {header}"))
+        + header.len();
+    let rest = &manifest[start..];
+    let end = rest.find("\n[").unwrap_or(rest.len());
+    &rest[..end]
+}
+
+fn good_lp_features(edge: &str) -> String {
+    let line = edge
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("good_lp"))
+        .expect("good_lp edge");
+    let features = line.split("features = [").nth(1).expect("good_lp features");
+    features.to_string()
+}
+
+fn lean_body<'a>(model: &'a str, name: &str) -> &'a str {
+    let head = format!("def {name} : Target → Solver");
+    let start = model
+        .find(&head)
+        .unwrap_or_else(|| panic!("SolverChoice.lean has no {name}"));
+    let rest = &model[start..];
+    let end = rest.find("\n\n").unwrap_or(rest.len());
+    &rest[..end]
+}
+
+fn lean_arm(body: &str, target: &str) -> String {
+    let prefix = format!("| Target.{target} => Solver.");
+    body.lines()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("no arm for Target.{target}"))
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn cargo_links_one_solver_per_target() {
+    let manifest = read(&repo().join("Cargo.toml"));
+    assert!(
+        !manifest.contains("solver-highs") && !manifest.contains("solver-microlp"),
+        "Cargo.toml still declares a solver feature"
+    );
+    let other = good_lp_features(section(
+        &manifest,
+        "[target.'cfg(not(target_env = \"musl\"))'.dependencies]",
+    ));
+    assert!(
+        other.contains("\"highs\"") && !other.contains("microlp"),
+        "{other}"
+    );
+    let musl = good_lp_features(section(
+        &manifest,
+        "[target.'cfg(target_env = \"musl\")'.dependencies]",
+    ));
+    assert!(
+        musl.contains("\"microlp\"") && !musl.contains("highs"),
+        "{musl}"
+    );
+}
+
+#[test]
+fn solver_name_follows_the_target() {
+    let expected = if cfg!(target_env = "musl") {
+        "microlp"
+    } else {
+        "highs"
+    };
+    assert_eq!(eb_stack::schedule::solver_name(), expected);
+}
+
+#[test]
+fn lean_solver_choice_follows_the_target() {
+    let model = read(&repo().join("formal/SolverChoice.lean"));
+    assert!(
+        !model.contains("solverHighs") && !model.contains("solverMicrolp"),
+        "SolverChoice.lean still models solver features"
+    );
+    for name in ["solverName", "linkedSolver"] {
+        let body = lean_body(&model, name);
+        assert_eq!(lean_arm(body, "musl"), "microlp", "{name}");
+        assert_eq!(lean_arm(body, "other"), "highs", "{name}");
+    }
+    let source = read(&repo().join("src/schedule.rs"));
+    let name = source
+        .split("pub fn solver_name()")
+        .nth(1)
+        .expect("solver_name");
+    let body = name.split("\n}\n").next().expect("solver_name body");
+    let musl = body
+        .split("#[cfg(target_env = \"musl\")]")
+        .nth(1)
+        .expect("musl arm");
+    assert!(musl.contains("\"microlp\""), "{body}");
+    let other = body
+        .split("#[cfg(not(target_env = \"musl\"))]")
+        .nth(1)
+        .expect("other arm");
+    let other_arm = other.split("#[cfg").next().unwrap_or(other);
+    assert!(other_arm.contains("\"highs\""), "{body}");
+}
+
+#[test]
+fn lean_toolchain_is_pinned() {
+    let pin = read(&repo().join("formal/lean-toolchain"));
+    assert_eq!(pin.trim(), LEAN_PIN);
+}
+
+#[test]
+fn every_lean_theorem_has_a_broken_variant() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("SolverChoice.lean"));
+    let theorems: Vec<&str> = model
+        .lines()
+        .filter_map(|line| line.strip_prefix("theorem "))
+        .map(|rest| rest.split([' ', ':']).next().unwrap_or(rest))
+        .collect();
+    assert_eq!(theorems, LEAN_BROKEN);
+    let mut listed: Vec<String> = fs::read_dir(formal.join("broken"))
+        .expect("formal/broken")
+        .map(|entry| {
+            entry
+                .expect("broken entry")
+                .path()
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .expect("broken name")
+                .to_string()
+        })
+        .collect();
+    listed.sort();
+    let mut expected: Vec<String> = LEAN_BROKEN.iter().map(|name| name.to_string()).collect();
+    expected.sort();
+    assert_eq!(listed, expected);
+    for name in LEAN_BROKEN {
+        let broken = read(&formal.join("broken").join(format!("{name}.lean")));
+        assert!(broken.contains(&format!("theorem {name}")), "{name}");
+        assert_ne!(broken, model, "{name} repeats SolverChoice.lean");
+    }
+}
+
+#[test]
+fn schedule_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("Schedule.tla"));
+    let good = read(&formal.join("Schedule.cfg"));
+    for invariant in ["NeedsComeFirst", "WorkerBound", "ExclusiveAlone"] {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+    for guard in ["IgnoreNeeds", "IgnoreWorkerBound", "IgnoreExclusive"] {
+        assert!(
+            good.contains(&format!("CONSTANT {guard} = FALSE")),
+            "{guard}"
+        );
+    }
+    let pairs = [
+        ("Schedule-broken.cfg", "IgnoreNeeds"),
+        ("Schedule-broken-workers.cfg", "IgnoreWorkerBound"),
+        ("Schedule-broken-exclusive.cfg", "IgnoreExclusive"),
+    ];
+    for (config, guard) in pairs {
+        let text = read(&formal.join(config));
+        assert!(
+            text.contains(&format!("CONSTANT {guard} = TRUE")),
+            "{config}"
+        );
+    }
+}
+
+#[test]
+fn the_build_runs_the_formal_checks() {
+    let ci = read(&repo().join(".github/workflows/ci_test.yml"));
+    assert!(ci.contains("--test formal_checks"), "ci_test.yml");
+    assert!(ci.contains("EB_STACK_FORMAL: \"1\""), "ci_test.yml");
+    let pixi = read(&repo().join("pixi.toml"));
+    assert!(pixi.contains("--test formal_checks"), "pixi.toml");
+    assert!(pixi.contains("EB_STACK_FORMAL = \"1\""), "pixi.toml");
+}
+
+fn formal_requested() -> bool {
+    match std::env::var("EB_STACK_FORMAL") {
+        Ok(value) => value == "1",
+        Err(_) => {
+            eprintln!("EB_STACK_FORMAL is unset; the formal checkers did not run");
+            false
+        }
+    }
+}
+
+fn run(command: &mut Command) -> Output {
+    command
+        .output()
+        .unwrap_or_else(|error| panic!("start {command:?}: {error}"))
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn lean() -> String {
+    std::env::var("LEAN").unwrap_or_else(|_| "lean".to_string())
+}
+
+fn run_lean(formal: &Path, file: &str) -> Output {
+    run(Command::new(lean()).arg(file).current_dir(formal))
+}
+
+#[test]
+fn lean_accepts_the_solver_choice_and_rejects_each_broken_variant() {
+    if !formal_requested() {
+        return;
+    }
+    let formal = repo().join("formal");
+    let version = text(&run(Command::new(lean())
+        .arg("--version")
+        .current_dir(&formal)));
+    assert!(version.contains("version 4.34.1,"), "{version}");
+    let good = run_lean(&formal, "SolverChoice.lean");
+    assert!(good.status.success(), "{}", text(&good));
+    for name in LEAN_BROKEN {
+        let file = format!("broken/{name}.lean");
+        let broken = run_lean(&formal, &file);
+        let output = text(&broken);
+        assert!(!broken.status.success(), "{file} was accepted:\n{output}");
+        assert!(
+            output.contains("is false"),
+            "{file} failed for another reason:\n{output}"
+        );
+    }
+}
+
+fn scratch(label: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(label);
+    fs::create_dir_all(&dir).expect("scratch directory");
+    dir
+}
+
+fn run_checker(config: &str, label: &str) -> Output {
+    let root = repo();
+    let jar = std::env::var("FORMAL_CHECKER_JAR").unwrap_or_else(|_| "tla2tools.jar".to_string());
+    let jar = root.join(jar);
+    assert!(
+        jar.is_file(),
+        "no Temporal Logic of Actions checker at {}",
+        jar.display()
+    );
+    let metadir = scratch(label);
+    run(Command::new("java")
+        .arg("-cp")
+        .arg(&jar)
+        .args([
+            "tlc2.TLC",
+            "-workers",
+            "1",
+            "-nowarning",
+            "-noGenerateSpecTE",
+            "-metadir",
+        ])
+        .arg(&metadir)
+        .args([
+            "-config",
+            &format!("formal/{config}"),
+            "formal/Schedule.tla",
+        ])
+        .current_dir(&root))
+}
+
+#[test]
+fn checker_accepts_the_schedule_model() {
+    if !formal_requested() {
+        return;
+    }
+    let output = run_checker("Schedule.cfg", "schedule-good");
+    let report = text(&output);
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("Model checking completed. No error has been found."),
+        "{report}"
+    );
+}
+
+#[test]
+fn checker_rejects_each_broken_schedule_config() {
+    if !formal_requested() {
+        return;
+    }
+    for (config, invariant) in CHECKER_BROKEN {
+        let output = run_checker(config, config);
+        let report = text(&output);
+        assert!(!output.status.success(), "{config} was accepted:\n{report}");
+        assert!(
+            report.contains(&format!("Invariant {invariant} is violated.")),
+            "{config}:\n{report}"
+        );
+    }
+}

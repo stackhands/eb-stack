@@ -41,6 +41,47 @@ jobs:
       - name: Cargo source package
         run: cargo package --locked
 
+  formal:
+    name: Lean 4 and Temporal Logic of Actions checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install Lean 4.34.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/lean-4.34.1-linux.tar.zst"
+          curl --fail --location --silent --show-error --output "$archive" \
+            https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-linux.tar.zst
+          echo "47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4  $archive" | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/lean"
+          zstd --decompress --stdout "$archive" | tar -xf - -C "$RUNNER_TEMP/lean"
+          lean_bin="$(find "$RUNNER_TEMP/lean" -type f -path '*/bin/lean' | head -n 1)"
+          test -x "$lean_bin"
+          dirname "$lean_bin" >> "$GITHUB_PATH"
+      - name: Install the Temporal Logic of Actions checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v java >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y default-jre-headless
+          fi
+          jar="$RUNNER_TEMP/tla2tools.jar"
+          curl --fail --location --silent --show-error --output "$jar" \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7  $jar" | sha256sum --check -
+          echo "FORMAL_CHECKER_JAR=$jar" >> "$GITHUB_ENV"
+      - name: Formal checks
+        env:
+          EB_STACK_FORMAL: "1"
+        run: cargo test --locked --test formal_checks -- --nocapture
+
   ledger:
     name: ledger proofs and writer exclusion
     runs-on: ubuntu-latest

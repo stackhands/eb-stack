@@ -345,3 +345,13 @@ report is status 1 and the agent stops.
 
 ~eb_stack_schedule~, ~eb_stack_next~ and ~eb_stack_fill~ are the same
 commands over MCP.
+
+* Formal checks
+
+~formal/SolverChoice.lean~ covers ~solver_name~ in ~src/schedule.rs~ and
+the ~good_lp~ edges in ~Cargo.toml~.
+A musl build selects and links microlp.
+Every other target selects and links HiGHS.
+~formal/Schedule.tla~ covers ~simulate~ in ~src/schedule.rs~.
+The ~formal~ job of the test workflow runs both checks through
+~tests/formal_checks.rs~.
