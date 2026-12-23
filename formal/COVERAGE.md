@@ -1,5 +1,7 @@
 # Formal coverage
 
+## Schedule and solver choice
+
 `formal/SolverChoice.lean` covers `solver_name` in `src/schedule.rs`.
 The file also covers the `good_lp` edges in `Cargo.toml`.
 A musl build selects and links microlp.
@@ -45,3 +47,143 @@ From the top of the repository, pass that jar to the formal task:
 ```sh
 FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal
 ```
+
+## Dependency walk and file list
+
+`formal/DepWalk.lean` covers `class_of`, `classify_entry` and `visit_allowed` in `src/dep_versions.rs`.
+`class_of` descends a directory, keeps a regular file, and skips a symbolic link.
+An unknown listing uses the `lstat` type.
+`classify_entry` calls `lstat` only for an unknown listing.
+`visit_allowed` is false once 400000 directory entries have been read.
+Entry 400000 is read.
+Entry 400001 is refused.
+`formal/broken/unknown_dir_descends.lean` skips an unknown listing.
+Lean rejects `unknown_dir_descends` on that file.
+`formal/broken/unknown_file_is_kept.lean` skips an unknown regular file.
+Lean rejects `unknown_file_is_kept` on that file.
+`formal/broken/unknown_symlink_is_skipped.lean` descends an unknown symbolic link.
+Lean rejects `unknown_symlink_is_skipped` on that file.
+`unknown_other_is_skipped` states that `class_of` skips an unknown listing whose `lstat` type is still unknown.
+`formal/broken/unknown_other_is_skipped.lean` keeps an unknown listing whose `lstat` type is still unknown.
+Lean rejects `unknown_other_is_skipped` on that file.
+`formal/broken/symlink_is_not_followed.lean` descends a symbolic link.
+Lean rejects `symlink_is_not_followed` on that file.
+`formal/broken/known_dir_ignores_stated.lean` lets a known directory take the stated type.
+Lean rejects `known_dir_ignores_stated` on that file.
+`formal/broken/known_file_ignores_stated.lean` lets a known file take the stated type.
+Lean rejects `known_file_ignores_stated` on that file.
+`formal/broken/unknown_needs_stat.lean` leaves an unknown listing unstated.
+Lean rejects `unknown_needs_stat` on that file.
+`formal/broken/known_needs_no_stat.lean` states a known listing.
+Lean rejects `known_needs_no_stat` on that file.
+`formal/broken/visit_admits_last.lean` refuses entry 400000.
+Lean rejects `visit_admits_last` on that file.
+`formal/broken/visit_refuses_at_cap.lean` admits entry 400001.
+Lean rejects `visit_refuses_at_cap` on that file.
+`formal/DepWalk.tla` covers the same functions.
+`formal/DepWalk.tla` extends Naturals because `VisitBound` uses the range operator.
+`UnknownDirDescended` requires an unknown directory to be descended after a stat.
+`UnknownFileKept` requires an unknown regular file to be kept after a stat.
+`UnknownSymlinkSkipped` requires an unknown symbolic link to be skipped after a stat.
+`UnknownOtherSkipped` requires an unknown listing whose `lstat` type is still unknown to be skipped after a stat.
+`SymlinkNotFollowed` requires a symbolic link to be skipped without a stat.
+`KnownNoStat` requires a known directory or file to be classified without a stat.
+`VisitBound` keeps the entry count inside `0..MaxEntries`.
+The model sets `MaxEntries` to 3.
+The implementation cap is 400000.
+The good config keeps `StatUnknown` true.
+The good config sets `FollowSymlink`, `AdmitPast`, `StatKnown`, `SkipUnknownFile`, `FollowUnknownSymlink` and `KeepUnknownOther` false.
+The dependency-walk model generates 240 states and finds 160 distinct states at depth 6.
+The added invariants leave those steps unchanged.
+`formal/DepWalk-broken-unknown.cfg` sets `StatUnknown` false.
+The model checker reports a violation of `UnknownDirDescended`.
+The counterexample decides `skip` for an unknown listing whose `lstat` type is `dir`, and `statCalled` stays false.
+`formal/DepWalk-broken-file.cfg` sets `SkipUnknownFile` true.
+The model checker reports a violation of `UnknownFileKept`.
+`formal/DepWalk-broken-unknown-symlink.cfg` sets `FollowUnknownSymlink` true.
+The model checker reports a violation of `UnknownSymlinkSkipped`.
+`formal/DepWalk-broken-other.cfg` sets `KeepUnknownOther` true.
+The model checker reports a violation of `UnknownOtherSkipped`.
+`formal/DepWalk-broken-symlink.cfg` sets `FollowSymlink` true.
+The model checker reports a violation of `SymlinkNotFollowed`.
+The counterexample decides `descend` for a symbolic link whose stated type is `dir`, and `statCalled` is true.
+`formal/DepWalk-broken-known.cfg` sets `StatKnown` true.
+The model checker reports a violation of `KnownNoStat`.
+`formal/DepWalk-broken-bound.cfg` sets `AdmitPast` true.
+The model checker reports a violation of `VisitBound`.
+The counterexample reaches `visited` = 4 with `MaxEntries` = 3.
+`formal/FileList.lean` covers `action_of` and `lstat_called` in `src/easyconfig_tree.rs`.
+`action_of` descends a directory.
+An unknown listing uses the `lstat` type.
+An unknown file is recorded.
+An unknown symbolic link to a directory inside the roots is descended.
+A known directory, file, or symbolic link keeps the listing type.
+A symbolic link directory inside the roots is descended.
+A symbolic link whose target leaves the roots stays out of the file list.
+A symbolic link to a file inside the roots is recorded.
+`formal/broken/unknown_dir_is_descended.lean` records an unknown directory as a file.
+Lean rejects `unknown_dir_is_descended` on that file.
+`formal/broken/unknown_file_is_recorded.lean` descends an unknown file.
+Lean rejects `unknown_file_is_recorded` on that file.
+`formal/broken/unknown_symlink_dir_inside_is_descended.lean` records that symbolic link.
+Lean rejects `unknown_symlink_dir_inside_is_descended` on that file.
+`unknown_other_is_recorded` states that an unknown listing whose `lstat` type is still unknown is recorded after `lstat`.
+`formal/broken/unknown_other_is_recorded.lean` skips an unknown listing whose `lstat` type is still unknown.
+Lean rejects `unknown_other_is_recorded` on that file.
+`unknown_escaping_symlink_is_skipped` states that `action_of` skips an unknown symbolic link outside the roots after `lstat`.
+`formal/broken/unknown_escaping_symlink_is_skipped.lean` descends an unknown symbolic link directory outside the roots.
+Lean rejects `unknown_escaping_symlink_is_skipped` on that file.
+`formal/broken/known_listing_needs_no_lstat.lean` calls `lstat` for a known listing.
+Lean rejects `known_listing_needs_no_lstat` on that file.
+`formal/broken/symlink_dir_inside_is_descended.lean` skips a symbolic link directory inside the roots.
+Lean rejects `symlink_dir_inside_is_descended` on that file.
+`formal/broken/escaping_symlink_is_skipped.lean` descends a symbolic link directory outside the roots.
+Lean rejects `escaping_symlink_is_skipped` on that file.
+`formal/broken/symlink_file_inside_is_recorded.lean` descends a symbolic link to a file.
+Lean rejects `symlink_file_inside_is_recorded` on that file.
+`formal/FileList.tla` covers the same two functions.
+`formal/FileList.tla` extends Naturals because `ClassIndex` uses the range operator.
+The model decides one directory entry.
+The listing class is one of four values, numbered `0..3`.
+`files_under` has no visit cap.
+The dependency walk cap stays 400000.
+`UnknownDirDescended` requires an unknown directory to be descended after `lstat`.
+`UnknownFileRecorded` requires an unknown file to be recorded after `lstat`.
+`UnknownSymlinkDirInside` requires that inside link to be descended after `lstat`.
+`UnknownOtherRecorded` requires an unknown listing whose `lstat` type is still unknown to be recorded after `lstat`.
+`UnknownEscapingSymlinkSkipped` requires an unknown symbolic link outside the roots to be skipped after `lstat`.
+`KnownNeedsNoStat` requires a known listing to skip `lstat`.
+`SymlinkDirInside` requires a symbolic link directory inside the roots to be descended.
+`EscapingSymlinkSkipped` requires a symbolic link outside the roots to be skipped.
+`SymlinkFileInside` requires a symbolic link to a file inside the roots to be recorded.
+The good config sets every broken constant false.
+That run generated 192 states and found 128 distinct states.
+The depth of the search is 2.
+`formal/FileList-broken-unknown.cfg` sets `RecordUnknownDir` true.
+The model checker reports a violation of `UnknownDirDescended`.
+The counterexample records an unknown listing whose `lstat` type is `dir`, and `statCalled` stays false.
+`formal/FileList-broken-file.cfg` sets `DescendUnknownFile` true.
+The model checker reports a violation of `UnknownFileRecorded`.
+The counterexample descends an unknown listing whose `lstat` type is `file`.
+`formal/FileList-broken-symlink.cfg` sets `SkipUnknownSymlink` true.
+The model checker reports a violation of `UnknownSymlinkDirInside`.
+The counterexample records an unknown symbolic link to a directory inside the roots.
+`formal/FileList-broken-other.cfg` sets `SkipUnknownOther` true.
+The model checker reports a violation of `UnknownOtherRecorded`.
+`formal/FileList-broken-unknown-outside.cfg` sets `FollowUnknownOutside` true.
+The model checker reports a violation of `UnknownEscapingSymlinkSkipped`.
+`formal/FileList-broken-stat.cfg` sets `StatKnown` true.
+The model checker reports a violation of `KnownNeedsNoStat`.
+The counterexample sets `statCalled` for a known directory.
+`formal/FileList-broken-inside.cfg` sets `SkipInside` true.
+The model checker reports a violation of `SymlinkDirInside`.
+The counterexample skips a symbolic link directory inside the roots.
+`formal/FileList-broken-outside.cfg` sets `FollowOutside` true.
+The model checker reports a violation of `EscapingSymlinkSkipped`.
+The counterexample descends a symbolic link directory outside the roots.
+`formal/FileList-broken-linkfile.cfg` sets `DescendSymlinkFile` true.
+The model checker reports a violation of `SymlinkFileInside`.
+The counterexample descends a symbolic link to a file inside the roots.
+`formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
+`elan` reads that file when the working directory is `formal/`.
+`tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk and file-list checks.
