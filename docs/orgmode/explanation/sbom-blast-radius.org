@@ -992,7 +992,7 @@ table. ~reverse=0~ again, for the same reason as the CMakeMake run.
 
 * The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 74 tools. ~tools/list~ prints
+The Model Context Protocol (MCP) catalog has 75 tools. ~tools/list~ prints
 their names:
 
 #+begin_src bash
@@ -1039,6 +1039,7 @@ eb_stack_shard
 eb_stack_footprints
 eb_stack_schedule
 eb_stack_next
+eb_stack_fill
 eb_stack_admit
 eb_stack_arch
 eb_stack_files
@@ -1078,7 +1079,7 @@ eb_ledger_ingest_closure
 eb_ledger_move
 #+end_src
 
-That is 74 tools.
+That is 75 tools.
 ~eb_stack_sbom~ writes the CycloneDX file ~stack sbom~ writes.
 Its ~tools/list~ description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 ~eb_stack_sbom~ reads the Cbc lock. The server writes only inside its

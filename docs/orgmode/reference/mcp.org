@@ -92,7 +92,7 @@ absolute path there.
 
 * Tools
 
-The catalog has 74 tools. ~tools/list~ returns one tool for each CLI
+The catalog has 75 tools. ~tools/list~ returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. ~mcp~ publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The ~text~ field
@@ -126,6 +126,7 @@ name in the schema ~tools/list~ returns. The
 | ~stack footprints~ | ~eb_stack_footprints~ |
 | ~stack schedule~ | ~eb_stack_schedule~ |
 | ~stack next~ | ~eb_stack_next~ |
+| ~stack fill~ | ~eb_stack_fill~ |
 | ~stack admit~ | ~eb_stack_admit~ |
 | ~stack easystack~ | ~eb_stack_easystack~ |
 | ~stack sections~ | ~eb_stack_sections~ |
@@ -192,6 +193,13 @@ command exits with (0, 75, 76 or 77), ~task~ and ~line~ carry the task
 on ~start~, and ~text~ is the status line the command writes to standard
 error. The state is ~schedule-state.json~ in ~plan_dir~, so ~plan_dir~
 is written and lies inside the workspace root.
+
+~eb_stack_fill~ answers a node the way ~stack fill~ does, with the same
+~status~ and ~exit_code~. ~done~ and ~failed~ are arrays of strings; a
+~done~ entry is a task id, or the id, ~=~ and the seconds the build
+took. ~start~ lists the tasks to start with ~id~, ~cores~, ~mem_mb~,
+~seconds~ and ~text~, and ~lines~ carries the task lines the command
+prints. ~plan_dir~ is written, and ~profiles~ is read.
 
 * What a tool call cannot do
 
@@ -294,6 +302,7 @@ element.
 | ~eb_stack_footprints~ | ~ledger~, ~table~ | ~out~ |
 | ~eb_stack_schedule~ | ~plan_dir~ | - |
 | ~eb_stack_next~ | - | ~plan_dir~ (~schedule-state.json~ and ~schedule-state.lock~ inside it) |
+| ~eb_stack_fill~ | ~profiles~ | ~plan_dir~ (~schedule-state.json~ and ~schedule-state.lock~ inside it) |
 | ~eb_stack_admit~ | ~quota_json~ | ~lock~, ~reservations~ |
 | ~eb_stack_arch~ | ~easystack~, ~easyconfigs~, ~installed~ (after ~KEY=~), ~additional_arch~ (after ~KEY=~), ~unsupported~ | - |
 | ~eb_stack_files~ | ~easystack~, ~easyconfigs~, ~commit_tree~ (after ~KEY=~), ~easyconfigs_repo~, ~sourcepath~, ~path_map~ (after ~KEY=~) | - |
