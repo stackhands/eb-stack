@@ -1115,9 +1115,15 @@ mod tests {
                 cpu: false,
             },
         ];
-        let graph = build_graph(&lines, &order, &BTreeMap::new(), &|_| 5, &|_| 1, &|m| {
-            m.to_string()
-        });
+        let graph = build_graph(
+            &lines,
+            &order,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &|_| 5,
+            &|_| 1,
+            &|m| m.to_string(),
+        );
         assert_eq!(task(&graph, "L1").needs, vec!["L2".to_string()]);
         let run = simulate(&graph, 4, None).unwrap();
         assert_eq!(run.makespan, 10);
