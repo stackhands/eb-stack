@@ -1099,14 +1099,19 @@ the CPU list under the CPU install path first, then the accelerator
 prelude, then the shards.
 
 ~--out-dir~ gets ~prelude.list~ (the prelude as easyconfig filenames in
-dependency order; empty when nothing is shared), ~shard-NN.list~ (the input
-lines verbatim, dependencies first), and ~plan.json~ (each line's closure,
-group and shard, the weight of every shard and of the prelude, and a
-SHA-256 over the build list, the weights, the installed modules and every
-easyconfig a closure reached). With ~--lift-cpu-prerequisites~, it also
-gets ~cpu-prerequisites.list~ when any CPU-only module or root was lifted.
-A ~shard-NN.list~ that an earlier run left and this run does not write is
-removed.
+dependency order; empty when nothing is shared).
+It gets ~shard-NN.list~ (the input lines verbatim, dependencies first).
+It gets ~schedule.json~ (the task graph).
+It gets ~plan.json~, and that file records each line's closure, group
+and shard.
+It records the weight of every shard and of the prelude.
+It records one SHA-256.
+The hash covers the build list, the weights, the installed modules, and
+every easyconfig a closure reached.
+With ~--lift-cpu-prerequisites~, it also gets ~cpu-prerequisites.list~
+when any CPU-only module or root was lifted.
+A ~shard-NN.list~ that an earlier run left and this run does not write
+is removed.
 
 ~--materialize~ also writes, for each ~--from-commit~ source, the directory
 ~sources/v1/SHA/~ and its manifest ~sources/v1/SHA.json~ (schema version 1:

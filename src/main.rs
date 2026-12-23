@@ -1925,7 +1925,8 @@ struct ShardArgs {
     /// RFC 3339 time written into the plan. Absent is now.
     #[arg(long)]
     generated_at: Option<String>,
-    /// Output directory for `prelude.list`, `shard-NN.list`, and `plan.json`.
+    /// Output directory for `prelude.list`, `shard-NN.list`, `plan.json`,
+    /// and `schedule.json`.
     #[arg(long)]
     out_dir: PathBuf,
     /// Scratch inode quota the shards share. Caps `max_concurrent_shards`
@@ -2412,14 +2413,15 @@ enum StackCommand {
     /// closures of two or more shards need goes to `prelude.list`, which
     /// builds first. Groups are packed into at most `--shards` shards by
     /// weight. Writes `prelude.list`, `shard-NN.list` (input lines verbatim,
-    /// dependencies first), and `plan.json`. A fetched line that still cannot
-    /// be resolved, or a robot-path easyconfig that does not parse, is
-    /// planned on its own without a closure and reported on stderr. Any other
-    /// line whose easyconfig or dependency cannot be resolved fails the run
-    /// and nothing is written. An easyconfig file name found for a prelude
-    /// line that is not one plain word (whitespace, a control character, a
-    /// quote character, or a leading `-` or `#`) is a usage error, and
-    /// nothing is written.
+    /// dependencies first), `plan.json`, and `schedule.json`.
+    /// A fetched line that still cannot be resolved, or a robot-path
+    /// easyconfig that does not parse, is planned on its own without a
+    /// closure and reported on stderr.
+    /// Any other line whose easyconfig or dependency cannot be resolved
+    /// fails the run and nothing is written.
+    /// An easyconfig file name found for a prelude line that is not one
+    /// plain word (whitespace, a control character, a quote character, or
+    /// a leading `-` or `#`) is a usage error, and nothing is written.
     /// With `--inode-quota`, `plan.json` also carries each shard's
     /// `inode_footprint` and `max_concurrent_shards`, the most shards that
     /// fit under the quota minus `--inode-margin` at once.
