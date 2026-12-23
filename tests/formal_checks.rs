@@ -46,6 +46,33 @@ const DEPWALK_CHECKER_BROKEN: [(&str, &str); 7] = [
     ("DepWalk-broken-bound.cfg", "VisitBound"),
 ];
 
+const FILELIST_LEAN_BROKEN: [&str; 9] = [
+    "unknown_dir_is_descended",
+    "unknown_file_is_recorded",
+    "unknown_symlink_dir_inside_is_descended",
+    "unknown_other_is_recorded",
+    "unknown_escaping_symlink_is_skipped",
+    "known_listing_needs_no_lstat",
+    "symlink_dir_inside_is_descended",
+    "escaping_symlink_is_skipped",
+    "symlink_file_inside_is_recorded",
+];
+
+const FILELIST_CHECKER_BROKEN: [(&str, &str); 9] = [
+    ("FileList-broken-unknown.cfg", "UnknownDirDescended"),
+    ("FileList-broken-file.cfg", "UnknownFileRecorded"),
+    ("FileList-broken-symlink.cfg", "UnknownSymlinkDirInside"),
+    ("FileList-broken-other.cfg", "UnknownOtherRecorded"),
+    (
+        "FileList-broken-unknown-outside.cfg",
+        "UnknownEscapingSymlinkSkipped",
+    ),
+    ("FileList-broken-stat.cfg", "KnownNeedsNoStat"),
+    ("FileList-broken-inside.cfg", "SymlinkDirInside"),
+    ("FileList-broken-outside.cfg", "EscapingSymlinkSkipped"),
+    ("FileList-broken-linkfile.cfg", "SymlinkFileInside"),
+];
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -206,6 +233,7 @@ fn every_lean_theorem_has_a_broken_variant() {
     let mut expected: Vec<String> = LEAN_BROKEN
         .iter()
         .chain(DEPWALK_LEAN_BROKEN.iter())
+        .chain(FILELIST_LEAN_BROKEN.iter())
         .map(|name| name.to_string())
         .collect();
     expected.sort();
@@ -531,4 +559,94 @@ fn checker_rejects_each_broken_dependency_walk_config() {
         return;
     }
     assert_broken_configs("DepWalk.tla", &DEPWALK_CHECKER_BROKEN);
+}
+
+#[test]
+fn every_filelist_theorem_has_a_broken_variant() {
+    assert_broken_lean_variants("FileList.lean", &FILELIST_LEAN_BROKEN);
+}
+
+#[test]
+fn filelist_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("FileList.tla"));
+    let good = read(&formal.join("FileList.cfg"));
+    for invariant in [
+        "UnknownDirDescended",
+        "UnknownFileRecorded",
+        "UnknownSymlinkDirInside",
+        "UnknownOtherRecorded",
+        "UnknownEscapingSymlinkSkipped",
+        "KnownNeedsNoStat",
+        "SymlinkDirInside",
+        "EscapingSymlinkSkipped",
+        "SymlinkFileInside",
+    ] {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+    for guard in [
+        "StatKnown",
+        "RecordUnknownDir",
+        "DescendUnknownFile",
+        "SkipUnknownSymlink",
+        "FollowOutside",
+        "SkipInside",
+        "DescendSymlinkFile",
+        "SkipUnknownOther",
+        "FollowUnknownOutside",
+    ] {
+        assert!(
+            good.contains(&format!("CONSTANT {guard} = FALSE")),
+            "{guard}"
+        );
+    }
+    let pairs = [
+        ("FileList-broken-unknown.cfg", "RecordUnknownDir"),
+        ("FileList-broken-file.cfg", "DescendUnknownFile"),
+        ("FileList-broken-symlink.cfg", "SkipUnknownSymlink"),
+        ("FileList-broken-other.cfg", "SkipUnknownOther"),
+        (
+            "FileList-broken-unknown-outside.cfg",
+            "FollowUnknownOutside",
+        ),
+        ("FileList-broken-stat.cfg", "StatKnown"),
+        ("FileList-broken-inside.cfg", "SkipInside"),
+        ("FileList-broken-outside.cfg", "FollowOutside"),
+        ("FileList-broken-linkfile.cfg", "DescendSymlinkFile"),
+    ];
+    for (config, guard) in pairs {
+        let text = read(&formal.join(config));
+        assert!(
+            text.contains(&format!("CONSTANT {guard} = TRUE")),
+            "{config}"
+        );
+    }
+}
+
+#[test]
+fn lean_accepts_the_file_list_and_rejects_each_broken_variant() {
+    if !formal_requested() {
+        return;
+    }
+    assert_lean_model("FileList.lean", &FILELIST_LEAN_BROKEN);
+}
+
+#[test]
+fn checker_accepts_the_file_list_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("FileList.tla", "FileList.cfg", "filelist-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_file_list_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("FileList.tla", &FILELIST_CHECKER_BROKEN);
 }

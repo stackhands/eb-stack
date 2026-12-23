@@ -32,6 +32,71 @@ impl DirVisits {
     }
 }
 
+/// On Linux, `DirEntry::file_type` already resolves `DT_UNKNOWN` with lstat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listed {
+    Dir,
+    File,
+    Symlink,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListAction {
+    Descend,
+    Record,
+    Skip,
+}
+
+fn listed_of(kind: std::fs::FileType) -> Listed {
+    if kind.is_dir() {
+        Listed::Dir
+    } else if kind.is_file() {
+        Listed::File
+    } else if kind.is_symlink() {
+        Listed::Symlink
+    } else {
+        Listed::Unknown
+    }
+}
+
+fn action_of(listed: Listed, stated: Listed, target_is_dir: bool, inside: bool) -> ListAction {
+    let resolved = match listed {
+        Listed::Unknown => stated,
+        other => other,
+    };
+    match resolved {
+        Listed::Symlink if !inside => ListAction::Skip,
+        Listed::Dir => ListAction::Descend,
+        Listed::Symlink if target_is_dir => ListAction::Descend,
+        Listed::File | Listed::Symlink | Listed::Unknown => ListAction::Record,
+    }
+}
+
+fn lstat_called(listed: Listed) -> bool {
+    listed == Listed::Unknown
+}
+
+/// `lstat` does not follow a symbolic link.
+fn classify_entry(entry: &std::fs::DirEntry, inside: bool) -> Option<ListAction> {
+    let listed = listed_of(entry.file_type().ok()?);
+    let stated = if lstat_called(listed) {
+        listed_of(std::fs::symlink_metadata(entry.path()).ok()?.file_type())
+    } else {
+        Listed::Unknown
+    };
+    let resolved_symlink = matches!(
+        (listed, stated),
+        (Listed::Symlink, _) | (Listed::Unknown, Listed::Symlink)
+    );
+    let target_is_dir = if inside && resolved_symlink {
+        entry.path().is_dir()
+    } else {
+        false
+    };
+    Some(action_of(listed, stated, target_is_dir, inside))
+}
+
 /// Where a [`Tree`] reads from.
 pub(crate) enum TreeKind {
     /// A directory on disk.
@@ -211,21 +276,22 @@ impl Tree {
                         continue;
                     };
                     for child in read.flatten() {
-                        if !crate::workspace_fs::link_stays_in_roots(&child.path()) {
-                            continue;
-                        }
-                        let name = child.file_name().to_string_lossy().into_owned();
-                        let child_rel = format!("{rel}{name}");
-                        let Ok(kind) = child.file_type() else {
+                        let child_path = child.path();
+                        let inside = crate::workspace_fs::link_stays_in_roots(&child_path);
+                        let Some(action) = classify_entry(&child, inside) else {
                             continue;
                         };
-                        if kind.is_dir() || (kind.is_symlink() && child.path().is_dir()) {
-                            if !visits.first(&child.path()) {
-                                continue;
+                        let name = child.file_name().to_string_lossy().into_owned();
+                        let child_rel = format!("{rel}{name}");
+                        match action {
+                            ListAction::Descend => {
+                                if !visits.first(&child_path) {
+                                    continue;
+                                }
+                                stack.push((child_path, format!("{child_rel}/")));
                             }
-                            stack.push((child.path(), format!("{child_rel}/")));
-                        } else {
-                            out.push(child_rel);
+                            ListAction::Record => out.push(child_rel),
+                            ListAction::Skip => {}
                         }
                     }
                 }
@@ -571,5 +637,167 @@ mod tests {
             &[&tree],
         );
         assert!(found.is_none());
+    }
+
+    #[test]
+    fn an_unknown_listing_uses_lstat_and_a_known_type_does_not() {
+        assert!(lstat_called(Listed::Unknown));
+        assert!(!lstat_called(Listed::Dir));
+        assert!(!lstat_called(Listed::File));
+        assert!(!lstat_called(Listed::Symlink));
+        assert_eq!(
+            action_of(Listed::Unknown, Listed::Dir, false, true),
+            ListAction::Descend
+        );
+        assert_eq!(
+            action_of(Listed::Unknown, Listed::Dir, true, false),
+            ListAction::Descend
+        );
+        assert_eq!(
+            action_of(Listed::Unknown, Listed::File, false, true),
+            ListAction::Record
+        );
+        assert_eq!(
+            action_of(Listed::Unknown, Listed::Symlink, true, true),
+            ListAction::Descend
+        );
+        assert_eq!(
+            action_of(Listed::Unknown, Listed::Symlink, false, true),
+            ListAction::Record
+        );
+        assert_eq!(
+            action_of(Listed::Unknown, Listed::Symlink, true, false),
+            ListAction::Skip
+        );
+        assert_eq!(
+            action_of(Listed::Unknown, Listed::Unknown, false, true),
+            ListAction::Record
+        );
+        assert_eq!(
+            action_of(Listed::Dir, Listed::Symlink, false, false),
+            ListAction::Descend
+        );
+        assert_eq!(
+            action_of(Listed::File, Listed::Dir, true, true),
+            ListAction::Record
+        );
+        assert_eq!(
+            action_of(Listed::Symlink, Listed::Dir, true, true),
+            ListAction::Descend
+        );
+        assert_eq!(
+            action_of(Listed::Symlink, Listed::File, true, false),
+            ListAction::Skip
+        );
+        assert_eq!(
+            action_of(Listed::Symlink, Listed::Unknown, false, true),
+            ListAction::Record
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_listing_action_matches_the_directory_entry() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("dir")).unwrap();
+        std::fs::write(temp.path().join("file.eb"), "x").unwrap();
+        std::os::unix::fs::symlink(temp.path().join("dir"), temp.path().join("link")).unwrap();
+        std::os::unix::fs::symlink(temp.path().join("file.eb"), temp.path().join("filelink"))
+            .unwrap();
+        assert!(Command::new("mkfifo")
+            .arg(temp.path().join("pipe"))
+            .status()
+            .unwrap()
+            .success());
+        let mut saw = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(temp.path()).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            saw.insert(name, classify_entry(&entry, true));
+        }
+        assert_eq!(saw.get("dir").copied().flatten(), Some(ListAction::Descend));
+        assert_eq!(
+            saw.get("file.eb").copied().flatten(),
+            Some(ListAction::Record)
+        );
+        assert_eq!(
+            saw.get("link").copied().flatten(),
+            Some(ListAction::Descend)
+        );
+        assert_eq!(
+            saw.get("filelink").copied().flatten(),
+            Some(ListAction::Record)
+        );
+        assert_eq!(saw.get("pipe").copied().flatten(), Some(ListAction::Record));
+        let link = std::fs::read_dir(temp.path())
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.file_name() == "link")
+            .unwrap();
+        assert_eq!(classify_entry(&link, false), Some(ListAction::Skip));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_directory_inside_the_roots_is_walked() {
+        let temp = tempfile::tempdir().unwrap();
+        let tree = temp.path().join("tree");
+        let other = temp.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("A-1.0.eb"), "name = 'A'\n").unwrap();
+        std::fs::create_dir(&tree).unwrap();
+        std::os::unix::fs::symlink(&other, tree.join("alias")).unwrap();
+        let root = temp.path().to_path_buf();
+        let _guard = crate::workspace_fs::TreeLinkGuard::enter(&[root]);
+        assert_eq!(Tree::at(&tree).files_under(""), ["alias/A-1.0.eb"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_directory_outside_the_roots_is_skipped() {
+        let temp = tempfile::tempdir().unwrap();
+        let tree = temp.path().join("tree");
+        let other = temp.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("A-1.0.eb"), "x").unwrap();
+        std::fs::create_dir(&tree).unwrap();
+        std::fs::write(tree.join("B-1.0.eb"), "y").unwrap();
+        std::os::unix::fs::symlink(&other, tree.join("alias")).unwrap();
+        let guard = crate::workspace_fs::TreeLinkGuard::enter(std::slice::from_ref(&tree));
+        assert_eq!(Tree::at(&tree).files_under(""), ["B-1.0.eb"]);
+        assert!(!guard.refused().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_a_root_guard_a_symlink_directory_is_walked() {
+        let temp = tempfile::tempdir().unwrap();
+        let tree = temp.path().join("tree");
+        let other = temp.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("A-1.0.eb"), "x").unwrap();
+        std::fs::create_dir(&tree).unwrap();
+        std::os::unix::fs::symlink(&other, tree.join("alias")).unwrap();
+        assert_eq!(Tree::at(&tree).files_under(""), ["alias/A-1.0.eb"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_file_is_recorded_and_a_cycle_is_listed_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join("A-1.0.eb"), "x").unwrap();
+        std::fs::write(root.join("sub/B-1.0.eb"), "y").unwrap();
+        std::os::unix::fs::symlink(root.join("A-1.0.eb"), root.join("L-1.0.eb")).unwrap();
+        std::os::unix::fs::symlink(root, root.join("sub/up")).unwrap();
+        assert!(Command::new("mkfifo")
+            .arg(root.join("pipe"))
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            Tree::at(root).files_under(""),
+            ["A-1.0.eb", "L-1.0.eb", "pipe", "sub/B-1.0.eb"]
+        );
     }
 }
