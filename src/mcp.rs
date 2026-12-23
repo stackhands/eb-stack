@@ -5587,7 +5587,7 @@ fn stack_inventory_tool(arguments: &Value) -> Result<Value, String> {
 fn where_tool(arguments: &Value) -> Result<Value, String> {
     use crate::where_inventory::{
         format_query_human, format_query_tsv, load_inventory_dir, load_targets_map, query_where,
-        resolve_public_key, summarize_targets, LoadOptions, QueryOptions,
+        require_verified_shards, resolve_public_key, summarize_targets, LoadOptions, QueryOptions,
     };
 
     let inventory_dir = required_path(arguments, "inventory_dir")?;
@@ -5600,12 +5600,14 @@ fn where_tool(arguments: &Value) -> Result<Value, String> {
         &LoadOptions {
             trusted_key,
             require_signature,
-            targets_filter,
+            targets_filter: targets_filter.clone(),
         },
     )
     .map_err(|e| e.to_string())?;
 
     if optional_bool(arguments, "verify") {
+        require_verified_shards(&shards, &inventory_dir, &targets_filter)
+            .map_err(|e| e.to_string())?;
         let total_modules: usize = shards.iter().map(|s| s.modules.len()).sum();
         let signed_shards = shards.iter().filter(|s| s.signature.is_some()).count();
         return Ok(json!({

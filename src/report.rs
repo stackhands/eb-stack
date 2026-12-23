@@ -1,6 +1,7 @@
 //! Operator-facing reports from a solved stack lock: ordered build list and
 //! baseline-vs-solved markdown stack diff.
 
+use crate::cli_parse::UsageError;
 use crate::domain::{LockPackage, StackLock};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -23,14 +24,23 @@ pub fn ordered_build_paths(
 }
 
 /// Format a plain-text build list: one easyconfig path per line, deps first.
-pub fn format_build_list(lock: &StackLock, dep_map: &HashMap<String, Vec<String>>) -> String {
-    let paths = ordered_build_paths(lock, dep_map);
-    if paths.is_empty() {
-        return String::new();
+///
+/// Each path is one word of an `eb` command line. A path that would not
+/// stay one word, or would read as an option, is a usage error naming it
+/// (see [`crate::list_word`]).
+pub fn format_build_list(
+    lock: &StackLock,
+    dep_map: &HashMap<String, Vec<String>>,
+) -> Result<String, UsageError> {
+    let mut s = String::new();
+    for path in ordered_build_paths(lock, dep_map) {
+        // A package without an easyconfig keeps its blank line.
+        if !path.is_empty() {
+            s.push_str(crate::list_word::first_word(&path, &path)?);
+        }
+        s.push('\n');
     }
-    let mut s = paths.join("\n");
-    s.push('\n');
-    s
+    Ok(s)
 }
 
 /// The build list without the modules `provided` already installs.
@@ -39,20 +49,24 @@ pub fn format_build_list(lock: &StackLock, dep_map: &HashMap<String, Vec<String>
 /// versionsuffix all match one in `provided`; a different version of the same
 /// name is still built. The order is that of [`format_build_list`] with the
 /// provided modules taken out, which keeps every remaining dependency ahead of
-/// what needs it.
+/// what needs it. A path that cannot be one word of a build-list line is a
+/// usage error, as in [`format_build_list`].
 pub fn format_build_list_excluding(
     lock: &StackLock,
     dep_map: &HashMap<String, Vec<String>>,
     provided: &StackLock,
-) -> String {
+) -> Result<String, UsageError> {
     let mut s = String::new();
     for p in ordered_packages(lock, dep_map) {
         if !provides(provided, p) && !p.easyconfig_path.is_empty() {
-            s.push_str(&p.easyconfig_path);
+            s.push_str(crate::list_word::first_word(
+                &p.easyconfig_path,
+                &p.easyconfig_path,
+            )?);
             s.push('\n');
         }
     }
-    s
+    Ok(s)
 }
 
 /// Whether `provided` holds the same module as `p`: name, version, toolchain
@@ -449,7 +463,7 @@ mod tests {
         let policy: Policy = load_json("policy_prefer_newer.json");
         let lock = select_stack(&universe, &policy, Some(&baseline)).unwrap();
         let dep_map = dep_map_from_universe(&lock, &universe);
-        let text = format_build_list(&lock, &dep_map);
+        let text = format_build_list(&lock, &dep_map).unwrap();
 
         // Plain paths only: no blank lines, one path per line, trailing newline.
         assert!(text.ends_with('\n'), "build list should end with newline");
@@ -579,7 +593,7 @@ mod tests {
     fn build_list_empty_lock() {
         let lock = lock_of(vec![]);
         let map = HashMap::new();
-        assert_eq!(format_build_list(&lock, &map), "");
+        assert_eq!(format_build_list(&lock, &map).unwrap(), "");
     }
 
     #[test]
@@ -663,7 +677,7 @@ mod tests {
         let provided_legacy = lock_of(vec![mk(tc("system", ""))]);
         let solved_modern = lock_of(vec![mk(tc("system", "system"))]);
         assert_eq!(
-            format_build_list_excluding(&solved_modern, &HashMap::new(), &provided_legacy),
+            format_build_list_excluding(&solved_modern, &HashMap::new(), &provided_legacy).unwrap(),
             ""
         );
     }
@@ -706,5 +720,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Easyconfig file names that would add `eb` words or lines to a list.
+    const HOSTILE_NAMES: &[&str] = &[
+        "a b.eb",
+        "x.eb\n--hooks=h.py",
+        "-x.eb",
+        "a\tb.eb",
+        "it's.eb",
+        "a\"b.eb",
+    ];
+
+    #[test]
+    fn a_hostile_easyconfig_path_is_refused_and_named() {
+        for name in HOSTILE_NAMES {
+            // A hostile directory and a hostile file name both end up in the word.
+            for path in [format!("t/Tool/{name}"), format!("{name}/Tool-1.0.eb")] {
+                let lock = lock_of(vec![pkg("Tool", "1.0", &path)]);
+                if name.starts_with('-') && !path.starts_with('-') {
+                    // A `-` inside the path does not start the word.
+                    assert_eq!(
+                        format_build_list(&lock, &HashMap::new()).unwrap(),
+                        format!("{path}\n")
+                    );
+                    continue;
+                }
+                let error = format_build_list(&lock, &HashMap::new()).unwrap_err();
+                let text = error.to_string();
+                assert!(text.contains(&format!("{path:?}")), "{text}");
+                assert!(
+                    text.contains("cannot be written into a build list"),
+                    "{text}"
+                );
+                let nothing = lock_of(vec![]);
+                let error =
+                    format_build_list_excluding(&lock, &HashMap::new(), &nothing).unwrap_err();
+                assert!(error.to_string().contains(&format!("{path:?}")), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_path_that_starts_with_a_dash_is_refused() {
+        let lock = lock_of(vec![pkg("Tool", "1.0", "-x.eb")]);
+        let error = format_build_list(&lock, &HashMap::new()).unwrap_err();
+        assert!(error.to_string().contains("option"), "{error}");
     }
 }

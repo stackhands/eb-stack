@@ -107,10 +107,16 @@ pub struct JenkinsOptions {
 }
 
 /// Render packages, already in build order, as a Jenkins build list.
+///
+/// The file name of each package starts its line and must be one word that
+/// does not read as an option; a flag this function adds must be one word.
+/// Either failing is a usage error naming the easyconfig (see
+/// [`crate::list_word`]). Flags carried from a previous list are words a
+/// person wrote there and are written as they are.
 pub fn format_build_list<'a>(
     packages: impl IntoIterator<Item = &'a LockPackage>,
     options: &JenkinsOptions,
-) -> String {
+) -> Result<String, crate::cli_parse::UsageError> {
     let mut out = String::new();
     for p in packages {
         if options
@@ -128,7 +134,7 @@ pub fn format_build_list<'a>(
         else {
             continue;
         };
-        out.push_str(file);
+        out.push_str(crate::list_word::first_word(file, &p.easyconfig_path)?);
         let mut flags = carried_flags(&options.previous, &p.name);
         let cuda = p.name.contains("CUDA")
             || p.versionsuffix
@@ -138,10 +144,9 @@ pub fn format_build_list<'a>(
             && !options.gpu_systems.is_empty()
             && !flags.iter().any(|f| f.starts_with("--include-systems"))
         {
-            flags.push(format!(
-                "--include-systems={}",
-                options.gpu_systems.join(",")
-            ));
+            let systems = format!("--include-systems={}", options.gpu_systems.join(","));
+            crate::list_word::word(&systems, "the GPU systems")?;
+            flags.push(systems);
         }
         for f in flags {
             out.push(' ');
@@ -149,7 +154,7 @@ pub fn format_build_list<'a>(
         }
         out.push('\n');
     }
-    out
+    Ok(out)
 }
 
 /// A titled group of packages in a build list, as a `#### Title ####` header
@@ -888,7 +893,7 @@ impi-2021.15.0-intel-compilers-2025.1.1.eb --accept-eula-for=Intel-oneAPI --igno
             ),
             pkg("ghost", "", None),
         ];
-        let text = format_build_list(&packages, &options);
+        let text = format_build_list(&packages, &options).unwrap();
         assert_eq!(
             text,
             "OpenMPI-5.0.10-GCC-15.2.0.eb --hooks=/sw/hooks/mpi_hook.py --include-easyblocks=/sw/eb/openmpi.py\n\
@@ -918,7 +923,7 @@ GROMACS-2026.3-foss-2026.1-CUDA-13.0.2.eb --include-systems=gpu-a,gpu-b\n"
             pkg("GROMACS", "g/GROMACS/GROMACS-2026.3-foss-2026.1.eb", None),
         ];
         assert_eq!(
-            format_build_list(&packages, &options),
+            format_build_list(&packages, &options).unwrap(),
             "GROMACS-2026.3-foss-2026.1.eb\n"
         );
     }
@@ -1054,5 +1059,67 @@ GROMACS-2025.2-foss-2025a.eb --from-commit=953321cef7def8a07ac690c9c528ce859f3e9
                 .and_then(|m| m.destination.as_deref()),
             Some("software.eessi.io")
         );
+    }
+
+    /// Easyconfig file names that would add `eb` words or lines to a list.
+    const HOSTILE_NAMES: &[&str] = &[
+        "a b.eb",
+        "x.eb\n--hooks=h.py.eb",
+        "-x.eb",
+        "a\tb.eb",
+        "it's.eb",
+        "a\"b.eb",
+    ];
+
+    #[test]
+    fn a_hostile_file_name_is_refused_and_named() {
+        for name in HOSTILE_NAMES {
+            let path = format!("t/Tool/{name}");
+            let packages = [
+                pkg("OpenMPI", "o/OpenMPI/OpenMPI-5.0.10-GCC-15.2.0.eb", None),
+                pkg("Tool", &path, None),
+            ];
+            let error = format_build_list(&packages, &JenkinsOptions::default()).unwrap_err();
+            let text = error.to_string();
+            assert!(text.contains(&format!("{path:?}")), "{text}");
+            assert!(
+                text.contains("cannot be written into a build list"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_name_that_does_not_end_in_eb_is_left_out() {
+        let packages = [
+            pkg("OpenMPI", "o/OpenMPI/OpenMPI-5.0.10-GCC-15.2.0.eb", None),
+            pkg("Tool", "t/Tool/x.eb\n--hooks=h.py", None),
+        ];
+        assert_eq!(
+            format_build_list(&packages, &JenkinsOptions::default()).unwrap(),
+            "OpenMPI-5.0.10-GCC-15.2.0.eb\n"
+        );
+    }
+
+    #[test]
+    fn a_gpu_system_that_is_not_one_word_is_refused() {
+        let packages = [pkg(
+            "GROMACS",
+            "g/GROMACS/GROMACS-2026.3-foss-2026.1-CUDA-13.0.2.eb",
+            Some("-CUDA-13.0.2"),
+        )];
+        for system in ["gpu-a --hooks=/home/alice/h.py", "gpu-a\n-x.eb", "gpu'a"] {
+            let options = JenkinsOptions {
+                gpu_systems: vec![system.into()],
+                ..JenkinsOptions::default()
+            };
+            let error = format_build_list(&packages, &options).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("cannot be written into a build list"),
+                "{error}"
+            );
+        }
     }
 }

@@ -114,6 +114,26 @@ pub(crate) fn unsupported_option(text: &str) -> Option<String> {
     }
 }
 
+/// The prelude line of a module: `file`, the easyconfig file name found for
+/// it, then `options`, the source options of the build-list line that
+/// reaches it. `found` is the path the file name comes from.
+///
+/// The file name is a name this crate discovers in a recipe tree or a fetched
+/// tree, so it must be one word that does not read as an option, and each
+/// option must be one word; otherwise this is a usage error naming `found`.
+pub(crate) fn prelude_line(
+    file: &str,
+    options: &[String],
+    found: &str,
+) -> Result<String, crate::cli_parse::UsageError> {
+    let mut out = crate::list_word::first_word(file, found)?.to_string();
+    for option in options {
+        out.push(' ');
+        out.push_str(crate::list_word::word(option, found)?);
+    }
+    Ok(out)
+}
+
 /// `text` as a line that runs from a sources directory: the easyconfig
 /// named by `root` when the commit provides it, `--from-commit` dropped,
 /// every other word kept, and `--robot-paths` set to `robot_paths`.
@@ -422,6 +442,48 @@ mod tests {
         ] {
             assert!(unsupported_option(&line).is_some(), "{line}");
         }
+    }
+
+    #[test]
+    fn a_prelude_line_is_the_file_name_and_its_source_options() {
+        assert_eq!(
+            prelude_line("A-1.0.eb", &[], "/home/alice/robot/a/A/A-1.0.eb").unwrap(),
+            "A-1.0.eb"
+        );
+        assert_eq!(
+            prelude_line(
+                "A-1.0.eb",
+                &["--from-commit=0123abc".to_string()],
+                "/home/alice/tree/a/A/A-1.0.eb"
+            )
+            .unwrap(),
+            "A-1.0.eb --from-commit=0123abc"
+        );
+    }
+
+    #[test]
+    fn a_prelude_line_refuses_a_hostile_file_name_and_names_its_path() {
+        for name in [
+            "a b.eb",
+            "x.eb\n--hooks=h.py",
+            "-x.eb",
+            "a\tb.eb",
+            "it's.eb",
+            "a\"b.eb",
+        ] {
+            let found = format!("/home/alice/robot/a/A/{name}");
+            let error = prelude_line(name, &[], &found).unwrap_err();
+            let text = error.to_string();
+            assert!(text.contains(&format!("{found:?}")), "{text}");
+            assert!(text.contains(&format!("{name:?}")), "{text}");
+        }
+        let error = prelude_line(
+            "A-1.0.eb",
+            &["--from-commit=0123abc --hooks=h.py".to_string()],
+            "/home/alice/tree/a/A/A-1.0.eb",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("whitespace"), "{error}");
     }
 
     #[test]

@@ -26,6 +26,8 @@ A rejected value names the flag and the value. A missing file names the flag and
 
 ~--help~ for every command has an example and a description of every flag. A default that the command applies is printed in that help. A directory that receives several artifacts is ~--out-dir~. A single output file is ~--out~ (~--lock-out~ for the lock ~stack solve~ writes). ~--installed~, ~--easyconfigs~, ~--filter-deps~, and ~--generated-at~ use those names on every command that takes them.
 
+A pipeline runs each line of a build list as ~eb <words>~, so a list this tool writes starts every line with one easyconfig name or path that is a single word. That covers ~stack solve --build-list-out~ and ~--jenkins-build-list-out~, both ~stack order~ lists, the ~prelude.list~, ~cpu-prerequisites.list~ and ~.local.list~ files of ~stack shard~, and the ~roots.txt~ and ~bump-sources.txt~ of ~stack gap~. A name found in a recipe tree, a fetched tree, or a lock is status 2 when it is empty, holds whitespace, a control character, ~'~, ~"~ or a backslash, or starts with ~-~ or ~#~. The message names the file and the list is not written. A flag the tool adds to a line, ~--include-systems~ or ~--robot-paths~, has to be one word under the same rule. The lines of an input build list, and the flags carried from one, are written as they are.
+
 Package commands take the toolchain as ~--toolchain name/version~, the spelling ~stack solve~ uses. ~--toolchain system~, ~--toolchain SYSTEM~, and ~--toolchain system/~ select the SYSTEM toolchain. Its version is empty. ~package inspect~ and ~package plan~ accept a lone ~--toolchain-version~ and use ~foss~. ~package bump~ does not: it accepts ~--toolchain-name~ only together with ~--toolchain-version~. Both split flags are hidden compatibility spellings. An empty ~--toolchain-name~ is status 2.
 
 * Command map
@@ -2310,18 +2312,29 @@ needs no job on the partition that owns the tree.
 |---+---|
 | ~--inventory-dir DIR~ | The inventory root; ~EB_STACK_INVENTORY_DIR~ when absent |
 | ~--public-key KEY~ | Trusted Ed25519 key, SPKI PEM or 64 hex digits; ~EB_STACK_INVENTORY_PUBKEY~ when absent |
-| ~--require-signature~ | Refuse an unsigned shard inventory |
+| ~--require-signature~ | Refuse an unsigned shard inventory; needs a trusted key from ~--public-key~ or ~EB_STACK_INVENTORY_PUBKEY~, and is status 2 without one |
 | ~--target TARGET~ | Restrict the query to a target; repeatable; ~noarch~ is always included |
 | ~--targets-map FILE~ | ~targets.toml~ mapping targets to labels, trees and Slurm partitions; ~DIR/targets.toml~ when present |
 | ~--exact~ | Case-sensitive exact module and version match |
 | ~--contains~ | Substring match against the module name or version |
 | ~--verbose~ | Shard, path, digest and timestamp for each hit |
 | ~--max-age-hours N~ | Flag an inventory older than ~N~ hours |
-| ~--verify~ | Check every inventory in the directory; non-zero on an error |
+| ~--verify~ | Check every inventory in the directory; non-zero on an error, and status 1 when no inventory was there to check |
 | ~--targets~ | List the known targets with their shard and module counts |
 | ~--json~ | Machine-readable output |
 | ~--tsv~ | Tab-separated rows, in query mode only |
 | ~--no-zig~ | Use the built-in Rust engine even when the ~eb-where~ companion binary is on ~PATH~ or named by ~EB_WHERE_BIN~ |
+
+Every inventory file carries the public key of its signer. With a trusted
+key, a file must be signed by that key. Without one, an unsigned file is
+read and a signed file is checked against the key it carries, which detects
+damage and says nothing about who wrote the file. ~--require-signature~
+therefore needs a trusted key: with neither ~--public-key~ nor
+~EB_STACK_INVENTORY_PUBKEY~ it is status 2, in every mode and before the
+companion binary is asked. ~--verify~ is status 1 when it found no shard
+inventory to check, which is what an empty or mistyped ~--inventory-dir~,
+or a ~--target~ that matches nothing, gives. The MCP tool ~eb_where~ applies
+both rules.
 
 * Target commands
 
