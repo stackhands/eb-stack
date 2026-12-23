@@ -183,6 +183,14 @@ time its allocation has, and gets the tasks to start with a core count
 for each. Workers with ~stack next~ and nodes with ~stack fill~ share
 one state file, so pick one of the two for a node name.
 
+Nodes that fill from one plan see each other through the state file.
+Each request records the cores the node has free. A node that asks
+while another has free cores takes its share of the ready tasks and
+leaves the rest, so the builds are spread over the nodes at full width
+and no node waits beside one that runs everything at a quarter of it.
+Pass ~--lease~ on every node: the record of a node that stopped asking
+ends with its lease.
+
 A scaling profile says how a build changes with its width. Without
 ~--profiles~ every task uses the default profile. A file names the
 software that differs:
