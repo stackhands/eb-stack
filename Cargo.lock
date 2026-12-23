@@ -510,6 +510,7 @@ dependencies = [
  "ureq",
  "uuid",
  "version-ranges",
+ "wavesched",
 ]
 
 [[package]]
@@ -2408,6 +2409,12 @@ checksum = "7ef64dbcc55df09c7e5a46182d181c2cfa3e925f3da937ea764728b4bbb9dcbf"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "wavesched"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c73433d6bd4e1e52ebab2719d944d58cd382391598e745059f1c82bfe28c34e"
 
 [[package]]
 name = "web-time"

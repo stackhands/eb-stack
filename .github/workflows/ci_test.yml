@@ -231,6 +231,7 @@ jobs:
             --test stack_provided \
             --test stack_shadow \
             --test stack_shard \
+            --test stack_shard_parity \
             --test inode_footprints_snapshot \
             --test planning_capacity \
             --test planning_storage \
