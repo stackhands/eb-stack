@@ -203,7 +203,14 @@ pub fn stack_order(request: &StackOrderRequest) -> Result<StackOrderReport> {
         build_order::build_order_against_installed(&candidates, &request.roots, choice, &stop)
             .map_err(|error| anyhow::anyhow!("{error}"))?;
     let order = ordered.order;
-    std::fs::write(&request.out, build_order::format_order(&order))?;
+    // Both lists are checked before either is written.
+    let order_text = build_order::format_order(&order)?;
+    let build_list_text = request
+        .build_list_out
+        .as_deref()
+        .map(|_| build_order::format_order_names(&order))
+        .transpose()?;
+    std::fs::write(&request.out, order_text)?;
     let multi = build_order::multi_build_names(&order);
     let multiple: Vec<(String, Vec<String>)> = multi
         .iter()
@@ -230,19 +237,9 @@ pub fn stack_order(request: &StackOrderRequest) -> Result<StackOrderReport> {
         stdout.push_str(&format!("easystack={}\n", path.display()));
     }
 
-    if let Some(path) = request.build_list_out.as_deref() {
+    if let (Some(path), Some(text)) = (request.build_list_out.as_deref(), build_list_text) {
         // File names, not paths: a build list names each easyconfig the way
         // the robot path finds it, and `stack shard` looks a line up by name.
-        let mut text = String::new();
-        for candidate in &order {
-            let recipe = Path::new(&candidate.easyconfig_path);
-            let name = recipe
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or(&candidate.easyconfig_path);
-            text.push_str(name);
-            text.push('\n');
-        }
         std::fs::write(path, text)?;
         stdout.push_str(&format!("build-list={}\n", path.display()));
     }

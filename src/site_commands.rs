@@ -1390,6 +1390,9 @@ pub fn run_stack_gap(args: &StackGapRequest) -> Result<StackGapRun> {
         open_layer: &open_layer,
         open_easyconfigs: &open_easyconfigs,
     });
+    // `roots.txt` and `bump-sources.txt` hold one of these file names per
+    // line, so they are checked before anything is written.
+    crate::gap::check_recipe_names(&rows)?;
     std::fs::create_dir_all(&args.out_dir)
         .with_context(|| format!("create {}", args.out_dir.display()))?;
     crate::write_text(
@@ -1417,14 +1420,14 @@ pub fn run_stack_gap(args: &StackGapRequest) -> Result<StackGapRun> {
         .filter(|row| row.route == "recipe")
         .filter_map(|row| row.recipe.as_deref())
         .collect();
-    crate::write_text(
-        &args.out_dir.join("roots.txt"),
-        &format!("{}\n", roots.join("\n")),
-    )?;
     let bumps: Vec<&str> = rows
         .iter()
         .filter_map(|r| r.newest_elsewhere.as_deref())
         .collect();
+    crate::write_text(
+        &args.out_dir.join("roots.txt"),
+        &format!("{}\n", roots.join("\n")),
+    )?;
     crate::write_text(
         &args.out_dir.join("bump-sources.txt"),
         &format!("{}\n", bumps.join("\n")),
@@ -3684,12 +3687,6 @@ pub fn run_stack_shard_with_storage(
             .map(|o| o.file.clone())
             .unwrap_or_else(|| module.to_string())
     };
-    let prelude_line = |module: &str| -> String {
-        match origin.get(module) {
-            Some(o) if !o.options.is_empty() => format!("{} {}", o.file, o.options.join(" ")),
-            _ => easyconfig_of(module),
-        }
-    };
     let weight = |module: &str| -> u64 {
         weights
             .get(module)
@@ -3817,6 +3814,41 @@ pub fn run_stack_shard_with_storage(
     } else {
         plan_with(&closures, &order, &weight, args.shards, &cpu_lift)
     };
+    // A prelude or CPU prerequisite line starts with a file name found in a
+    // recipe tree or a fetched tree, not one a person wrote in the list. All
+    // of them are checked here, before any list or sources file is written.
+    // A module that two or more lines need, or one lifted to the CPU prefix,
+    // is a task of its own in the schedule, so it has a line as well.
+    let mut needed_times: BTreeMap<&str, usize> = BTreeMap::new();
+    for closure in &closures {
+        for module in &closure.to_build {
+            *needed_times.entry(module.as_str()).or_default() += 1;
+        }
+    }
+    let task_modules: Vec<String> = needed_times
+        .iter()
+        .filter(|(module, times)| **times > 1 || cpu_lift.contains(**module))
+        .map(|(module, _)| (*module).to_string())
+        .collect();
+    let mut prelude_lines: BTreeMap<String, String> = BTreeMap::new();
+    for module in planned
+        .prelude
+        .iter()
+        .chain(&planned.cpu_prerequisites)
+        .chain(&task_modules)
+    {
+        if prelude_lines.contains_key(module) {
+            continue;
+        }
+        let no_options: &[String] = &[];
+        let (found, options) = match origin.get(module.as_str()) {
+            Some(o) => (o.path.as_str(), o.options.as_slice()),
+            None => (module.as_str(), no_options),
+        };
+        let text = crate::shard_sources::prelude_line(&easyconfig_of(module), options, found)?;
+        prelude_lines.insert(module.clone(), text);
+    }
+    let prelude_line = |module: &str| -> String { prelude_lines[module].clone() };
 
     // The digest covers what decides the plan: the list, the weights, the
     // installed modules, and every easyconfig a closure reached, by file name
@@ -4170,6 +4202,12 @@ pub fn run_stack_shard_with_storage(
                     "--materialize: {text} holds a ':', ',' or space, which a robot path cannot"
                 )));
             }
+            // The directory is part of two words of every rewritten line: the
+            // easyconfig path and the `--robot-paths` value.
+            crate::list_word::first_word(&text, "--out-dir")?;
+        }
+        for path in robot_paths {
+            crate::list_word::word(path, "--build-robot-path")?;
         }
         let mut lists = vec!["prelude.local.list".to_string()];
         files.push(("prelude.local.list".into(), prelude_local));
@@ -4798,6 +4836,45 @@ mod tests {
                     format!("{required}-1.0-GCCcore-15.2.0.eb")
                 );
                 assert_no_module_twice(&plan);
+            }
+        }
+
+        #[test]
+        fn a_hostile_prelude_file_name_is_a_usage_error_and_nothing_is_written() {
+            for name in [
+                "Lib-1.0 b.eb",
+                "Lib-1.0.eb\n--hooks=h.py.eb",
+                "-Lib-1.0.eb",
+                "Lib-1.0\tb.eb",
+                "Lib's-1.0.eb",
+                "Lib\"-1.0.eb",
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                let robot = root.join("robot");
+                // The dependency both lines share goes to the prelude under
+                // the file name the robot tree gives it.
+                let canonical = ec(&robot, "Lib", "1.0", &[]);
+                let hostile = robot.join("l/Lib").join(name);
+                std::fs::rename(robot.join(&canonical), &hostile).unwrap();
+                ec(&robot, "Alpha", "1.0", &[("Lib", "1.0")]);
+                ec(&robot, "Beta", "1.0", &[("Lib", "1.0")]);
+                let args = request(
+                    root,
+                    "Alpha-1.0-GCCcore-15.2.0.eb\nBeta-1.0-GCCcore-15.2.0.eb\n",
+                );
+                let Err(error) = run_stack_shard_with(&args, &MapHttp::default()) else {
+                    panic!("{name:?} was written into a build list");
+                };
+                let text = format!("{error:#}");
+                assert!(
+                    error
+                        .chain()
+                        .any(|cause| cause.is::<crate::cli_parse::UsageError>()),
+                    "{text}"
+                );
+                assert!(text.contains(&format!("{name:?}")), "{text}");
+                assert!(!root.join("out/prelude.list").exists(), "{text}");
             }
         }
 
