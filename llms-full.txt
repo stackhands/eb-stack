@@ -4272,6 +4272,12 @@ eb-stack where --targets
 eb-stack where --verify --require-signature
 ```
 
+`--require-signature` needs the trusted key, from `--public-key` or
+`EB_STACK_INVENTORY_PUBKEY` as above. Without one the command is status 2,
+because a signature checked against the key stored in the same file shows
+only that the file is intact. `--verify` is status 1 when the directory
+holds no shard inventory to check.
+
 # Find from-commit pins an EasyBuild release already contains
 
 An easystack can select an easyconfig from a specific
@@ -12049,18 +12055,29 @@ needs no job on the partition that owns the tree.
 | --- | --- |
 | `--inventory-dir DIR` | The inventory root; `EB_STACK_INVENTORY_DIR` when absent |
 | `--public-key KEY` | Trusted Ed25519 key, SPKI PEM or 64 hex digits; `EB_STACK_INVENTORY_PUBKEY` when absent |
-| `--require-signature` | Refuse an unsigned shard inventory |
+| `--require-signature` | Refuse an unsigned shard inventory; needs a trusted key from `--public-key` or `EB_STACK_INVENTORY_PUBKEY`, and is status 2 without one |
 | `--target TARGET` | Restrict the query to a target; repeatable; `noarch` is always included |
 | `--targets-map FILE` | `targets.toml` mapping targets to labels, trees and Slurm partitions; `DIR/targets.toml` when present |
 | `--exact` | Case-sensitive exact module and version match |
 | `--contains` | Substring match against the module name or version |
 | `--verbose` | Shard, path, digest and timestamp for each hit |
 | `--max-age-hours N` | Flag an inventory older than `N` hours |
-| `--verify` | Check every inventory in the directory; non-zero on an error |
+| `--verify` | Check every inventory in the directory; non-zero on an error, and status 1 when no inventory was there to check |
 | `--targets` | List the known targets with their shard and module counts |
 | `--json` | Machine-readable output |
 | `--tsv` | Tab-separated rows, in query mode only |
 | `--no-zig` | Use the built-in Rust engine even when the `eb-where` companion binary is on `PATH` or named by `EB_WHERE_BIN` |
+
+Every inventory file carries the public key of its signer. With a trusted
+key, a file must be signed by that key. Without one, an unsigned file is
+read and a signed file is checked against the key it carries, which detects
+damage and says nothing about who wrote the file. `--require-signature`
+therefore needs a trusted key: with neither `--public-key` nor
+`EB_STACK_INVENTORY_PUBKEY` it is status 2, in every mode and before the
+companion binary is asked. `--verify` is status 1 when it found no shard
+inventory to check, which is what an empty or mistyped `--inventory-dir`,
+or a `--target` that matches nothing, gives. The MCP tool `eb_where` applies
+both rules.
 
 # Target commands
 

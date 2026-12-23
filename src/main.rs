@@ -494,7 +494,8 @@ struct WhereArgs {
     /// Trusted Ed25519 public key (SPKI PEM or 64-hex; or set `EB_STACK_INVENTORY_PUBKEY`).
     #[arg(long)]
     public_key: Option<PathBuf>,
-    /// Refuse unsigned shard inventories.
+    /// Refuse unsigned shard inventories. Needs `--public-key` or
+    /// `EB_STACK_INVENTORY_PUBKEY`; without a trusted key it is a usage error.
     #[arg(long)]
     require_signature: bool,
     /// Restrict query to target(s); repeatable (`noarch` is always included).
@@ -517,6 +518,7 @@ struct WhereArgs {
     #[arg(long)]
     max_age_hours: Option<u64>,
     /// Verify every shard inventory file in `--inventory-dir` and exit non-zero on error.
+    /// Finding no shard inventory to verify is an error.
     #[arg(long, conflicts_with = "list_targets")]
     verify: bool,
     /// List known targets, shard counts, and module counts.
@@ -5364,8 +5366,9 @@ fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
 fn run_where(args: WhereArgs) -> Result<()> {
     use eb_stack::where_inventory::{
         find_eb_where_bin, format_query_human, format_query_tsv, load_inventory_dir,
-        load_targets_map, query_where, resolve_public_key, run_zig_eb_where, summarize_targets,
-        LoadOptions, QueryOptions, INVENTORY_DIR_ENV, INVENTORY_PUBKEY_ENV,
+        load_targets_map, query_where, require_signature_needs_key, require_verified_shards,
+        resolve_public_key, run_zig_eb_where, summarize_targets, LoadOptions, QueryOptions,
+        INVENTORY_DIR_ENV, INVENTORY_PUBKEY_ENV,
     };
     use std::ffi::OsString;
 
@@ -5388,6 +5391,11 @@ fn run_where(args: WhereArgs) -> Result<()> {
         return Err(usage(
             "missing module query (pass MODULE[/VERSION], --targets, or --verify)",
         ));
+    }
+
+    // Checked before the companion is asked, so both engines refuse it.
+    if args.require_signature && public_key.is_none() {
+        return Err(require_signature_needs_key());
     }
 
     if !args.no_zig {
@@ -5461,6 +5469,7 @@ fn run_where(args: WhereArgs) -> Result<()> {
     )?;
 
     if args.verify {
+        require_verified_shards(&shards, &inventory_dir, &args.targets_filter)?;
         let total_modules: usize = shards.iter().map(|s| s.modules.len()).sum();
         let signed_shards = shards.iter().filter(|s| s.signature.is_some()).count();
         if args.json {

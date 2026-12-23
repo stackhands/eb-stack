@@ -341,12 +341,59 @@ pub fn sign_inventory(inv: &mut ShardInventory, key: &SigningKey) -> Result<()> 
     Ok(())
 }
 
+/// The usage error for a required signature with no trusted key.
+///
+/// Every inventory file carries the public key of whoever signed it. A
+/// signature checked against that key shows the file is intact, not who wrote
+/// it, so anyone who can write the file can sign it. Requiring a signature
+/// therefore needs a key from outside the file.
+pub fn require_signature_needs_key() -> anyhow::Error {
+    crate::cli_parse::usage(format!(
+        "--require-signature needs a trusted public key: pass --public-key or set \
+         {INVENTORY_PUBKEY_ENV}; the key inside an inventory file cannot vouch for that file"
+    ))
+}
+
+/// Fail when a verification covered no shard inventory.
+///
+/// `shards` is what [`load_inventory_dir`] returned. An empty or mistyped
+/// directory, or a target filter that matches nothing, has verified nothing,
+/// and that is a failure, not a pass.
+pub fn require_verified_shards(
+    shards: &[ShardInventory],
+    inventory_dir: &Path,
+    targets_filter: &[String],
+) -> Result<()> {
+    if !shards.is_empty() {
+        return Ok(());
+    }
+    if targets_filter.is_empty() {
+        bail!(
+            "no shard inventory to verify under {}",
+            inventory_dir.display()
+        );
+    }
+    bail!(
+        "no shard inventory to verify under {} for target(s) {}",
+        inventory_dir.display(),
+        targets_filter.join(", ")
+    );
+}
+
 /// Verify the schema, canonical payload digest, and Ed25519 signature of `inv`.
+///
+/// With `trusted_key`, the inventory must be signed by that key. Without it,
+/// an unsigned inventory passes and a signed one is checked against the key
+/// it carries, which detects damage only. `require_signature` without
+/// `trusted_key` is the usage error [`require_signature_needs_key`].
 pub fn verify_inventory(
     inv: &ShardInventory,
     trusted_key: Option<&VerifyingKey>,
     require_signature: bool,
 ) -> Result<()> {
+    if require_signature && trusted_key.is_none() {
+        return Err(require_signature_needs_key());
+    }
     if inv.schema != SCHEMA_VERSION {
         bail!("unsupported inventory schema '{}'", inv.schema);
     }
@@ -750,7 +797,8 @@ pub fn load_targets_map(explicit: Option<&Path>, inventory_dir: &Path) -> Result
 pub struct LoadOptions {
     /// Optional trusted Ed25519 public key.
     pub trusted_key: Option<VerifyingKey>,
-    /// Refuse unsigned shard files even when `trusted_key` is `None`.
+    /// Refuse unsigned shard files. Needs `trusted_key`: loading with this
+    /// set and no trusted key is a usage error.
     pub require_signature: bool,
     /// Optional target filter (`noarch` shards are always included).
     pub targets_filter: Vec<String>,
@@ -778,7 +826,13 @@ fn load_shard_file(path: &Path, opts: &LoadOptions, out: &mut Vec<ShardInventory
 }
 
 /// Load and verify all shard inventory JSON files under `inventory_dir`.
+///
+/// `opts.require_signature` without `opts.trusted_key` is a usage error,
+/// whether or not the directory holds a file.
 pub fn load_inventory_dir(inventory_dir: &Path, opts: &LoadOptions) -> Result<Vec<ShardInventory>> {
+    if opts.require_signature && opts.trusted_key.is_none() {
+        return Err(require_signature_needs_key());
+    }
     let mut out = Vec::new();
     let shards_dir = inventory_dir.join("shards");
     if shards_dir.is_dir() {
@@ -1555,5 +1609,111 @@ mod tests {
         let bad_key = out_dir.join("key.hex");
         fs::write(&bad_key, "11".repeat(32)).unwrap();
         assert!(read_inventory_signing_key(&bad_key, Some(&out_dir)).is_err());
+    }
+
+    fn signed_shard(key: &SigningKey) -> ShardInventory {
+        let tmp = tempfile::tempdir().unwrap();
+        let mod_root = tmp.path().join("modules/all");
+        fs::create_dir_all(mod_root.join("dask")).unwrap();
+        fs::write(mod_root.join("dask/2026.1.0.lua"), "help([[dask]])\n").unwrap();
+        let mut inv = scan_modules_dirs(
+            std::slice::from_ref(&mod_root),
+            &ScanOptions {
+                target: "x86_64-zen4".into(),
+                shard: "shard-01".into(),
+                scope: None,
+                tree: None,
+                generated_at: Some("2026-12-15T10:00:00Z".into()),
+                producer: "eb-stack/test".into(),
+                only_filter: None,
+            },
+        )
+        .unwrap();
+        sign_inventory(&mut inv, key).unwrap();
+        inv
+    }
+
+    fn is_usage(error: &anyhow::Error) -> bool {
+        error
+            .chain()
+            .any(|cause| cause.is::<crate::cli_parse::UsageError>())
+    }
+
+    #[test]
+    fn a_required_signature_is_not_checked_against_the_key_in_the_file() {
+        // Whoever can write the file can sign it with a key of their own and
+        // store that key beside the signature.
+        let forger = SigningKey::from_bytes(&[0x33u8; 32]);
+        let inv = signed_shard(&forger);
+
+        let error = verify_inventory(&inv, None, true).unwrap_err();
+        assert!(is_usage(&error), "{error:#}");
+        assert!(error.to_string().contains("--public-key"), "{error:#}");
+
+        // The pinned key of the site refuses the forged file.
+        let site = SigningKey::from_bytes(&[0x11u8; 32]);
+        assert!(verify_inventory(&inv, Some(&site.verifying_key()), true).is_err());
+        verify_inventory(&inv, Some(&forger.verifying_key()), true).unwrap();
+    }
+
+    #[test]
+    fn loading_with_a_required_signature_and_no_key_is_a_usage_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inv_dir = tmp.path().join("inv");
+        fs::create_dir_all(&inv_dir).unwrap();
+        let unpinned = LoadOptions {
+            trusted_key: None,
+            require_signature: true,
+            targets_filter: Vec::new(),
+        };
+        // An empty directory does not hide the missing key.
+        let error = load_inventory_dir(&inv_dir, &unpinned).unwrap_err();
+        assert!(is_usage(&error), "{error:#}");
+
+        let key = SigningKey::from_bytes(&[0x33u8; 32]);
+        write_shard_inventory(&inv_dir, &signed_shard(&key)).unwrap();
+        let error = load_inventory_dir(&inv_dir, &unpinned).unwrap_err();
+        assert!(is_usage(&error), "{error:#}");
+
+        let pinned = LoadOptions {
+            trusted_key: Some(key.verifying_key()),
+            require_signature: true,
+            targets_filter: Vec::new(),
+        };
+        assert_eq!(load_inventory_dir(&inv_dir, &pinned).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_verification_of_no_shard_is_a_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inv_dir = tmp.path().join("inv");
+        fs::create_dir_all(&inv_dir).unwrap();
+        let loaded = load_inventory_dir(&inv_dir, &LoadOptions::default()).unwrap();
+        assert!(loaded.is_empty());
+        let error = require_verified_shards(&loaded, &inv_dir, &[]).unwrap_err();
+        assert!(
+            error.to_string().contains("no shard inventory to verify"),
+            "{error:#}"
+        );
+        assert!(!is_usage(&error), "{error:#}");
+
+        let key = SigningKey::from_bytes(&[0x11u8; 32]);
+        write_shard_inventory(&inv_dir, &signed_shard(&key)).unwrap();
+        let loaded = load_inventory_dir(&inv_dir, &LoadOptions::default()).unwrap();
+        require_verified_shards(&loaded, &inv_dir, &[]).unwrap();
+
+        // A target filter that matches no shard verifies nothing either.
+        let filter = vec!["aarch64-a64fx".to_string()];
+        let other = load_inventory_dir(
+            &inv_dir,
+            &LoadOptions {
+                trusted_key: None,
+                require_signature: false,
+                targets_filter: filter.clone(),
+            },
+        )
+        .unwrap();
+        let error = require_verified_shards(&other, &inv_dir, &filter).unwrap_err();
+        assert!(error.to_string().contains("aarch64-a64fx"), "{error:#}");
     }
 }

@@ -413,3 +413,156 @@ fn cross_language_zig_and_rust_ed25519_byte_compatibility() {
         json!(["x86_64-zen2", "x86_64-zen4"])
     );
 }
+
+/// One signed shard inventory of the zen4 tree under `inv_dir`.
+fn emit_signed_shard(z4: &Path, inv_dir: &Path, priv_pem: &Path) {
+    let out = Command::new(eb_stack_bin())
+        .args([
+            "stack",
+            "inventory",
+            "--no-zig",
+            "--target",
+            "x86_64-zen4",
+            "--shard",
+            "shard-01",
+            "--modules-dir",
+            z4.to_str().unwrap(),
+            "--out-dir",
+            inv_dir.to_str().unwrap(),
+            "--key",
+            priv_pem.to_str().unwrap(),
+            "--generated-at",
+            "2026-12-15T10:00:00Z",
+        ])
+        .output()
+        .expect("run eb-stack stack inventory");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn verify_fails_when_there_is_no_shard_inventory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_z2, z4, _gpu, _noarch, inv_dir) = setup_fake_trees(tmp.path());
+    let (priv_pem, pub_pem) = write_pem_keypair(tmp.path(), [0x42u8; 32]);
+    fs::create_dir_all(&inv_dir).unwrap();
+
+    for json_flag in [false, true] {
+        let mut command = Command::new(eb_stack_bin());
+        command
+            .args(["where", "--no-zig", "--verify", "--inventory-dir"])
+            .arg(&inv_dir)
+            .env_remove("EB_STACK_INVENTORY_PUBKEY");
+        if json_flag {
+            command.arg("--json");
+        }
+        let empty = command.output().unwrap();
+        assert_eq!(
+            empty.status.code(),
+            Some(1),
+            "stdout: {} stderr: {}",
+            String::from_utf8_lossy(&empty.stdout),
+            String::from_utf8_lossy(&empty.stderr)
+        );
+        assert!(empty.stdout.is_empty(), "nothing is reported as verified");
+        assert!(
+            String::from_utf8_lossy(&empty.stderr).contains("no shard inventory to verify"),
+            "stderr: {}",
+            String::from_utf8_lossy(&empty.stderr)
+        );
+    }
+
+    emit_signed_shard(&z4, &inv_dir, &priv_pem);
+
+    // A target filter that matches no shard verifies nothing.
+    let filtered = Command::new(eb_stack_bin())
+        .args(["where", "--no-zig", "--verify", "--inventory-dir"])
+        .arg(&inv_dir)
+        .args(["--target", "aarch64-a64fx", "--public-key"])
+        .arg(&pub_pem)
+        .output()
+        .unwrap();
+    assert_eq!(
+        filtered.status.code(),
+        Some(1),
+        "stderr: {}",
+        String::from_utf8_lossy(&filtered.stderr)
+    );
+
+    // The same directory with its one shard verifies.
+    let ok = Command::new(eb_stack_bin())
+        .args(["where", "--no-zig", "--verify", "--inventory-dir"])
+        .arg(&inv_dir)
+        .args(["--require-signature", "--json", "--public-key"])
+        .arg(&pub_pem)
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(doc["ok"], json!(true));
+    assert_eq!(doc["shards"], json!(1));
+}
+
+#[test]
+fn require_signature_without_a_public_key_is_a_usage_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_z2, z4, _gpu, _noarch, inv_dir) = setup_fake_trees(tmp.path());
+    // The shard is signed by a key nobody pinned, and carries that key.
+    let (forger_pem, _forger_pub) = write_pem_keypair(tmp.path(), [0x66u8; 32]);
+    emit_signed_shard(&z4, &inv_dir, &forger_pem);
+
+    for mode in [&["--verify"][..], &["dask"][..]] {
+        let out = Command::new(eb_stack_bin())
+            .args(["where", "--no-zig"])
+            .args(mode)
+            .arg("--inventory-dir")
+            .arg(&inv_dir)
+            .arg("--require-signature")
+            .env_remove("EB_STACK_INVENTORY_PUBKEY")
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{mode:?} stdout: {} stderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.is_empty(), "{mode:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--public-key"),
+            "{mode:?} stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // The key from the environment pins it, as the flag does.
+    let site_dir = tmp.path().join("site");
+    fs::create_dir_all(&site_dir).unwrap();
+    let (_site_pem, site_pub) = write_pem_keypair(&site_dir, [0x42u8; 32]);
+    let pinned = Command::new(eb_stack_bin())
+        .args(["where", "--no-zig", "--verify", "--inventory-dir"])
+        .arg(&inv_dir)
+        .arg("--require-signature")
+        .env("EB_STACK_INVENTORY_PUBKEY", &site_pub)
+        .output()
+        .unwrap();
+    assert_eq!(
+        pinned.status.code(),
+        Some(1),
+        "a shard signed by another key is refused; stderr: {}",
+        String::from_utf8_lossy(&pinned.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&pinned.stderr).contains("untrusted key"),
+        "stderr: {}",
+        String::from_utf8_lossy(&pinned.stderr)
+    );
+}

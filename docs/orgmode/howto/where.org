@@ -117,3 +117,9 @@ eb-stack where --targets
 # Verify every shard file's canonical SHA-256 digest and Ed25519 signature
 eb-stack where --verify --require-signature
 #+end_src
+
+~--require-signature~ needs the trusted key, from ~--public-key~ or
+~EB_STACK_INVENTORY_PUBKEY~ as above. Without one the command is status 2,
+because a signature checked against the key stored in the same file shows
+only that the file is intact. ~--verify~ is status 1 when the directory
+holds no shard inventory to check.
