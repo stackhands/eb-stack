@@ -37,7 +37,7 @@ Read [Why eb-stack over stock EasyBuild and EESSI-bot](https://eb-stack.rgoswami
 | Walk through porting conda-forge `eOn` into a verified campaign | [Tutorial](https://eb-stack.rgoswami.me/tutorial.html.md) |
 | See an easyconfig as a maintainer's review will, before the pull request | [Recipe review](https://eb-stack.rgoswami.me/howto/recipe-review.html.md) |
 | Run an annual toolchain bump or port a new package | [Annual bump](https://eb-stack.rgoswami.me/howto/run-annual-bump.html.md), [New package](https://eb-stack.rgoswami.me/howto/new-package.html.md) |
-| Split a Jenkins or CI build list without filling scratch inodes | [Split a build list](https://eb-stack.rgoswami.me/howto/stack-shard.html.md), [Sharding and inode admission](https://eb-stack.rgoswami.me/explanation/sharding-admission.html.md) |
+| Split a Jenkins or CI build list without filling scratch inodes | [Split a build list](https://eb-stack.rgoswami.me/howto/stack-shard.html.md), [Run a plan with workers that pull tasks](https://eb-stack.rgoswami.me/howto/stack-schedule.html.md), [Sharding and inode admission](https://eb-stack.rgoswami.me/explanation/sharding-admission.html.md) |
 | Check EESSI rebuild blast radius, PR overlap, or OOM risk | [Rebuild set](https://eb-stack.rgoswami.me/howto/rebuild-set.html.md), [PR overlap](https://eb-stack.rgoswami.me/howto/pr-overlap.html.md), [OOM profile](https://eb-stack.rgoswami.me/howto/oom-profile.html.md) |
 | Look up CLI flags, exit statuses, MCP tools, or Rust APIs | [CLI reference](https://eb-stack.rgoswami.me/reference/cli.html.md), [MCP server](https://eb-stack.rgoswami.me/reference/mcp.html.md), [Rust API](https://eb-stack.rgoswami.me/reference/rust-api.html.md) |
 
@@ -6596,6 +6596,11 @@ that runs the lanes and without group or other write permission
 unless `--shared-reservations` says several accounts write there.
 `eb_stack_footprints`
 and `eb_stack_admit` are the same commands over MCP.
+
+`stack shard` also writes `shards/schedule.json`, the same list as a
+graph of tasks. Workers that pull tasks from it in place of the fixed
+shards are in
+[Run a shard plan with workers that pull tasks](https://eb-stack.rgoswami.me/stack-schedule.html.md).
 # Plan a list that fetches PETSc
 
 `tests/stack_shard_fixtures/fetched.list` is 34 lines whose easyconfigs
@@ -6659,6 +6664,164 @@ is `shards=4 prelude=173 lines=34 opaque=1`, and petsc4py is in a
 different shard from PETSc. The same inputs with the cache put them in
 one shard, PETSc first. A second run with `--generated-at` writes the
 same files.
+
+# Run a shard plan with workers that pull tasks
+
+What it does: `stack shard` writes `schedule.json` beside `plan.json`,
+the same build list as a graph of tasks. `stack schedule` compares the
+fixed shards with workers that take tasks from that graph, and
+`stack next` hands one worker its next task.
+
+Why you'd use it: a fixed plan decides the split once. Every shard waits
+for the prelude, and a lane that ends early cannot take a line from a
+lane that is still busy. With pulled tasks the assignment stays open
+until a worker is free, and a line starts when the tasks it needs are
+done. The flags and the fields are in
+[the CLI reference](https://eb-stack.rgoswami.me/../reference/cli.html.md); the split itself is
+[Split a Jenkins build list into shards](https://eb-stack.rgoswami.me/stack-shard.html.md).
+
+# What `schedule.json` holds
+
+Write a plan as usual:
+
+```bash
+eb-stack stack shard \
+  --build-list zen4.list \
+  --easyconfigs easyconfigs \
+  --shards 4 \
+  --inode-quota 3000000 --inode-margin 100000 \
+  --inode-footprints footprints.json \
+  --out-dir shards
+```
+
+`shards/schedule.json` has one task per build-list line, with the id
+`L<number>`, and one task per module that two or more lines need and
+that is no line's own module, with the id `M:<Name/VersionFull>`. A
+module only one line needs belongs to that line's task and is built by
+that line's `eb --robot`. Each task lists in `needs` the ids of the
+tasks it waits for, so no two tasks build the same module. A task also
+carries `text`, the `eb` arguments as a build-list line, its `weight`,
+and `inodes`, its peak on scratch. `inode_budget` is the quota minus the
+margin.
+
+# Compare the fixed plan with pulled tasks
+
+```bash
+eb-stack stack schedule --plan-dir shards --workers 4
+```
+
+The command prints one line of `key=value` fields. `static` is the time
+of the fixed plan in the plan's weight unit: the prelude wave by wave,
+then the shards, at most `max_concurrent_shards` at once. `pulled` is
+the time when four workers take tasks from the graph as they come free,
+under the inode budget. `bound` is the time no schedule on four workers
+beats. With `--weights` in seconds all three are seconds; with the
+default weight they count modules. `inodes_peak` and `inode_budget` show
+the largest sum of inodes of tasks running at once and the budget above
+it. Run it with the worker counts you can get and read `static` against
+`pulled` for each.
+
+`--json` adds `slots`: every task with its worker, start and end, which
+is the schedule the comparison simulates.
+
+# Run a worker
+
+Each worker runs one loop. `stack next` prints a task as
+`<id><TAB><eb arguments>` and exits 0; the worker builds it and asks
+again, reporting what it ended. The other exit statuses say what to do
+when there is no task:
+
+| Status | Meaning | The worker |
+| --- | --- | --- |
+| 0 | A task is on stdout | builds it, then reports `--done ID` or `--failed ID` with the next call |
+| 75 | Nothing can start yet | sleeps and asks again |
+| 76 | Every task built | exits 0 |
+| 77 | The tasks left all wait for a failed task | exits 1 |
+
+```bash
+#!/usr/bin/env bash
+plan=shards
+workers=4
+worker="$(hostname -s)-$$"
+report=()
+
+while true; do
+  line=$(eb-stack stack next --plan-dir "$plan" \
+    --worker "$worker" --workers "$workers" "${report[@]}")
+  status=$?
+  report=()
+  case "$status" in
+    0)
+      id=${line%%$'\t'*}
+      arguments=${line#*$'\t'}
+      start=$SECONDS
+      # The arguments are a build-list line and split on spaces.
+      if eb $arguments; then
+        report=(--done "$id" --seconds "$((SECONDS - start))")
+      else
+        report=(--failed "$id")
+      fi
+      ;;
+    75) sleep 30 ;;
+    76) exit 0 ;;
+    77) exit 1 ;;
+    *) exit "$status" ;;
+  esac
+done
+```
+
+Start the loop once per worker, each with its own `--worker` name, and
+give every worker the same `--workers` count: at most that many tasks
+are held at once. The name is letters, digits, `.`, `_` and `-`. The
+state is `shards/schedule-state.json`, changed under
+`shards/schedule-state.lock`, so workers on several nodes share the plan
+directory. On a shared file system pass the `--lock-kind` that file
+system carries between nodes, the same for every worker.
+
+A worker that asks while it holds a task is told the same task. A loop
+that restarts after an interrupted job therefore builds the task it
+held. A worker whose job is about to end reports its last task and takes no other with
+`--stop`:
+
+```bash
+eb-stack stack next --plan-dir shards --worker "$worker" --workers 4 \
+  --done "$id" --stop
+```
+
+A plan made with `--lift-cpu-prerequisites` has tasks that build under
+the CPU prefix. `--json` prints the task with `cpu` set for those, in
+place of the task line, and the loop reads `task.id` and `task.text`
+from it.
+
+# How a task is chosen
+
+A task is ready when every task in its `needs` is done. Its priority is
+the heaviest chain of work behind it: its own weight plus the heaviest
+path through the tasks that wait for it. The asking worker is told the
+ready task with the highest priority, so the longest chain goes first.
+
+The tasks held at once also stay under the inode budget. When the
+budget holds the heaviest ready tasks together, they are the choice.
+When it cannot, a mixed-integer program picks the set of ready tasks
+that fits the free workers and the free inodes with the largest summed
+priority. HiGHS solves it, and a static musl build links `microlp` in its place; `solver=` on the
+`stack schedule` line names the solver the binary links. `method` in the `--json` answer says which of
+the two decided, `priority` or `milp`.
+
+# When a task fails
+
+`--failed ID` records the task as failed. The tasks that wait for it,
+directly or through another task, cannot build; every other task goes on
+as before. The workers keep pulling until the tasks left all wait for a
+failed task, and then each gets status 77 with the ids on stderr after
+`blocked=`.
+
+The state file keeps the failed task, so the tasks behind it stay
+unbuilt for that run. A changed `schedule.json` is another plan:
+`stack next` refuses the state file of the earlier one, and moving that
+file away starts the changed plan from its first task.
+
+`eb_stack_schedule` and `eb_stack_next` are the same commands over MCP.
 
 # Plan software-layer pull requests that do not overlap
 
@@ -9636,7 +9799,7 @@ table. `reverse=0` again, for the same reason as the CMakeMake run.
 
 # The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 72 tools. `tools/list` prints
+The Model Context Protocol (MCP) catalog has 74 tools. `tools/list` prints
 their names:
 
 ```bash
@@ -9681,6 +9844,8 @@ eb_stack_batch
 eb_stack_capacity
 eb_stack_shard
 eb_stack_footprints
+eb_stack_schedule
+eb_stack_next
 eb_stack_admit
 eb_stack_arch
 eb_stack_files
@@ -9720,7 +9885,7 @@ eb_ledger_ingest_closure
 eb_ledger_move
 ```
 
-That is 72 tools.
+That is 74 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 `eb_stack_sbom` reads the Cbc lock. The server writes only inside its
@@ -9884,8 +10049,11 @@ reachability, toolchain family, and the claim ladder are defined in
 | 2 | The command line was rejected before that work: a missing or unknown flag (clap), or a flag value or combination the command does not accept |
 | 78 | `stack admit` refused the job. The quota leaves too few inodes for the footprint and the margin, the quota or scheduler observation failed, or `--lock` stayed held for `--lock-timeout-s` seconds |
 | 75 | `ledger backfill` or `ledger anchor`: an append or a signature did not finish, so a record may or may not be in the log. Run the same command again |
+| 75 | `stack next`: no task can start yet, and other workers hold tasks. Ask again. |
+| 76 | `stack next`: every task of the plan built. |
+| 77 | `stack next`: no task runs, and the tasks left all wait for a failed task. |
 
-A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `recipe review` is status 0 unless `--strict` is set and a difference is gratuitous, which is status 1; neither `--easyconfigs-repo` nor `--easyconfigs` is status 2. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish.
+A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `recipe review` is status 0 unless `--strict` is set and a difference is gratuitous, which is status 1; neither `--easyconfigs-repo` nor `--easyconfigs` is status 2. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish. `stack next` is status 0 when it prints a task, 75 when no task can start yet, 76 when every task built, and 77 when the tasks left all wait for a failed task.
 
 `--help` for every command has an example and a description of every flag. A default that the command applies is printed in that help. A directory that receives several artifacts is `--out-dir`. A single output file is `--out` (`--lock-out` for the lock `stack solve` writes). `--installed`, `--easyconfigs`, `--filter-deps`, and `--generated-at` use those names on every command that takes them.
 
@@ -9914,6 +10082,8 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `stack shard` | Split a Jenkins build list into shards that build at once, with a prelude of shared dependencies, capped by a scratch inode quota |
 | `stack capacity` | Read timestamped advisory scheduler capacity with exact partition, host profile and resource constraints |
 | `stack footprints` | Write the peak build-tree inode count per software name from ledger records, a static table, and a class table |
+| `stack schedule` | Compare the fixed shards of a plan with workers that pull tasks from its task graph |
+| `stack next` | Hand one worker its next task from a plan's task graph, and record the task it ended |
 | `stack admit` | Admit one build job under the scratch inode quota, counting the reservations of the jobs still running |
 | `stack easystack` | Write a lock as the YAML `eb --easystack` reads |
 | `stack sections` | Regroup a Jenkins build list under a previous list's headers |
@@ -11153,6 +11323,123 @@ add, change, or remove a reservation, and so decide admission. The
 command creates a missing directory with mode 755.
 A `--footprint` above that limit is status 2. The reservations are
 summed with saturation, so no set of them wraps to a small total.
+
+## `stack schedule`
+
+```bash
+eb-stack stack schedule --plan-dir SHARDS --workers 4 [--json]
+```
+
+`stack shard` writes `schedule.json` beside `plan.json`: the build list
+as a task graph. A task is one build-list line (`L<number>`) or one
+module that two or more lines need and that is no line's own module
+(`M:<Name/VersionFull>`). Each task carries `text` (the `eb` arguments,
+as a build-list line), `modules` (what it builds, dependencies first),
+`weight`, `inodes` (its peak on scratch), and `needs`: the ids of the
+tasks that have to be done first. A line planned without a closure is
+`exclusive` and runs with no other task. The file also records
+`schema_version` (1), `generated_at`, `plan_inputs_sha256` and
+`inode_budget`: the inodes the tasks running at once may hold together,
+`null` when the plan has no budget.
+
+`stack schedule` reads both files from `--plan-dir` and compares two
+ways to run the plan on `--workers` workers, in the plan's weight unit.
+It prints one line:
+
+`tasks=<n> modules=<m> workers=<k> static=<s> pulled=<p> bound=<b> [inodes_peak=<i> inode_budget=<q>] milp_choices=<c> solver=<name>`
+
+| Field | Meaning |
+| --- | --- |
+| `tasks`, `modules` | Tasks in the graph, and how many of them are shared modules |
+| `static` | Time of the fixed plan: the CPU prerequisites and the prelude wave by wave, then the shards, at most `max_concurrent_shards` at once |
+| `pulled` | Time when the workers take tasks from the graph as they come free, each task taking its weight |
+| `bound` | Time no schedule on that many workers beats: the heaviest chain of tasks, or the summed weight shared evenly |
+| `inodes_peak`, `inode_budget` | Largest sum of inodes of tasks running at once, and the budget it stays under; printed when the plan has a budget |
+| `milp_choices` | Choices the mixed-integer program made because the budget could not hold the heaviest ready tasks together |
+| `solver` | The solver the binary links: `highs`, or `microlp` in a static musl build |
+
+`--json` prints the report as one JSON line: `tasks`, `module_tasks`,
+`workers`, `static_makespan`, `pulled_makespan`, `lower_bound`,
+`inodes_peak`, `inode_budget`, `milp_choices`, `solver`, and `slots`,
+every task with its 0-based `worker`, `start` and `end`. `--workers 0`
+is status 2. A `schedule.json` of another `schema_version`, with a
+dependency cycle, or with a task that names a task the graph does not
+have is status 1. The command writes nothing. `eb_stack_schedule` is the
+same command over MCP.
+
+## `stack next`
+
+```bash
+eb-stack stack next \
+  --plan-dir SHARDS --worker NAME --workers 4 \
+  [--done ID [--seconds N] | --failed ID] [--stop] \
+  [--lock-kind flock|posix] [--lock-wait 60] \
+  [--now 2026-11-03T00:00:00Z] [--json]
+```
+
+A worker calls `stack next` in a loop. The first call takes a task.
+Each later call reports the task the worker ended, with `--done ID` (and
+`--seconds N`, the time the build took) or `--failed ID`, and takes the
+next one. `--done` and `--failed` do not go together, and `--seconds`
+needs `--done`. `--worker` is this worker's name: 1 to 64 of letters,
+digits, `.`, `_` and `-`, starting with a letter or digit. `--workers`
+is how many workers may hold a task at once. `--stop` records the report
+and takes no task, for a worker that is leaving.
+
+| Status | Answer | Stdout |
+| --- | --- | --- |
+| 0 | `start`: build this task. With `--stop`, `stopped`: the report is recorded | `<id><TAB><eb arguments>`; nothing with `--stop` |
+| 75 | `wait`: nothing can start yet, and other workers hold tasks. Ask again | nothing |
+| 76 | `complete`: every task built | nothing |
+| 77 | `stuck`: no task runs and the tasks left all wait for a failed task | nothing |
+
+The task line is the id, one tab, then the `eb` arguments as a
+build-list line. Stderr carries
+`status=<answer> done=<d> failed=<f> running=<r> tasks=<n>`, followed by
+`blocked=<id>,<id>...` when `stuck` names the tasks that cannot build. `--json` prints the answer as one
+JSON line in place of the task line: `status`, `done`, `failed`,
+`running`, `tasks`, and on `start` the `task` (`id`, `kind`, `line`,
+`module`, `text`, `modules`, `weight`, `inodes`, `needs`, and
+`exclusive` or `cpu` when set), the `method` (`priority` or `milp`), and
+`resumed` when the worker already held the task. The exit status is the
+same with `--json`.
+
+A task is ready when every task in its `needs` is done. The worker is
+told the ready task with the heaviest chain of work behind it: its own
+weight plus the heaviest path through the tasks that wait for it. When
+the plan's inode budget cannot hold the heaviest ready tasks together, a
+mixed-integer program picks the set of tasks that fits the free workers
+and the free inodes with the largest summed priority, and `method` is
+`milp`. A failed task stops the tasks that need it, directly or through
+another task, and no other task. An `exclusive` task starts when no
+other task runs, and nothing starts beside it.
+
+The state is `schedule-state.json` in `--plan-dir`: `graph_sha256` (the
+SHA-256 of `schedule.json`), and `running`, `done` and `failed`, each a
+map from task id to the worker's name, with `since` for a running task
+and `seconds` when reported. Every call reads and replaces it while it
+holds `schedule-state.lock`, so workers on several nodes can share one
+plan directory. `--lock-kind` is `flock` (default) or `posix`, an fcntl
+record lock; workers on several nodes need the kind the shared file
+system carries between nodes, and every worker of one plan uses the same
+kind. `--lock-wait` is the seconds to wait for the lock (60; 0 waits
+without limit); a lock still held after that is status 1 and the state
+is unchanged. `--now` is the RFC 3339 time written as `since`; absent, the
+clock is read.
+
+A worker that asks while it holds a task is told the same task, so a
+worker that restarts picks up where it stopped. A report for a task the
+worker does not hold is status 1, so a late or repeated report cannot
+mark another worker's task. A state file whose `graph_sha256` is not
+that of `schedule.json` is status 1: the plan changed after the run
+began, and moving the state file away starts the changed plan. A task
+whose `inodes` exceed the budget is status 1. A `--worker` name outside
+the form above and `--workers 0` are status 2.
+
+`eb_stack_next` is the same command over MCP. A tool call has no exit
+status, so `wait`, `complete` and `stuck` are results with `status` and
+`exit_code`, not tool errors. A worker loop is in
+[Run a shard plan with workers that pull tasks](https://eb-stack.rgoswami.me/../howto/stack-schedule.html.md).
 
 ## `stack arch`
 
@@ -12681,6 +12968,7 @@ plus sandboxed recipe and easyblock tools:
   `eb_stack_easystack`, `eb_stack_gap`, `eb_stack_provided`,
   `eb_stack_buildenv`, `eb_stack_shadow`, `eb_stack_batch`,
   `eb_stack_shard`, `eb_stack_capacity`, `eb_stack_footprints`,
+  `eb_stack_schedule`, `eb_stack_next`,
   `eb_stack_admit`, `eb_stack_arch`, `eb_stack_files`,
   `eb_stack_generation`, `eb_stack_cuda_cc`, `eb_stack_known_failures`,
   `eb_stack_oom`, `eb_stack_bot_classify`, `eb_stack_sections`,
@@ -13116,7 +13404,7 @@ absolute path there.
 
 # Tools
 
-The catalog has 72 tools. `tools/list` returns one tool for each CLI
+The catalog has 74 tools. `tools/list` returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. `mcp` publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The `text` field
@@ -13148,6 +13436,8 @@ name in the schema `tools/list` returns. The
 | `stack shard` | `eb_stack_shard` |
 | `stack capacity` | `eb_stack_capacity` |
 | `stack footprints` | `eb_stack_footprints` |
+| `stack schedule` | `eb_stack_schedule` |
+| `stack next` | `eb_stack_next` |
 | `stack admit` | `eb_stack_admit` |
 | `stack easystack` | `eb_stack_easystack` |
 | `stack sections` | `eb_stack_sections` |
@@ -13206,6 +13496,14 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 
 `eb_build_test`, `eb_easyblock_dry_run` and `eb_campaign_run` run only
 when `EB_STACK_ALLOW_BUILD=1`; see [[*The build switch][the build switch]].
+
+`eb_stack_next` answers a worker the way `stack next` does, and a tool
+call has no exit status. `wait`, `complete` and `stuck` are results, not
+tool errors: `status` names the answer, `exit_code` is the status the
+command exits with (0, 75, 76 or 77), `task` and `line` carry the task
+on `start`, and `text` is the status line the command writes to standard
+error. The state is `schedule-state.json` in `plan_dir`, so `plan_dir`
+is written and lies inside the workspace root.
 
 # What a tool call cannot do
 
@@ -13306,6 +13604,8 @@ element.
 | `eb_stack_shard` | `build_list`, `easyconfigs`, `commit_tree` (after `KEY=`), `pr_tree` (after `KEY=`), `installed`, `installed_modules_dir`, `weights`, `inode_footprints`, `easyconfigs_repo`, `storage_policy` | `commit_cache`, `out_dir` |
 | `eb_stack_capacity` | `snapshot` | - |
 | `eb_stack_footprints` | `ledger`, `table` | `out` |
+| `eb_stack_schedule` | `plan_dir` | - |
+| `eb_stack_next` | - | `plan_dir` (`schedule-state.json` and `schedule-state.lock` inside it) |
 | `eb_stack_admit` | `quota_json` | `lock`, `reservations` |
 | `eb_stack_arch` | `easystack`, `easyconfigs`, `installed` (after `KEY=`), `additional_arch` (after `KEY=`), `unsupported` | - |
 | `eb_stack_files` | `easystack`, `easyconfigs`, `commit_tree` (after `KEY=`), `easyconfigs_repo`, `sourcepath`, `path_map` (after `KEY=`) | - |
