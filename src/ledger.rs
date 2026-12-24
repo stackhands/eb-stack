@@ -758,8 +758,20 @@ pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
 fn sync_directory(directory: &Path) -> Result<()> {
     #[cfg(unix)]
     {
-        File::open(directory)
-            .and_then(|handle| handle.sync_all())
+        use std::os::unix::fs::OpenOptionsExt;
+        let handle = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(directory)
+            .with_context(|| format!("flush directory {}", directory.display()))?;
+        let info = handle
+            .metadata()
+            .with_context(|| format!("flush directory {}", directory.display()))?;
+        if !info.is_dir() {
+            bail!("{} is not a directory", directory.display());
+        }
+        handle
+            .sync_all()
             .with_context(|| format!("flush directory {}", directory.display()))?;
     }
     #[cfg(not(unix))]
@@ -3028,6 +3040,28 @@ pub fn move_module(request: &MoveRequest) -> Result<MoveReport> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_directory_refuses_a_fifo_without_waiting() {
+        let temp = tempfile::tempdir().unwrap();
+        let fifo = temp.path().join("ledger-dir");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let (send, recv) = std::sync::mpsc::channel();
+        let probe = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(sync_directory(&probe).is_err());
+        });
+        let refused = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("sync_directory returns on a FIFO");
+        assert!(refused);
+        sync_directory(temp.path()).unwrap();
+    }
 
     fn record(module: &str, ts: &str) -> Value {
         json!({

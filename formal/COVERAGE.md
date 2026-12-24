@@ -187,3 +187,15 @@ The counterexample descends a symbolic link to a file inside the roots.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that file when the working directory is `formal/`.
 `tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk and file-list checks.
+
+## Directory flush
+
+`formal/DirFlush.lean` covers `sync_directory` in `src/ledger.rs` and `fsync_dir` in `src/ledger_maintenance.rs`.
+`sync_directory` and `fsync_dir` open a directory with `O_DIRECTORY` and `O_NONBLOCK`.
+A FIFO at that name is refused.
+A regular file at that name is refused.
+`formal/DirFlush.tla` covers the order of those opens.
+`formal/DirFlush.cfg` generates 9 states, finds 6 distinct states and reaches depth 2.
+`formal/DirFlush-broken-dir.cfg` violates `DirectoryIsFlushed`.
+`formal/DirFlush-broken-fifo.cfg` violates `FifoFlushReturns`.
+`formal/DirFlush-broken-regular.cfg` violates `RegularFlushIsRefused`.

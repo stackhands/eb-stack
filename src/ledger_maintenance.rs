@@ -625,8 +625,19 @@ fn pin(directory: &Path, name: &str, data: &[u8]) -> Result<PathBuf> {
 }
 
 fn fsync_dir(path: &Path) -> Result<()> {
-    File::open(path)
-        .and_then(|directory| directory.sync_all())
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|error| io_refused("flush directory", path, &error))?;
+    let info = directory
+        .metadata()
+        .map_err(|error| io_refused("flush directory", path, &error))?;
+    if !info.is_dir() {
+        return Err(refused(format!("{} is not a directory", path.display())));
+    }
+    directory
+        .sync_all()
         .map_err(|error| io_refused("flush directory", path, &error))
 }
 
@@ -2653,6 +2664,28 @@ pub fn project(request: &ProjectRequest) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn fsync_dir_refuses_a_fifo_without_waiting() {
+        let temp = tempfile::tempdir().unwrap();
+        let fifo = temp.path().join("ledger-dir");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let (send, recv) = std::sync::mpsc::channel();
+        let probe = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(fsync_dir(&probe).is_err());
+        });
+        let refused = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("fsync_dir returns on a FIFO");
+        assert!(refused);
+        fsync_dir(temp.path()).unwrap();
+    }
 
     #[test]
     fn dumps_matches_sorted_ascii_json() {

@@ -73,6 +73,18 @@ const FILELIST_CHECKER_BROKEN: [(&str, &str); 9] = [
     ("FileList-broken-linkfile.cfg", "SymlinkFileInside"),
 ];
 
+const DIRFLUSH_LEAN_BROKEN: [&str; 3] = [
+    "dir_flush_keeps_directory",
+    "dir_flush_refuses_fifo",
+    "dir_flush_refuses_regular",
+];
+
+const DIRFLUSH_CHECKER_BROKEN: [(&str, &str); 3] = [
+    ("DirFlush-broken-dir.cfg", "DirectoryIsFlushed"),
+    ("DirFlush-broken-fifo.cfg", "FifoFlushReturns"),
+    ("DirFlush-broken-regular.cfg", "RegularFlushIsRefused"),
+];
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -234,6 +246,7 @@ fn every_lean_theorem_has_a_broken_variant() {
         .iter()
         .chain(DEPWALK_LEAN_BROKEN.iter())
         .chain(FILELIST_LEAN_BROKEN.iter())
+        .chain(DIRFLUSH_LEAN_BROKEN.iter())
         .map(|name| name.to_string())
         .collect();
     expected.sort();
@@ -649,4 +662,63 @@ fn checker_rejects_each_broken_file_list_config() {
         return;
     }
     assert_broken_configs("FileList.tla", &FILELIST_CHECKER_BROKEN);
+}
+
+#[test]
+fn every_dirflush_theorem_has_a_broken_variant() {
+    assert_broken_lean_variants("DirFlush.lean", &DIRFLUSH_LEAN_BROKEN);
+}
+
+#[test]
+fn dirflush_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("DirFlush.tla"));
+    let good = read(&formal.join("DirFlush.cfg"));
+    for invariant in [
+        "DirectoryIsFlushed",
+        "FifoFlushReturns",
+        "RegularFlushIsRefused",
+    ] {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+    for guard in [
+        "DropNonblock",
+        "DropDirectory",
+        "FlushRegular",
+        "RefuseDir",
+        "BlockFlush",
+    ] {
+        assert!(
+            good.contains(&format!("CONSTANT {guard} = FALSE")),
+            "{guard}"
+        );
+    }
+}
+
+#[test]
+fn lean_accepts_the_directory_flush_and_rejects_each_broken_variant() {
+    if !formal_requested() {
+        return;
+    }
+    assert_lean_model("DirFlush.lean", &DIRFLUSH_LEAN_BROKEN);
+}
+
+#[test]
+fn checker_accepts_the_directory_flush_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("DirFlush.tla", "DirFlush.cfg", "dirflush-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_directory_flush_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("DirFlush.tla", &DIRFLUSH_CHECKER_BROKEN);
 }
