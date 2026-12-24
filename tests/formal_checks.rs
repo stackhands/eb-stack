@@ -58,6 +58,43 @@ const FILELIST_LEAN_BROKEN: [&str; 9] = [
     "symlink_file_inside_is_recorded",
 ];
 
+const RETRY_LEAN_BROKEN: [&str; 12] = [
+    "failed_task_returns_to_ready",
+    "done_task_is_refused",
+    "held_task_is_refused",
+    "open_task_is_refused",
+    "unknown_task_is_refused",
+    "retry_counts_the_return",
+    "refused_retry_keeps_the_count",
+    "failed_membership_returns",
+    "unknown_and_failed_is_refused",
+    "done_and_held_stays_done",
+    "held_and_failed_stays_held",
+    "retry_count_saturates",
+];
+
+const RETRY_CHECKER_BROKEN: [(&str, &str); 13] = [
+    ("ScheduleRetry-broken-failed.cfg", "FailedRetryIsReady"),
+    ("ScheduleRetry-broken-done.cfg", "DoneRetryIsRefused"),
+    ("ScheduleRetry-broken-held.cfg", "HeldRetryIsRefused"),
+    ("ScheduleRetry-broken-open.cfg", "OpenRetryIsRefused"),
+    ("ScheduleRetry-broken-unknown.cfg", "UnknownRetryIsRefused"),
+    ("ScheduleRetry-broken-count.cfg", "RetryIsCounted"),
+    (
+        "ScheduleRetry-broken-refused-count.cfg",
+        "RefusedRetryKeepsCount",
+    ),
+    ("ScheduleRetry-broken-needs.cfg", "NeedsComeFirst"),
+    ("ScheduleRetry-broken-mark-done.cfg", "FailedRetryIsReady"),
+    ("ScheduleRetry-broken-free-held.cfg", "HeldRetryIsRefused"),
+    ("ScheduleRetry-broken-partial.cfg", "RefusedCallKeepsState"),
+    ("ScheduleRetry-broken-write.cfg", "RefusedCallKeepsState"),
+    (
+        "ScheduleRetry-broken-same-call.cfg",
+        "FailedSameCallReturns",
+    ),
+];
+
 const FILELIST_CHECKER_BROKEN: [(&str, &str); 9] = [
     ("FileList-broken-unknown.cfg", "UnknownDirDescended"),
     ("FileList-broken-file.cfg", "UnknownFileRecorded"),
@@ -269,6 +306,7 @@ fn every_lean_theorem_has_a_broken_variant() {
         .chain(FILELIST_LEAN_BROKEN.iter())
         .chain(DIRFLUSH_LEAN_BROKEN.iter())
         .chain(LOCKREOPEN_LEAN_BROKEN.iter())
+        .chain(RETRY_LEAN_BROKEN.iter())
         .map(|name| name.to_string())
         .collect();
     expected.sort();
@@ -808,4 +846,83 @@ fn checker_rejects_each_broken_lock_reopen_config() {
         return;
     }
     assert_broken_configs("LockReopen.tla", &LOCKREOPEN_CHECKER_BROKEN);
+}
+
+#[test]
+fn every_retry_theorem_has_a_broken_variant() {
+    assert_broken_lean_variants("ScheduleRetry.lean", &RETRY_LEAN_BROKEN);
+}
+
+#[test]
+fn retry_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("ScheduleRetry.tla"));
+    let good = read(&formal.join("ScheduleRetry.cfg"));
+    assert!(
+        model.contains(r#"after' = IF t \in Tasks THEN state'[t] ELSE "unknown""#),
+        "after'"
+    );
+    assert!(
+        model.contains(r#"afterCount' = IF t \in Tasks THEN retries'[t] ELSE 0"#),
+        "afterCount'"
+    );
+    assert!(!model.contains(r#"after' = "open""#), "after'");
+    assert!(!model.contains("after' = Seen(t)"), "after'");
+    for (_, invariant) in RETRY_CHECKER_BROKEN {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+    let pairs = [
+        ("ScheduleRetry-broken-failed.cfg", "RefuseFailed"),
+        ("ScheduleRetry-broken-done.cfg", "RetryDone"),
+        ("ScheduleRetry-broken-held.cfg", "RetryHeld"),
+        ("ScheduleRetry-broken-open.cfg", "RetryOpen"),
+        ("ScheduleRetry-broken-unknown.cfg", "RetryUnknown"),
+        ("ScheduleRetry-broken-count.cfg", "ForgetCount"),
+        ("ScheduleRetry-broken-refused-count.cfg", "CountRefusal"),
+        ("ScheduleRetry-broken-needs.cfg", "IgnoreNeeds"),
+        ("ScheduleRetry-broken-mark-done.cfg", "MarkDone"),
+        ("ScheduleRetry-broken-free-held.cfg", "FreeHeld"),
+        ("ScheduleRetry-broken-partial.cfg", "CommitPartial"),
+        ("ScheduleRetry-broken-write.cfg", "WriteOnRefuse"),
+        ("ScheduleRetry-broken-same-call.cfg", "DropSameCall"),
+    ];
+    for (config, guard) in pairs {
+        assert!(
+            good.contains(&format!("CONSTANT {guard} = FALSE")),
+            "{guard}"
+        );
+        let text = read(&formal.join(config));
+        assert!(
+            text.contains(&format!("CONSTANT {guard} = TRUE")),
+            "{config}"
+        );
+    }
+}
+
+#[test]
+fn lean_accepts_the_retry_and_rejects_each_broken_variant() {
+    if !formal_requested() {
+        return;
+    }
+    assert_lean_model("ScheduleRetry.lean", &RETRY_LEAN_BROKEN);
+}
+
+#[test]
+fn checker_accepts_the_retry_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("ScheduleRetry.tla", "ScheduleRetry.cfg", "retry-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_retry_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("ScheduleRetry.tla", &RETRY_CHECKER_BROKEN);
 }

@@ -166,10 +166,21 @@ as before. The workers keep pulling until the tasks left all wait for a
 failed task, and then each gets status 77 with the ids on stderr after
 ~blocked=~.
 
-The state file keeps the failed task, so the tasks behind it stay
-unbuilt for that run. A changed ~schedule.json~ is another plan:
-~stack next~ refuses the state file of the earlier one, and moving that
-file away starts the changed plan from its first task.
+The state file keeps the failed task, so the tasks behind it stay unbuilt for that run.
+~--retry ID~ returns that failed task to the ready set.
+The option is repeatable on ~stack next~ and on ~stack fill~.
+The call records its reports first, then retries each named task.
+A retried task is ready again when every task it needs is done.
+The tasks that wait for it can start once it is done.
+A retry of a task that is done, held, open, or unknown is refused.
+A refused retry is status 1, and the state file stays as it was.
+The reports of that call are not written either.
+~retries~ in ~schedule-state.json~ counts how many times each task was returned.
+A changed ~schedule.json~ is another plan: ~stack next~ refuses the state file of the earlier one, and moving that file away starts the changed plan from its first task.
+
+#+begin_src bash
+eb-stack stack next --plan-dir shards --worker node1 --workers 4 --retry M:zlib/1.3.1
+#+end_src
 
 * Fill a node
 
@@ -348,10 +359,12 @@ commands over MCP.
 
 * Formal checks
 
-~formal/SolverChoice.lean~ covers ~solver_name~ in ~src/schedule.rs~ and
-the ~good_lp~ edges in ~Cargo.toml~.
+~formal/SolverChoice.lean~ covers ~solver_name~ in ~src/schedule.rs~ and the ~good_lp~ edges in ~Cargo.toml~.
 A musl build selects and links microlp.
 Every other target selects and links HiGHS.
 ~formal/Schedule.tla~ covers ~simulate~ in ~src/schedule.rs~.
-The ~formal~ job of the test workflow runs both checks through
-~tests/formal_checks.rs~.
+~formal/ScheduleRetry.lean~ covers ~RunState.retry~ in ~src/schedule.rs~.
+~formal/ScheduleRetry.tla~ covers ~RunState.retry~ in ~src/schedule.rs~ and the retry step of ~run_stack_next~ and ~run_stack_fill~ in ~src/schedule_run.rs~.
+~FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal~ runs the ~formal~ job of the test workflow through ~tests/formal_checks.rs~.
+~elan~ reads ~formal/lean-toolchain~, which pins ~leanprover/lean4:v4.34.1~, and the first ~lean~ run needs the network to fetch that pin.
+~java~ runs the Temporal Logic of Actions checker from ~tla2tools.jar~.

@@ -5,7 +5,8 @@
 //! the time workers pulling from the graph take. `stack next` is the pull: a
 //! worker reports the task it ended and is told the next one, with the state
 //! kept in `schedule-state.json` under a lock, so workers on several nodes
-//! can share one plan directory.
+//! can share one plan directory. `stack next --retry` and `stack fill --retry`
+//! return a failed task to the ready set under that same lock.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -288,6 +289,8 @@ pub struct NextRequest {
     pub workers: usize,
     /// What the worker ended since it last asked.
     pub report: Option<Report>,
+    /// Failed tasks to return to the ready set.
+    pub retry: Vec<String>,
     /// Report only; take no new task.
     pub stop: bool,
     /// The lock to take on the state.
@@ -418,6 +421,11 @@ pub fn run_stack_next(args: &NextRequest) -> Result<NextRun> {
             .map_err(|why| anyhow!("--failed: {why}"))?,
         None => {}
     }
+    for task in &args.retry {
+        state
+            .retry(&graph, task)
+            .map_err(|why| anyhow!("--retry: {why}"))?;
+    }
     let now = args
         .now
         .clone()
@@ -505,6 +513,8 @@ pub struct FillRequest {
     pub profiles: Option<PathBuf>,
     /// What the node ended since it last asked.
     pub ended: Vec<Ended>,
+    /// Failed tasks to return to the ready set.
+    pub retry: Vec<String>,
     /// Report and renew only; take no new task.
     pub stop: bool,
     /// Seconds after `now` at which the node's tasks count as lost.
@@ -723,6 +733,11 @@ pub fn run_stack_fill(args: &FillRequest) -> Result<FillRun> {
             .report(&ended.task, &args.worker, ended.built, ended.seconds)
             .map_err(|why| anyhow!("{flag}: {why}"))?;
     }
+    for task in &args.retry {
+        state
+            .retry(&graph, task)
+            .map_err(|why| anyhow!("--retry: {why}"))?;
+    }
     let expired = state.expire(&now);
     if let Some(until) = &lease_until {
         state.renew(&args.worker, until);
@@ -872,6 +887,7 @@ mod tests {
             worker: worker.to_string(),
             workers: 2,
             report,
+            retry: Vec::new(),
             stop: false,
             lock_kind: LockKind::Flock,
             lock_wait_s: 5,
@@ -952,6 +968,7 @@ mod tests {
             worker: "w1".into(),
             workers: 1,
             report: None,
+            retry: Vec::new(),
             stop: false,
             lock_kind: LockKind::Flock,
             lock_wait_s: 5,
@@ -970,6 +987,7 @@ mod tests {
             worker: "../x".into(),
             workers: 1,
             report: None,
+            retry: Vec::new(),
             stop: false,
             lock_kind: LockKind::Flock,
             lock_wait_s: 5,
@@ -1069,5 +1087,499 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("open_lock returns on a FIFO");
         assert!(message.contains("not a regular file"), "{message}");
+    }
+
+    fn retry_next(
+        dir: &Path,
+        worker: &str,
+        report: Option<Report>,
+        retry: &[&str],
+    ) -> Result<NextRun> {
+        run_stack_next(&NextRequest {
+            plan_dir: dir.to_path_buf(),
+            worker: worker.to_string(),
+            workers: 2,
+            report,
+            retry: retry.iter().map(|t| (*t).to_string()).collect(),
+            stop: false,
+            lock_kind: LockKind::Flock,
+            lock_wait_s: 5,
+            now: Some("2026-01-01T00:00:00Z".to_string()),
+        })
+    }
+
+    fn retry_fill(dir: &Path, worker: &str, ended: Vec<Ended>, retry: &[&str]) -> Result<FillRun> {
+        run_stack_fill(&FillRequest {
+            plan_dir: dir.to_path_buf(),
+            worker: worker.to_string(),
+            cores: 8,
+            mem_mb: None,
+            seconds_left: None,
+            profiles: None,
+            ended,
+            retry: retry.iter().map(|t| (*t).to_string()).collect(),
+            stop: false,
+            lease_s: None,
+            lock_kind: LockKind::Flock,
+            lock_wait_s: 5,
+            now: Some("2026-01-01T00:00:00Z".to_string()),
+        })
+    }
+
+    fn state_bytes(dir: &Path) -> Vec<u8> {
+        std::fs::read(dir.join(STATE_FILE)).unwrap()
+    }
+
+    #[test]
+    fn a_failed_task_returns_to_the_ready_set_on_retry() {
+        let tasks = [
+            task("M:s", 10, &[]),
+            task("L1", 20, &["M:s"]),
+            task("L3", 100, &[]),
+        ];
+        let dir = plan_dir("retry", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("L3")
+        );
+        let next = ask(
+            &dir,
+            "w1",
+            Some(Report::Done {
+                task: "L3".into(),
+                seconds: None,
+            }),
+        );
+        assert_eq!(next.task.as_ref().map(|t| t.id.as_str()), Some("M:s"));
+        let failed = ask(&dir, "w1", Some(Report::Failed { task: "M:s".into() }));
+        assert_eq!(failed.status, "stuck");
+        let again = retry_next(&dir, "w1", None, &["M:s"]).unwrap();
+        assert_eq!(again.status, "start");
+        assert_eq!(again.task.as_ref().map(|t| t.id.as_str()), Some("M:s"));
+        assert_eq!(again.failed, 0);
+        let state: RunState = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        assert_eq!(state.retries.get("M:s"), Some(&1));
+        assert!(state.done.contains_key("L3"));
+        assert!(!state.failed.contains_key("M:s"));
+        let done = ask(
+            &dir,
+            "w1",
+            Some(Report::Done {
+                task: "M:s".into(),
+                seconds: None,
+            }),
+        );
+        assert_eq!(done.task.as_ref().map(|t| t.id.as_str()), Some("L1"));
+        let after: RunState = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        assert!(after.done.contains_key("L3"));
+        assert!(after.done.contains_key("M:s"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_retry_of_a_task_that_is_not_failed_leaves_the_state_unchanged() {
+        let tasks = [task("L1", 10, &[]), task("L2", 5, &[])];
+        let dir = plan_dir("retry-refused", &tasks, None);
+        assert_eq!(ask(&dir, "w1", None).status, "start");
+        let before = state_bytes(&dir);
+        let held = retry_next(&dir, "w2", None, &["L1"]).unwrap_err();
+        assert!(
+            format!("{held:#}").contains("is held by w1, not failed"),
+            "{held:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        let open = retry_next(&dir, "w2", None, &["L2"]).unwrap_err();
+        assert!(format!("{open:#}").contains("is not failed"), "{open:#}");
+        assert_eq!(state_bytes(&dir), before);
+        let unknown = retry_next(&dir, "w2", None, &["L9"]).unwrap_err();
+        assert!(
+            format!("{unknown:#}").contains("is not in the plan"),
+            "{unknown:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        let done = ask(
+            &dir,
+            "w1",
+            Some(Report::Done {
+                task: "L1".into(),
+                seconds: None,
+            }),
+        );
+        assert_eq!(done.done, 1);
+        let before = state_bytes(&dir);
+        let refused = retry_next(&dir, "w1", None, &["L1"]).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("is done, not failed"),
+            "{refused:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fill_returns_a_failed_task_to_the_ready_set_on_retry() {
+        let tasks = [task("L1", 10, &[]), task("L2", 5, &["L1"])];
+        let dir = plan_dir("fill-retry", &tasks, None);
+        let first = retry_fill(&dir, "n1", Vec::new(), &[]).unwrap();
+        assert_eq!(first.status, "start");
+        let failed = retry_fill(
+            &dir,
+            "n1",
+            vec![Ended {
+                task: "L1".into(),
+                built: false,
+                seconds: None,
+            }],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(failed.failed, 1);
+        let again = retry_fill(&dir, "n1", Vec::new(), &["L1"]).unwrap();
+        assert_eq!(again.status, "start");
+        assert_eq!(again.failed, 0);
+        assert_eq!(again.start.first().map(|t| t.id.as_str()), Some("L1"));
+        let before = state_bytes(&dir);
+        let held = retry_fill(&dir, "n2", Vec::new(), &["L1"]).unwrap_err();
+        assert!(format!("{held:#}").contains("not failed"), "{held:#}");
+        assert_eq!(state_bytes(&dir), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_report_and_a_retry_in_one_call_return_the_task() {
+        let tasks = [task("M:s", 10, &[]), task("L1", 20, &["M:s"])];
+        let dir = plan_dir("retry-same-call", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("M:s")
+        );
+        let again = retry_next(
+            &dir,
+            "w1",
+            Some(Report::Failed { task: "M:s".into() }),
+            &["M:s"],
+        )
+        .unwrap();
+        assert_eq!(again.status, "start");
+        assert_eq!(again.task.as_ref().map(|t| t.id.as_str()), Some("M:s"));
+        assert_eq!(again.failed, 0);
+        assert_eq!(again.running, 1);
+        let state: RunState = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        assert_eq!(state.retries.get("M:s"), Some(&1));
+        assert!(state.done.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_refused_retry_writes_neither_the_retry_nor_the_report() {
+        let tasks = [task("L1", 10, &[]), task("L2", 5, &[])];
+        let dir = plan_dir("retry-report", &tasks, None);
+        assert_eq!(ask(&dir, "w1", None).status, "start");
+        let before = state_bytes(&dir);
+        let refused = retry_next(
+            &dir,
+            "w1",
+            Some(Report::Done {
+                task: "L1".into(),
+                seconds: Some(3),
+            }),
+            &["L1"],
+        )
+        .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("is done, not failed"),
+            "{refused:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        let fresh = plan_dir("retry-unknown", &tasks, None);
+        let missing = retry_next(&fresh, "w1", None, &["nope"]).unwrap_err();
+        assert!(
+            format!("{missing:#}").contains("is not in the plan"),
+            "{missing:#}"
+        );
+        assert!(!fresh.join(STATE_FILE).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&fresh).unwrap();
+    }
+
+    #[test]
+    fn a_second_retry_counts_two_and_a_done_task_stays_done() {
+        let tasks = [task("M:s", 10, &[]), task("L1", 20, &["M:s"])];
+        let dir = plan_dir("retry-twice", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("M:s")
+        );
+        let first = retry_next(
+            &dir,
+            "w1",
+            Some(Report::Failed { task: "M:s".into() }),
+            &["M:s"],
+        )
+        .unwrap();
+        assert_eq!(first.task.as_ref().map(|t| t.id.as_str()), Some("M:s"));
+        let second = retry_next(
+            &dir,
+            "w1",
+            Some(Report::Failed { task: "M:s".into() }),
+            &["M:s"],
+        )
+        .unwrap();
+        assert_eq!(second.task.as_ref().map(|t| t.id.as_str()), Some("M:s"));
+        let state: RunState = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        assert_eq!(state.retries.get("M:s"), Some(&2));
+        assert!(state.done.is_empty());
+        assert!(!state.running.contains_key("L1"));
+        let done = ask(
+            &dir,
+            "w1",
+            Some(Report::Done {
+                task: "M:s".into(),
+                seconds: None,
+            }),
+        );
+        assert_eq!(done.task.as_ref().map(|t| t.id.as_str()), Some("L1"));
+        let before = state_bytes(&dir);
+        let refused = retry_next(&dir, "w2", None, &["M:s"]).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("is done, not failed"),
+            "{refused:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        let state: RunState = serde_json::from_slice(&before).unwrap();
+        assert!(state.done.contains_key("M:s"));
+        assert_eq!(state.retries.get("M:s"), Some(&2));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_refusal_in_a_retry_list_leaves_the_state_unchanged() {
+        let tasks = [task("M:s", 10, &[]), task("L1", 20, &["M:s"])];
+        let dir = plan_dir("retry-list", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("M:s")
+        );
+        let failed = ask(&dir, "w1", Some(Report::Failed { task: "M:s".into() }));
+        assert_eq!(failed.status, "stuck");
+        let before = state_bytes(&dir);
+        let refused = retry_next(&dir, "w1", None, &["M:s", "nope"]).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("is not in the plan"),
+            "{refused:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_retry_leaves_a_succeeded_task_done() {
+        let tasks = [task("M:s", 10, &[]), task("L1", 20, &["M:s"])];
+        let dir = plan_dir("retry-keeps-done", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("M:s")
+        );
+        let started = ask(
+            &dir,
+            "w1",
+            Some(Report::Done {
+                task: "M:s".into(),
+                seconds: Some(4),
+            }),
+        );
+        assert_eq!(started.task.as_ref().map(|t| t.id.as_str()), Some("L1"));
+        let failed = ask(&dir, "w1", Some(Report::Failed { task: "L1".into() }));
+        assert_eq!(failed.status, "stuck");
+        let again = retry_next(&dir, "w2", None, &["L1"]).unwrap();
+        assert_eq!(again.task.as_ref().map(|t| t.id.as_str()), Some("L1"));
+        assert_eq!(again.running, 1);
+        let state: RunState = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        assert_eq!(state.done["M:s"].worker, "w1");
+        assert_eq!(state.done["M:s"].seconds, Some(4));
+        assert!(!state.failed.contains_key("M:s"));
+        assert!(!state.failed.contains_key("L1"));
+        assert_eq!(state.retries.get("L1"), Some(&1));
+        assert_eq!(state.running["L1"].worker, "w2");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_retry_records_two_and_keeps_a_done_task() {
+        let tasks = [
+            task("L1", 30, &[]),
+            task("L2", 10, &[]),
+            task("L3", 5, &["L1"]),
+        ];
+        let dir = plan_dir("retry-count", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("L1")
+        );
+        let before = state_bytes(&dir);
+        let open = retry_next(&dir, "w2", None, &["L2"]).unwrap_err();
+        assert!(format!("{open:#}").contains("is not failed"), "{open:#}");
+        assert_eq!(state_bytes(&dir), before);
+        let failed = ask(&dir, "w1", Some(Report::Failed { task: "L1".into() }));
+        assert_eq!(failed.task.as_ref().map(|t| t.id.as_str()), Some("L2"));
+        let done = ask(
+            &dir,
+            "w1",
+            Some(Report::Done {
+                task: "L2".into(),
+                seconds: Some(7),
+            }),
+        );
+        assert_eq!(done.status, "stuck");
+        assert_eq!(done.blocked, vec!["L3".to_string()]);
+        let first = retry_next(&dir, "w2", None, &["L1"]).unwrap();
+        assert_eq!(first.task.as_ref().map(|t| t.id.as_str()), Some("L1"));
+        assert_eq!(first.failed, 0);
+        let state: RunState = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        assert_eq!(state.retries.get("L1"), Some(&1));
+        assert_eq!(state.done["L2"].seconds, Some(7));
+        assert!(!state.done.contains_key("L1"));
+        assert!(!state.done.contains_key("L3"));
+        let failed_again = ask(&dir, "w2", Some(Report::Failed { task: "L1".into() }));
+        assert_eq!(failed_again.status, "stuck");
+        let second = retry_next(&dir, "w2", None, &["L1"]).unwrap();
+        assert_eq!(second.task.as_ref().map(|t| t.id.as_str()), Some("L1"));
+        let state: RunState = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        assert_eq!(state.retries.get("L1"), Some(&2));
+        assert_eq!(state.retries.get("L2"), None);
+        assert_eq!(state.done["L2"].seconds, Some(7));
+        assert_eq!(state.done.len(), 1);
+        assert!(state.failed.is_empty());
+        let kept = state_bytes(&dir);
+        let refused = retry_next(&dir, "w1", None, &["L2"]).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("is done, not failed"),
+            "{refused:#}"
+        );
+        assert_eq!(state_bytes(&dir), kept);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fill_refuses_a_retry_of_a_task_that_is_not_failed() {
+        let tasks = [task("L1", 10, &[]), task("L2", 5, &["L1"])];
+        let dir = plan_dir("fill-retry-refused", &tasks, None);
+        let first = retry_fill(&dir, "n1", Vec::new(), &[]).unwrap();
+        assert_eq!(first.start.first().map(|t| t.id.as_str()), Some("L1"));
+        let before = state_bytes(&dir);
+        let open = retry_fill(&dir, "n2", Vec::new(), &["L2"]).unwrap_err();
+        assert!(format!("{open:#}").contains("is not failed"), "{open:#}");
+        assert_eq!(state_bytes(&dir), before);
+        let unknown = retry_fill(&dir, "n2", Vec::new(), &["L9"]).unwrap_err();
+        assert!(
+            format!("{unknown:#}").contains("is not in the plan"),
+            "{unknown:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        let done = retry_fill(
+            &dir,
+            "n1",
+            vec![Ended {
+                task: "L1".into(),
+                built: true,
+                seconds: Some(2),
+            }],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(done.done, 1);
+        let before = state_bytes(&dir);
+        let refused = retry_fill(&dir, "n2", Vec::new(), &["L1"]).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("is done, not failed"),
+            "{refused:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        let state: RunState = serde_json::from_slice(&before).unwrap();
+        assert!(state.done.contains_key("L1"));
+        assert!(state.retries.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_refused_retry_in_the_same_list_leaves_the_state_unchanged() {
+        let tasks = [task("L1", 10, &[]), task("L2", 5, &[])];
+        let dir = plan_dir("retry-atomic", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("L1")
+        );
+        let failed = ask(&dir, "w1", Some(Report::Failed { task: "L1".into() }));
+        assert_eq!(failed.task.as_ref().map(|t| t.id.as_str()), Some("L2"));
+        let before = state_bytes(&dir);
+        let refused = retry_next(&dir, "w1", None, &["L1", "L2"]).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("is held by w1"),
+            "{refused:#}"
+        );
+        assert_eq!(state_bytes(&dir), before);
+        let state: RunState = serde_json::from_slice(&before).unwrap();
+        assert!(state.failed.contains_key("L1"));
+        assert!(state.done.is_empty());
+        assert!(state.retries.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_retry_with_stop_returns_the_failed_task_and_hands_out_nothing() {
+        let tasks = [task("L1", 10, &[]), task("L2", 5, &["L1"])];
+        let dir = plan_dir("retry-stop", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("L1")
+        );
+        let failed = ask(&dir, "w1", Some(Report::Failed { task: "L1".into() }));
+        assert_eq!(failed.status, "stuck");
+        let stopped = run_stack_next(&NextRequest {
+            plan_dir: dir.clone(),
+            worker: "w1".to_string(),
+            workers: 2,
+            report: None,
+            retry: vec!["L1".to_string()],
+            stop: true,
+            lock_kind: LockKind::Flock,
+            lock_wait_s: 5,
+            now: Some("2026-01-01T00:00:00Z".to_string()),
+        })
+        .unwrap();
+        assert_eq!(stopped.status, "stopped");
+        assert_eq!((stopped.failed, stopped.done, stopped.running), (0, 0, 0));
+        let state: RunState = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        assert!(state.failed.is_empty());
+        assert!(state.running.is_empty());
+        assert_eq!(state.retries.get("L1"), Some(&1));
+        let again = ask(&dir, "w1", None);
+        assert_eq!(again.task.as_ref().map(|t| t.id.as_str()), Some("L1"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_refused_retry_does_not_rewrite_a_compact_state_file() {
+        let tasks = [task("L1", 2, &[]), task("L2", 1, &["L1"])];
+        let dir = plan_dir("retry-compact", &tasks, None);
+        assert_eq!(
+            ask(&dir, "w1", None).task.as_ref().map(|t| t.id.as_str()),
+            Some("L1")
+        );
+        let path = dir.join(STATE_FILE);
+        let value: serde_json::Value = serde_json::from_slice(&state_bytes(&dir)).unwrap();
+        let compact = serde_json::to_vec(&value).unwrap();
+        std::fs::write(&path, &compact).unwrap();
+        for (id, needle) in [
+            ("L1", "held by w1, not failed"),
+            ("L2", "not failed"),
+            ("missing", "not in the plan"),
+        ] {
+            let error = retry_next(&dir, "w2", None, &[id]).unwrap_err();
+            let text = format!("{error:#}");
+            assert!(text.contains(needle), "{id}: {text}");
+            assert_eq!(state_bytes(&dir), compact, "{id}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
