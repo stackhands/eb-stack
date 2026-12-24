@@ -16,6 +16,10 @@
 
 (require 'org)
 (require 'ox-publish)
+
+;; Concurrent manual builds keep independent publication caches.
+(setq org-publish-timestamp-directory
+      (expand-file-name "build/org-timestamps/" (file-name-directory load-file-name)))
 (require 'ob-dot)
 
 (defconst eb-stack-ox-rst-revision

@@ -1,1 +1,0 @@
-`stack from-commit` appends the first line git wrote to standard error when it refuses `--easyconfigs-repo` or `--easyblocks-repo` as "not a git checkout". The message used to be the same for a directory with no repository and for a `git` on `PATH` that rejects the settings this crate passes.
