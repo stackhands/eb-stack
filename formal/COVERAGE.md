@@ -186,16 +186,20 @@ The model checker reports a violation of `SymlinkFileInside`.
 The counterexample descends a symbolic link to a file inside the roots.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that file when the working directory is `formal/`.
-`tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk and file-list checks.
+`tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk, file-list and directory-flush checks.
 
-## Directory flush
+## Directory flush and campaign lock
 
-`formal/DirFlush.lean` covers `sync_directory` in `src/ledger.rs` and `fsync_dir` in `src/ledger_maintenance.rs`.
+`formal/DirFlush.lean` covers `sync_directory` in `src/ledger.rs`, `fsync_dir` in `src/ledger_maintenance.rs`, `open_lock_file` in `src/campaign.rs`, `open_lock` in `src/inode_budget.rs` and `open_lock` in `src/schedule_run.rs`.
 `sync_directory` and `fsync_dir` open a directory with `O_DIRECTORY` and `O_NONBLOCK`.
 A FIFO at that name is refused.
 A regular file at that name is refused.
+`open_lock_file` in `src/campaign.rs`, `open_lock` in `src/inode_budget.rs` and `open_lock` in `src/schedule_run.rs` classify an existing lock with `O_PATH` on Linux.
+A lock that is not a regular file is refused before the access-mode open.
 `formal/DirFlush.tla` covers the order of those opens.
 `formal/DirFlush.cfg` generates 9 states, finds 6 distinct states and reaches depth 2.
 `formal/DirFlush-broken-dir.cfg` violates `DirectoryIsFlushed`.
 `formal/DirFlush-broken-fifo.cfg` violates `FifoFlushReturns`.
 `formal/DirFlush-broken-regular.cfg` violates `RegularFlushIsRefused`.
+`formal/DirFlush-broken-lock-regular.cfg` violates `RegularLockIsTaken`.
+`formal/DirFlush-broken-lock-fifo.cfg` violates `FifoLockReturns`.

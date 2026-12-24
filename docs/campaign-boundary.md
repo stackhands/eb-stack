@@ -24,7 +24,7 @@
 | File | Description | Who/What Consumes It |
 |------|-------------|----------------------|
 | `state_path` (e.g. `campaign.json`) | Persistent JSON representation of the campaign state, including history, findings, claims | Human operators, other campaign runs, debugging tools |
-| `state_path.lock` and `state_path.lock.guard` | Exclusive lock metadata to prevent concurrent campaigns | `CampaignLock::acquire` ensures only one process owns the lock |
+| `state_path.lock` and `state_path.lock.guard` | Exclusive lock metadata to prevent concurrent campaigns. `CampaignLock::acquire` refuses a lock that is not a regular file. | `CampaignLock::acquire` ensures only one process owns the lock |
 | Temporary `*.tmp` files during state writes | Atomic write-then-rename to avoid partial state files | The `write_state` helper (`src/campaign.rs:1515-1529`) |
 | `campaign.lock` metadata JSON (`*.lock`) | Records host, PID, start ticks for the lock holder | Lock acquisition / release logic (`CampaignLock::acquire` and `Drop`) |
 | `campaign.findings` entries inside the state JSON | Records failures, interruptions, and their evidences | Human reviewers, `eb-stack campaign finding` commands |

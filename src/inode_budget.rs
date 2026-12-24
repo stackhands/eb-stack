@@ -1147,11 +1147,88 @@ fn open_lock(path: &Path, shared: bool) -> Result<std::fs::File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options
-            .custom_flags(libc::O_NOFOLLOW)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .mode(if shared { 0o660 } else { 0o600 });
     }
     #[cfg(not(unix))]
     let _ = shared;
+    #[cfg(all(unix, not(target_os = "linux")))]
+    if let Ok(info) = std::fs::symlink_metadata(path) {
+        if !info.file_type().is_file() {
+            bail!("{} is not a regular file", path.display());
+        }
+    }
+    #[cfg(target_os = "linux")]
+    let file = {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut attempt = 0u8;
+        loop {
+            let mut probe = std::fs::OpenOptions::new();
+            probe
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            match probe.open(path) {
+                Ok(held) => {
+                    let info = held.metadata().with_context(|| {
+                        format!(
+                            "open --lock {} (a symbolic link is not followed)",
+                            path.display()
+                        )
+                    })?;
+                    if !info.is_file() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            format!("--lock {} is not a regular file", path.display()),
+                        ))
+                        .with_context(|| {
+                            format!(
+                                "open --lock {} (a symbolic link is not followed)",
+                                path.display()
+                            )
+                        });
+                    }
+                    let mut reopen = std::fs::OpenOptions::new();
+                    reopen.read(true).write(true);
+                    reopen.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+                    break reopen
+                        .open(format!("/proc/self/fd/{}", held.as_raw_fd()))
+                        .with_context(|| {
+                            format!(
+                                "open --lock {} (a symbolic link is not followed)",
+                                path.display()
+                            )
+                        })?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempt < 2 => {
+                    options.create_new(true);
+                    match options.open(path) {
+                        Ok(file) => break file,
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                            attempt += 1;
+                        }
+                        Err(error) => {
+                            return Err(error).with_context(|| {
+                                format!(
+                                    "open --lock {} (a symbolic link is not followed)",
+                                    path.display()
+                                )
+                            });
+                        }
+                    }
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "open --lock {} (a symbolic link is not followed)",
+                            path.display()
+                        )
+                    });
+                }
+            }
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
     let file = options.open(path).with_context(|| {
         format!(
             "open --lock {} (a symbolic link is not followed)",

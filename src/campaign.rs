@@ -1607,9 +1607,100 @@ fn lock_file_options() -> OpenOptions {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     options
+}
+
+#[cfg(target_os = "linux")]
+fn open_lock_file(
+    path: &Path,
+    read: bool,
+    write: bool,
+    truncate: bool,
+) -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut attempt = 0u8;
+    loop {
+        let mut probe = OpenOptions::new();
+        probe
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        match probe.open(path) {
+            Ok(held) => {
+                if !held.metadata()?.is_file() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("{} is not a regular file", path.display()),
+                    ));
+                }
+                let mut options = OpenOptions::new();
+                options.read(read).write(write).truncate(truncate);
+                options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+                let via = format!("/proc/self/fd/{}", held.as_raw_fd());
+                return options.open(via);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempt < 2 => {
+                let mut options = lock_file_options();
+                options
+                    .read(read)
+                    .write(write)
+                    .create_new(true)
+                    .truncate(false);
+                match options.open(path) {
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        attempt += 1;
+                        continue;
+                    }
+                    other => return other,
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_lock_file(
+    path: &Path,
+    read: bool,
+    write: bool,
+    truncate: bool,
+) -> std::io::Result<std::fs::File> {
+    match std::fs::symlink_metadata(path) {
+        Ok(info) if !info.file_type().is_file() => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    lock_file_options()
+        .read(read)
+        .write(write)
+        .create(true)
+        .truncate(truncate)
+        .open(path)
+}
+
+fn refuse_lock_node(file: &std::fs::File, path: &Path) -> Result<(), CampaignError> {
+    let info = file
+        .metadata()
+        .map_err(|error| CampaignError::Io(path.to_path_buf(), error))?;
+    if !info.is_file() {
+        return Err(CampaignError::Io(
+            path.to_path_buf(),
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            ),
+        ));
+    }
+    Ok(())
 }
 
 struct CampaignLock {
@@ -1626,13 +1717,9 @@ impl CampaignLock {
         }
         let metadata_path = PathBuf::from(format!("{}.lock", state_path.display()));
         let guard_path = PathBuf::from(format!("{}.lock.guard", state_path.display()));
-        let guard = lock_file_options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&guard_path)
+        let guard = open_lock_file(&guard_path, true, true, false)
             .map_err(|error| CampaignError::Io(guard_path.clone(), error))?;
+        refuse_lock_node(&guard, &guard_path)?;
         FileExt::try_lock_exclusive(&guard).map_err(|error| {
             if error.kind() == fs2::lock_contended_error().kind() {
                 CampaignError::Busy(metadata_path.clone())
@@ -1647,16 +1734,15 @@ impl CampaignLock {
             pid: std::process::id(),
             process_start_ticks: process_start_ticks(std::process::id()),
         };
-        let mut metadata = lock_file_options()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&metadata_path)
-            .map_err(|error| {
-                // No campaign holds the guard once this returns.
-                let _ = std::fs::remove_file(&guard_path);
-                CampaignError::Io(metadata_path.clone(), error)
-            })?;
+        let mut metadata = open_lock_file(&metadata_path, false, true, true).map_err(|error| {
+            // No campaign holds the guard once this returns.
+            let _ = std::fs::remove_file(&guard_path);
+            CampaignError::Io(metadata_path.clone(), error)
+        })?;
+        if let Err(error) = refuse_lock_node(&metadata, &metadata_path) {
+            let _ = std::fs::remove_file(&guard_path);
+            return Err(error);
+        }
         serde_json::to_writer_pretty(&mut metadata, &record)
             .map_err(|error| CampaignError::Json(metadata_path.clone(), error))?;
         metadata
@@ -2119,6 +2205,28 @@ mod verification_program_tests {
 #[cfg(test)]
 mod campaign_lock_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn campaign_lock_refuses_a_fifo_without_waiting() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state.json");
+        let metadata = PathBuf::from(format!("{}.lock", state.display()));
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&metadata)
+            .status()
+            .unwrap()
+            .success());
+        let (send, recv) = std::sync::mpsc::channel();
+        let probe = state.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(CampaignLock::acquire(&probe).is_err());
+        });
+        let refused = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("CampaignLock::acquire returns on a FIFO");
+        assert!(refused);
+    }
 
     fn local_host() -> String {
         std::env::var("HOSTNAME")

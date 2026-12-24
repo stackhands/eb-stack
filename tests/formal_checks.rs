@@ -73,16 +73,20 @@ const FILELIST_CHECKER_BROKEN: [(&str, &str); 9] = [
     ("FileList-broken-linkfile.cfg", "SymlinkFileInside"),
 ];
 
-const DIRFLUSH_LEAN_BROKEN: [&str; 3] = [
+const DIRFLUSH_LEAN_BROKEN: [&str; 5] = [
     "dir_flush_keeps_directory",
     "dir_flush_refuses_fifo",
     "dir_flush_refuses_regular",
+    "lock_write_keeps_regular",
+    "lock_write_refuses_fifo",
 ];
 
-const DIRFLUSH_CHECKER_BROKEN: [(&str, &str); 3] = [
+const DIRFLUSH_CHECKER_BROKEN: [(&str, &str); 5] = [
     ("DirFlush-broken-dir.cfg", "DirectoryIsFlushed"),
     ("DirFlush-broken-fifo.cfg", "FifoFlushReturns"),
     ("DirFlush-broken-regular.cfg", "RegularFlushIsRefused"),
+    ("DirFlush-broken-lock-regular.cfg", "RegularLockIsTaken"),
+    ("DirFlush-broken-lock-fifo.cfg", "FifoLockReturns"),
 ];
 
 fn repo() -> PathBuf {
@@ -678,6 +682,8 @@ fn dirflush_model_keeps_its_invariants() {
         "DirectoryIsFlushed",
         "FifoFlushReturns",
         "RegularFlushIsRefused",
+        "RegularLockIsTaken",
+        "FifoLockReturns",
     ] {
         assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
         assert!(
@@ -689,8 +695,11 @@ fn dirflush_model_keeps_its_invariants() {
         "DropNonblock",
         "DropDirectory",
         "FlushRegular",
+        "BlockLock",
         "RefuseDir",
+        "RefuseLock",
         "BlockFlush",
+        "JoinLock",
     ] {
         assert!(
             good.contains(&format!("CONSTANT {guard} = FALSE")),
