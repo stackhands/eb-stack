@@ -11,7 +11,7 @@ start at [[file:get-started.org][Get started]] and
 * Development environment
 
 Rust 1.90 is the minimum supported toolchain; current stable runs the main test
-and lint gates. Documentation uses [[https://pixi.sh][pixi]]:
+and lint gates. Documentation uses [[https://pixi.prefix.dev/latest/getting_started/][pixi]]:
 
 #+begin_src bash
 cargo test --locked --lib
