@@ -1218,16 +1218,18 @@ pub(crate) fn tile_writer_lock(dir: &Path) -> Result<LedgerLock> {
     let mut name = resolved.into_os_string();
     name.push(".writer-lock");
     let path = PathBuf::from(name);
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options
-        .open(&path)
-        .with_context(|| format!("open tile writer gate {}", path.display()))?;
+    let file = crate::classified_open::open_classified_regular(
+        &path,
+        crate::classified_open::ClassifiedOpen {
+            access: crate::classified_open::Access::ReadWrite,
+            truncate: false,
+            create: Some(crate::classified_open::ClassifiedCreate {
+                access: crate::classified_open::Access::ReadWrite,
+                mode: crate::classified_open::OPEN_OPTIONS_DEFAULT_MODE,
+            }),
+        },
+    )
+    .with_context(|| format!("open tile writer gate {}", path.display()))?;
     LedgerLock::acquire(&file, &path)
 }
 
@@ -1271,7 +1273,7 @@ impl LedgerLock {
         #[cfg(unix)]
         {
             use std::os::fd::AsRawFd;
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            use std::os::unix::fs::MetadataExt;
 
             let opened = opened_log.metadata().context("inspect ledger lock inode")?;
             if opened.nlink() != 1 {
@@ -1325,33 +1327,46 @@ impl LedgerLock {
             guard.record = Some(record);
 
             fn open_record_lock(path: &Path, mode: LockMode) -> std::io::Result<File> {
-                let mut options = OpenOptions::new();
-                options
-                    .read(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-                if mode == LockMode::Write {
-                    return options.write(true).create(true).truncate(false).open(path);
-                }
-                match options.open(path) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    opened => return opened,
-                }
-                // No writer has created the lock yet. A signer that can create
-                // it does; one that cannot must not sign unlocked, because a
-                // writer may create it and append at any moment.
-                match options.clone().write(true).create_new(true).open(path) {
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                        options.open(path)
+                use crate::classified_open::{
+                    Access, ClassifiedCreate, ClassifiedOpen, OPEN_OPTIONS_DEFAULT_MODE,
+                };
+                let opened = crate::classified_open::open_classified_regular(
+                    path,
+                    ClassifiedOpen {
+                        access: if mode == LockMode::Write {
+                            Access::ReadWrite
+                        } else {
+                            Access::Read
+                        },
+                        truncate: false,
+                        create: Some(ClassifiedCreate {
+                            access: Access::ReadWrite,
+                            mode: OPEN_OPTIONS_DEFAULT_MODE,
+                        }),
+                    },
+                );
+                match opened {
+                    Err(error)
+                        if mode == LockMode::Read
+                            && matches!(
+                                std::fs::symlink_metadata(path),
+                                Err(missing)
+                                    if missing.kind() == std::io::ErrorKind::NotFound
+                            ) =>
+                    {
+                        // No writer has created the lock yet. A signer that can create
+                        // it does; one that cannot must not sign unlocked, because a
+                        // writer may create it and append at any moment.
+                        Err(std::io::Error::new(
+                            error.kind(),
+                            format!(
+                                "{} does not exist and cannot be created ({error}); \
+                                 a writer creates it on its first append",
+                                path.display()
+                            ),
+                        ))
                     }
-                    Err(error) => Err(std::io::Error::new(
-                        error.kind(),
-                        format!(
-                            "{} does not exist and cannot be created ({error}); \
-                             a writer creates it on its first append",
-                            path.display()
-                        ),
-                    )),
-                    created => created,
+                    other => other,
                 }
             }
         }
@@ -3061,6 +3076,93 @@ mod tests {
             .expect("sync_directory returns on a FIFO");
         assert!(refused);
         sync_directory(temp.path()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_directory_follows_a_directory_symlink_and_refuses_a_fifo_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        sync_directory(&alias).unwrap();
+        let fifo = temp.path().join("fifo");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let link = temp.path().join("fifo-link");
+        std::os::unix::fs::symlink(&fifo, &link).unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(sync_directory(&link).is_err());
+        });
+        let refused = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("sync_directory returns on a symlink to a FIFO");
+        assert!(refused);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn record_lock_refuses_a_fifo_without_waiting() {
+        let temp = tempfile::tempdir().unwrap();
+        let log = temp.path().join("ledger.jsonl");
+        let mut lock_name = log.as_os_str().to_owned();
+        lock_name.push(".posix-lock");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&lock_name)
+            .status()
+            .unwrap()
+            .success());
+        let request = AppendValueRequest {
+            log,
+            record: record("demo", "2026-01-01T00:00:00Z"),
+            label: "fifo".into(),
+            expect_head: None,
+            key: None,
+            head_out: None,
+            tiles: None,
+            origin: None,
+        };
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let message = format!("{:#}", append_value(&request).unwrap_err());
+            let _ = send.send(message);
+        });
+        let message = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("append returns on a record-lock FIFO");
+        assert!(message.contains("not a regular file"), "{message}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tile_writer_lock_refuses_a_fifo_without_waiting() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("tiles");
+        std::fs::create_dir(&dir).unwrap();
+        let mut lock_name = dir.canonicalize().unwrap().into_os_string();
+        lock_name.push(".writer-lock");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&lock_name)
+            .status()
+            .unwrap()
+            .success());
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let message = match tile_writer_lock(&dir) {
+                Err(error) => format!("{error:#}"),
+                Ok(_) => "tile writer lock opened a FIFO".to_string(),
+            };
+            let _ = send.send(message);
+        });
+        let message = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("tile writer lock returns on a FIFO");
+        assert!(message.contains("not a regular file"), "{message}");
     }
 
     fn record(module: &str, ts: &str) -> Value {

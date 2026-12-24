@@ -14,6 +14,7 @@ pub mod buildenv;
 pub mod bump_companion;
 pub mod campaign;
 pub mod cargo;
+mod classified_open;
 pub mod cli_parse;
 pub mod component_reach;
 mod conda_build_script;

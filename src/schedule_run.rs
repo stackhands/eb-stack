@@ -794,67 +794,18 @@ pub fn run_stack_fill(args: &FillRequest) -> Result<FillRun> {
 
 /// Open the lock file without following a symbolic link at its name.
 fn open_lock(path: &Path) -> Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
-    }
-    #[cfg(all(unix, not(target_os = "linux")))]
-    if let Ok(info) = std::fs::symlink_metadata(path) {
-        if !info.file_type().is_file() {
-            bail!("{} is not a regular file", path.display());
-        }
-    }
-    #[cfg(target_os = "linux")]
-    let file = {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut attempt = 0u8;
-        loop {
-            let mut probe = std::fs::OpenOptions::new();
-            probe
-                .read(true)
-                .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC);
-            match probe.open(path) {
-                Ok(held) => {
-                    if !held
-                        .metadata()
-                        .with_context(|| format!("open {}", path.display()))?
-                        .is_file()
-                    {
-                        bail!("{} is not a regular file", path.display());
-                    }
-                    let mut reopen = std::fs::OpenOptions::new();
-                    reopen.read(true).write(true);
-                    reopen.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
-                    break reopen
-                        .open(format!("/proc/self/fd/{}", held.as_raw_fd()))
-                        .with_context(|| format!("open {}", path.display()))?;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempt < 2 => {
-                    options.create_new(true);
-                    match options.open(path) {
-                        Ok(file) => break file,
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            attempt += 1;
-                        }
-                        Err(error) => {
-                            return Err(error).with_context(|| format!("open {}", path.display()));
-                        }
-                    }
-                }
-                Err(error) => {
-                    return Err(error).with_context(|| format!("open {}", path.display()));
-                }
-            }
-        }
-    };
-    #[cfg(not(target_os = "linux"))]
-    let file = options
-        .open(path)
-        .with_context(|| format!("open {}", path.display()))?;
+    let file = crate::classified_open::open_classified_regular(
+        path,
+        crate::classified_open::ClassifiedOpen {
+            access: crate::classified_open::Access::ReadWrite,
+            truncate: false,
+            create: Some(crate::classified_open::ClassifiedCreate {
+                access: crate::classified_open::Access::ReadWrite,
+                mode: crate::classified_open::OPEN_OPTIONS_DEFAULT_MODE,
+            }),
+        },
+    )
+    .with_context(|| format!("open {}", path.display()))?;
     if !file.metadata()?.is_file() {
         bail!("{} is not a regular file", path.display());
     }
@@ -1067,5 +1018,56 @@ mod tests {
         assert!(wide.summary().contains(" cores=8 filled_s="));
         assert!(run_stack_schedule_on(&dir, 2, Some(&ScheduleNodes::default())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_lock_keeps_an_existing_mode_and_matches_the_default_create_mode() {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("existing");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o640)
+            .open(&existing)
+            .unwrap();
+        let before = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        open_lock(&existing).unwrap();
+        let after = std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777;
+        assert_eq!(after, before);
+        let created = dir.path().join("created");
+        let reference = dir.path().join("reference");
+        open_lock(&created).unwrap();
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&reference)
+            .unwrap();
+        let got = std::fs::metadata(&created).unwrap().permissions().mode() & 0o777;
+        let expect = std::fs::metadata(&reference).unwrap().permissions().mode() & 0o777;
+        assert_eq!(got, expect);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_lock_refuses_a_fifo_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("lock");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let message = format!("{:#}", open_lock(&fifo).unwrap_err());
+            let _ = send.send(message);
+        });
+        let message = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("open_lock returns on a FIFO");
+        assert!(message.contains("not a regular file"), "{message}");
     }
 }

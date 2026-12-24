@@ -2687,6 +2687,33 @@ mod tests {
         fsync_dir(temp.path()).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn fsync_dir_follows_a_directory_symlink_and_refuses_a_fifo_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        fsync_dir(&alias).unwrap();
+        let fifo = temp.path().join("fifo");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let link = temp.path().join("fifo-link");
+        std::os::unix::fs::symlink(&fifo, &link).unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(fsync_dir(&link).is_err());
+        });
+        let refused = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("fsync_dir returns on a symlink to a FIFO");
+        assert!(refused);
+    }
+
     #[test]
     fn dumps_matches_sorted_ascii_json() {
         let value = json!({"b": [1, {"y": "\u{e9}\n", "x": []}], "a": null, "c": {}});

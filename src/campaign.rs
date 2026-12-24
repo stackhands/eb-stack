@@ -8,7 +8,6 @@ use crate::{packaging_gate, resolve_easyconfig_file};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -1600,91 +1599,33 @@ fn write_state(path: &Path, state: &CampaignState) -> Result<(), CampaignError> 
     })
 }
 
-/// Options for the campaign's lock files. A symbolic link at the path is an
-/// error: opening through it would create or truncate the file it names.
-fn lock_file_options() -> OpenOptions {
-    let mut options = OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    options
-}
-
-#[cfg(target_os = "linux")]
 fn open_lock_file(
     path: &Path,
     read: bool,
     write: bool,
     truncate: bool,
 ) -> std::io::Result<std::fs::File> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut attempt = 0u8;
-    loop {
-        let mut probe = OpenOptions::new();
-        probe
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC);
-        match probe.open(path) {
-            Ok(held) => {
-                if !held.metadata()?.is_file() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!("{} is not a regular file", path.display()),
-                    ));
-                }
-                let mut options = OpenOptions::new();
-                options.read(read).write(write).truncate(truncate);
-                options.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
-                let via = format!("/proc/self/fd/{}", held.as_raw_fd());
-                return options.open(via);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempt < 2 => {
-                let mut options = lock_file_options();
-                options
-                    .read(read)
-                    .write(write)
-                    .create_new(true)
-                    .truncate(false);
-                match options.open(path) {
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                        attempt += 1;
-                        continue;
-                    }
-                    other => return other,
-                }
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn open_lock_file(
-    path: &Path,
-    read: bool,
-    write: bool,
-    truncate: bool,
-) -> std::io::Result<std::fs::File> {
-    match std::fs::symlink_metadata(path) {
-        Ok(info) if !info.file_type().is_file() => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("{} is not a regular file", path.display()),
-            ));
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    lock_file_options()
-        .read(read)
-        .write(write)
-        .create(true)
-        .truncate(truncate)
-        .open(path)
+    use crate::classified_open::{
+        Access, ClassifiedCreate, ClassifiedOpen, OPEN_OPTIONS_DEFAULT_MODE,
+    };
+    let access = if read && write {
+        Access::ReadWrite
+    } else if write {
+        Access::Write
+    } else {
+        Access::Read
+    };
+    crate::classified_open::open_classified_regular(
+        path,
+        ClassifiedOpen {
+            access,
+            truncate,
+            create: Some(ClassifiedCreate {
+                access,
+                mode: OPEN_OPTIONS_DEFAULT_MODE,
+            }),
+        },
+    )
 }
 
 fn refuse_lock_node(file: &std::fs::File, path: &Path) -> Result<(), CampaignError> {

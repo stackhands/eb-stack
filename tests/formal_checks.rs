@@ -89,6 +89,23 @@ const DIRFLUSH_CHECKER_BROKEN: [(&str, &str); 5] = [
     ("DirFlush-broken-lock-fifo.cfg", "FifoLockReturns"),
 ];
 
+const LOCKREOPEN_LEAN_BROKEN: [&str; 6] = [
+    "empty_path_reopen_keeps_inode",
+    "proc_reopen_keeps_inode",
+    "path_reopen_drops_inode",
+    "exclusive_create_keeps_requested_mode",
+    "record_lock_refuses_fifo",
+    "record_lock_keeps_regular",
+];
+
+const LOCKREOPEN_CHECKER_BROKEN: [(&str, &str); 5] = [
+    ("LockReopen-broken-fifo.cfg", "FifoIsRefused"),
+    ("LockReopen-broken-path.cfg", "RegularIsTaken"),
+    ("LockReopen-broken-proc.cfg", "RegularIsTaken"),
+    ("LockReopen-broken-mode.cfg", "AbsentUsesRequestedMode"),
+    ("LockReopen-broken-record.cfg", "RecordFollowsClassify"),
+];
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -251,6 +268,7 @@ fn every_lean_theorem_has_a_broken_variant() {
         .chain(DEPWALK_LEAN_BROKEN.iter())
         .chain(FILELIST_LEAN_BROKEN.iter())
         .chain(DIRFLUSH_LEAN_BROKEN.iter())
+        .chain(LOCKREOPEN_LEAN_BROKEN.iter())
         .map(|name| name.to_string())
         .collect();
     expected.sort();
@@ -730,4 +748,64 @@ fn checker_rejects_each_broken_directory_flush_config() {
         return;
     }
     assert_broken_configs("DirFlush.tla", &DIRFLUSH_CHECKER_BROKEN);
+}
+
+#[test]
+fn every_lock_reopen_theorem_has_a_broken_variant() {
+    assert_broken_lean_variants("LockReopen.lean", &LOCKREOPEN_LEAN_BROKEN);
+}
+
+#[test]
+fn lock_reopen_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("LockReopen.tla"));
+    let good = read(&formal.join("LockReopen.cfg"));
+    for invariant in [
+        "FifoIsRefused",
+        "RegularIsTaken",
+        "AbsentUsesRequestedMode",
+        "RecordFollowsClassify",
+    ] {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+    for guard in [
+        "ProcOnly",
+        "ReopenByPath",
+        "PrivateMode",
+        "JoinFifo",
+        "SkipRecordClassify",
+    ] {
+        assert!(
+            good.contains(&format!("CONSTANT {guard} = FALSE")),
+            "{guard}"
+        );
+    }
+}
+
+#[test]
+fn lean_accepts_the_lock_reopen_and_rejects_each_broken_variant() {
+    if !formal_requested() {
+        return;
+    }
+    assert_lean_model("LockReopen.lean", &LOCKREOPEN_LEAN_BROKEN);
+}
+
+#[test]
+fn checker_accepts_the_lock_reopen_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("LockReopen.tla", "LockReopen.cfg", "lockreopen-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_lock_reopen_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("LockReopen.tla", &LOCKREOPEN_CHECKER_BROKEN);
 }

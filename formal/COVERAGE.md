@@ -186,7 +186,7 @@ The model checker reports a violation of `SymlinkFileInside`.
 The counterexample descends a symbolic link to a file inside the roots.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that file when the working directory is `formal/`.
-`tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk, file-list and directory-flush checks.
+`tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk, file-list, directory-flush and lock-reopen checks.
 
 ## Directory flush and campaign lock
 
@@ -203,3 +203,22 @@ A lock that is not a regular file is refused before the access-mode open.
 `formal/DirFlush-broken-regular.cfg` violates `RegularFlushIsRefused`.
 `formal/DirFlush-broken-lock-regular.cfg` violates `RegularLockIsTaken`.
 `formal/DirFlush-broken-lock-fifo.cfg` violates `FifoLockReturns`.
+
+## Lock reopen
+
+`formal/LockReopen.lean` covers `open_classified_regular` in `src/classified_open.rs`.
+`open_lock_file` in `src/campaign.rs`, `open_lock` in `src/inode_budget.rs` and `open_lock` in `src/schedule_run.rs` call it.
+`open_record_lock` and `tile_writer_lock` in `src/ledger.rs` call it too.
+An existing path is classified with `O_PATH` before the access-mode open.
+The access-mode open uses `O_EMPTYPATH` on that descriptor.
+`/proc/self/fd` is the fallback when `O_EMPTYPATH` is refused.
+A second lookup of the path is not an inode reopen.
+An absent lock is created with `O_CREAT` and `O_EXCL` at the requested mode.
+`open_record_lock` classifies a FIFO before the access-mode open.
+`formal/LockReopen.tla` covers that order.
+`formal/LockReopen.cfg` generates 11 states, finds 8 distinct states and reaches depth 3.
+`formal/LockReopen-broken-fifo.cfg` violates `FifoIsRefused`.
+`formal/LockReopen-broken-path.cfg` violates `RegularIsTaken`.
+`formal/LockReopen-broken-proc.cfg` violates `RegularIsTaken`.
+`formal/LockReopen-broken-mode.cfg` violates `AbsentUsesRequestedMode`.
+`formal/LockReopen-broken-record.cfg` violates `RecordFollowsClassify`.

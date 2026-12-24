@@ -1141,95 +1141,25 @@ pub(crate) fn wait_for_lock(file: &std::fs::File, kind: LockKind, timeout_s: u64
 /// for others are removed: an account that can open the file can hold the
 /// lock.
 fn open_lock(path: &Path, shared: bool) -> Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).truncate(false).read(true).write(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .mode(if shared { 0o660 } else { 0o600 });
-    }
+    let mode = if shared { 0o660 } else { 0o600 };
     #[cfg(not(unix))]
-    let _ = shared;
-    #[cfg(all(unix, not(target_os = "linux")))]
-    if let Ok(info) = std::fs::symlink_metadata(path) {
-        if !info.file_type().is_file() {
-            bail!("{} is not a regular file", path.display());
-        }
-    }
-    #[cfg(target_os = "linux")]
-    let file = {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut attempt = 0u8;
-        loop {
-            let mut probe = std::fs::OpenOptions::new();
-            probe
-                .read(true)
-                .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC);
-            match probe.open(path) {
-                Ok(held) => {
-                    let info = held.metadata().with_context(|| {
-                        format!(
-                            "open --lock {} (a symbolic link is not followed)",
-                            path.display()
-                        )
-                    })?;
-                    if !info.is_file() {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidInput,
-                            format!("--lock {} is not a regular file", path.display()),
-                        ))
-                        .with_context(|| {
-                            format!(
-                                "open --lock {} (a symbolic link is not followed)",
-                                path.display()
-                            )
-                        });
-                    }
-                    let mut reopen = std::fs::OpenOptions::new();
-                    reopen.read(true).write(true);
-                    reopen.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
-                    break reopen
-                        .open(format!("/proc/self/fd/{}", held.as_raw_fd()))
-                        .with_context(|| {
-                            format!(
-                                "open --lock {} (a symbolic link is not followed)",
-                                path.display()
-                            )
-                        })?;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempt < 2 => {
-                    options.create_new(true);
-                    match options.open(path) {
-                        Ok(file) => break file,
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            attempt += 1;
-                        }
-                        Err(error) => {
-                            return Err(error).with_context(|| {
-                                format!(
-                                    "open --lock {} (a symbolic link is not followed)",
-                                    path.display()
-                                )
-                            });
-                        }
-                    }
-                }
-                Err(error) => {
-                    return Err(error).with_context(|| {
-                        format!(
-                            "open --lock {} (a symbolic link is not followed)",
-                            path.display()
-                        )
-                    });
-                }
-            }
-        }
+    let mode = {
+        let _ = shared;
+        crate::classified_open::OPEN_OPTIONS_DEFAULT_MODE
     };
-    #[cfg(not(target_os = "linux"))]
-    let file = options.open(path).with_context(|| {
+    let file = crate::classified_open::open_classified_regular(
+        path,
+        crate::classified_open::ClassifiedOpen {
+            access: crate::classified_open::Access::ReadWrite,
+            truncate: false,
+            create: Some(crate::classified_open::ClassifiedCreate {
+                access: crate::classified_open::Access::ReadWrite,
+                mode,
+            }),
+        },
+    )
+    .with_context(|| {
         format!(
             "open --lock {} (a symbolic link is not followed)",
             path.display()
@@ -2902,5 +2832,49 @@ mod tests {
         assert!(read_reservations(&dir.path().join("absent"))
             .unwrap()
             .is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_lock_creates_with_the_open_options_mode() {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        for (shared, mode) in [(false, 0o600_u32), (true, 0o660)] {
+            let path = dir.path().join(if shared { "shared" } else { "private" });
+            let reference = dir
+                .path()
+                .join(if shared { "shared-ref" } else { "private-ref" });
+            open_lock(&path, shared).unwrap();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .open(&reference)
+                .unwrap();
+            let got = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            let expect = std::fs::metadata(&reference).unwrap().permissions().mode() & 0o777;
+            assert_eq!(got, expect, "shared={shared}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_lock_refuses_a_fifo_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("lock");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let message = format!("{:#}", open_lock(&fifo, false).unwrap_err());
+            let _ = send.send(message);
+        });
+        let message = recv
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("open_lock returns on a FIFO");
+        assert!(message.contains("not a regular file"), "{message}");
     }
 }
