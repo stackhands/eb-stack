@@ -186,6 +186,9 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 ~eb_build_test~, ~eb_easyblock_dry_run~ and ~eb_campaign_run~ run only
 when ~EB_STACK_ALLOW_BUILD=1~; see [[*The build switch][the build switch]].
 
+~eb_stack_next~ and ~eb_stack_fill~ take ~retry~, a list of failed tasks to return to the ready set.
+A retry of a task that is done, held, open, or unknown is a tool error, and ~schedule-state.json~ stays as it was.
+
 ~eb_stack_next~ answers a worker the way ~stack next~ does, and a tool
 call has no exit status. ~wait~, ~complete~ and ~stuck~ are results, not
 tool errors: ~status~ names the answer, ~exit_code~ is the status the

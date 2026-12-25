@@ -1784,6 +1784,9 @@ struct NextArgs {
     /// The task this worker failed to build since it last asked.
     #[arg(long)]
     failed: Option<String>,
+    /// A failed task to return to the ready set. Repeatable.
+    #[arg(long)]
+    retry: Vec<String>,
     /// Report only and take no new task.
     #[arg(long)]
     stop: bool,
@@ -1831,6 +1834,9 @@ struct FillArgs {
     /// A task this node failed to build since it last asked. Repeatable.
     #[arg(long)]
     failed: Vec<String>,
+    /// A failed task to return to the ready set. Repeatable.
+    #[arg(long)]
+    retry: Vec<String>,
     /// Report and renew the lease only; take no new task.
     #[arg(long)]
     stop: bool,
@@ -1925,7 +1931,8 @@ struct ShardArgs {
     /// RFC 3339 time written into the plan. Absent is now.
     #[arg(long)]
     generated_at: Option<String>,
-    /// Output directory for `prelude.list`, `shard-NN.list`, and `plan.json`.
+    /// Output directory for `prelude.list`, `shard-NN.list`, `plan.json`,
+    /// and `schedule.json`.
     #[arg(long)]
     out_dir: PathBuf,
     /// Scratch inode quota the shards share. Caps `max_concurrent_shards`
@@ -2412,14 +2419,15 @@ enum StackCommand {
     /// closures of two or more shards need goes to `prelude.list`, which
     /// builds first. Groups are packed into at most `--shards` shards by
     /// weight. Writes `prelude.list`, `shard-NN.list` (input lines verbatim,
-    /// dependencies first), and `plan.json`. A fetched line that still cannot
-    /// be resolved, or a robot-path easyconfig that does not parse, is
-    /// planned on its own without a closure and reported on stderr. Any other
-    /// line whose easyconfig or dependency cannot be resolved fails the run
-    /// and nothing is written. An easyconfig file name found for a prelude
-    /// line that is not one plain word (whitespace, a control character, a
-    /// quote character, or a leading `-` or `#`) is a usage error, and
-    /// nothing is written.
+    /// dependencies first), `plan.json`, and `schedule.json`.
+    /// A fetched line that still cannot be resolved, or a robot-path
+    /// easyconfig that does not parse, is planned on its own without a
+    /// closure and reported on stderr.
+    /// Any other line whose easyconfig or dependency cannot be resolved
+    /// fails the run and nothing is written.
+    /// An easyconfig file name found for a prelude line that is not one
+    /// plain word (whitespace, a control character, a quote character, or
+    /// a leading `-` or `#`) is a usage error, and nothing is written.
     /// With `--inode-quota`, `plan.json` also carries each shard's
     /// `inode_footprint` and `max_concurrent_shards`, the most shards that
     /// fit under the quota minus `--inode-margin` at once.
@@ -2462,7 +2470,8 @@ enum StackCommand {
     ///
     /// A worker calls this in a loop: the first call takes a task, each
     /// later call reports the task it ended with `--done` or `--failed` and
-    /// takes the next. On a task, prints `<id><TAB><eb arguments>` and exits
+    /// takes the next. `--retry ID` returns a failed task to the ready set.
+    /// On a task, prints `<id><TAB><eb arguments>` and exits
     /// 0. Exits 75 when nothing can start yet (ask again), 76 when every
     /// task built, and 77 when the tasks left all wait on a failed task.
     /// The task is the ready one with the heaviest chain of work behind it;
@@ -2472,7 +2481,7 @@ enum StackCommand {
     /// `schedule-state.lock`. A worker that asks while it holds a task is
     /// told the same task.
     #[command(
-        after_long_help = "Examples:\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --done L12 --seconds 840\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --failed M:zlib/1.3.1 --stop"
+        after_long_help = "Examples:\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --done L12 --seconds 840\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --failed M:zlib/1.3.1 --stop\n  eb-stack stack next --plan-dir shards --worker node1 --workers 4 --retry M:zlib/1.3.1"
     )]
     Next(Box<NextArgs>),
     /// Fill one node with tasks from a plan's task graph, each at a core
@@ -2480,8 +2489,9 @@ enum StackCommand {
     ///
     /// A node agent calls this in a loop with the cores, the memory and the
     /// time its allocation has. Each call reports the tasks that ended with
-    /// `--done` and `--failed` and takes the tasks that fit what is free. A
-    /// ready task is offered at several core counts; a scaling profile gives
+    /// `--done` and `--failed` and takes the tasks that fit what is free.
+    /// `--retry ID` returns a failed task to the ready set. A ready task
+    /// is offered at several core counts; a scaling profile gives
     /// the build time and the peak memory at each, and a mixed-integer
     /// program picks at most one count per task so that the cores, the
     /// memory and the plan's inode budget hold. Many ready tasks get narrow
@@ -2494,7 +2504,7 @@ enum StackCommand {
     /// many seconds and they are handed out again. The state is the
     /// `schedule-state.json` that `stack next` uses.
     #[command(
-        after_long_help = "Examples:\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --mem-mb 240000 --seconds-left 14000 --lease 600\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --done L12=840 --failed M:zlib/1.3.1 --lease 600\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --profiles profiles.json --stop"
+        after_long_help = "Examples:\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --mem-mb 240000 --seconds-left 14000 --lease 600\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --done L12=840 --failed M:zlib/1.3.1 --lease 600\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --profiles profiles.json --stop\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --retry M:zlib/1.3.1"
     )]
     Fill(Box<FillArgs>),
     /// Decide whether one build job fits under the scratch inode quota.
@@ -5001,6 +5011,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     worker: args.worker.clone(),
                     workers: args.workers,
                     report,
+                    retry: args.retry.clone(),
                     stop: args.stop,
                     lock_kind: eb_stack::inode_budget::LockKind::parse(&args.lock_kind)?,
                     lock_wait_s: args.lock_wait,
@@ -5050,6 +5061,7 @@ fn run_stack(command: StackCommand) -> Result<()> {
                     seconds_left: args.seconds_left,
                     profiles: args.profiles.clone(),
                     ended,
+                    retry: args.retry.clone(),
                     stop: args.stop,
                     lease_s: args.lease,
                     lock_kind: eb_stack::inode_budget::LockKind::parse(&args.lock_kind)?,

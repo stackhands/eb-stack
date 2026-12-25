@@ -5,6 +5,11 @@
 //! versions that do not exist. This scans `.eb` files named `<name>-*.eb`
 //! under the given roots and reports each one's `version`, toolchain, and
 //! `versionsuffix`, so the caller can pick a version that exists.
+//!
+//! The scan uses the type in the directory listing when that type is present.
+//! A listing that leaves the type unknown is resolved with `lstat`.
+//! A symbolic link is not walked and is not read as an easyconfig.
+//! The scan reads at most 400_000 directory entries.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,6 +20,61 @@ use serde::Serialize;
 
 /// Upper bound on directory entries visited, so a huge root cannot stall.
 const MAX_ENTRIES: usize = 400_000;
+
+/// On Linux, `DirEntry::file_type` already resolves `DT_UNKNOWN` with lstat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listed {
+    Dir,
+    File,
+    Symlink,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Class {
+    Descend,
+    Keep,
+    Skip,
+}
+
+fn listed_of(kind: std::fs::FileType) -> Listed {
+    if kind.is_dir() {
+        Listed::Dir
+    } else if kind.is_file() {
+        Listed::File
+    } else if kind.is_symlink() {
+        Listed::Symlink
+    } else {
+        Listed::Unknown
+    }
+}
+
+fn class_of(listed: Listed, stated: Listed) -> Class {
+    let kind = match listed {
+        Listed::Unknown => stated,
+        other => other,
+    };
+    match kind {
+        Listed::Dir => Class::Descend,
+        Listed::File => Class::Keep,
+        Listed::Symlink | Listed::Unknown => Class::Skip,
+    }
+}
+
+fn visit_allowed(visited: usize) -> bool {
+    visited < MAX_ENTRIES
+}
+
+/// `lstat` does not follow a symbolic link.
+fn classify_entry(entry: &std::fs::DirEntry) -> Option<Class> {
+    let listed = listed_of(entry.file_type().ok()?);
+    let stated = if listed == Listed::Unknown {
+        listed_of(std::fs::symlink_metadata(entry.path()).ok()?.file_type())
+    } else {
+        Listed::Unknown
+    };
+    Some(class_of(listed, stated))
+}
 
 /// One easyconfig of the requested software.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -160,24 +220,28 @@ fn walk(
             continue;
         };
         for entry in entries.flatten() {
-            *visited += 1;
-            if *visited > MAX_ENTRIES {
+            if !visit_allowed(*visited) {
                 return;
             }
-            let Ok(kind) = entry.file_type() else {
+            *visited += 1;
+            let Some(class) = classify_entry(&entry) else {
                 continue;
             };
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if kind.is_dir() {
-                if name != ".git" {
-                    stack.push(entry.path());
+            match class {
+                Class::Descend => {
+                    if name != ".git" {
+                        stack.push(entry.path());
+                    }
                 }
-            } else if kind.is_file() && name.ends_with(".eb") {
-                *scanned += 1;
-                if name.starts_with(prefix) {
-                    found.push(entry.path());
+                Class::Keep if name.ends_with(".eb") => {
+                    *scanned += 1;
+                    if name.starts_with(prefix) {
+                        found.push(entry.path());
+                    }
                 }
+                Class::Keep | Class::Skip => {}
             }
         }
     }
@@ -186,6 +250,9 @@ fn walk(
 /// List the easyconfigs of `name` under `roots` (directories, or `.eb`
 /// files whose directory is searched). Errors when the roots hold no `.eb`
 /// file at all, because then nothing can be looked up.
+///
+/// A symbolic link is left out.
+/// An entry whose listing type is unknown is classified with `lstat`.
 pub fn dep_versions(
     roots: &[PathBuf],
     name: &str,
@@ -297,6 +364,7 @@ pub fn dep_versions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn write(root: &Path, relative: &str, text: &str) {
         let path = root.join(relative);
@@ -422,5 +490,97 @@ mod tests {
         let error = dep_versions(&[temp.path().to_path_buf()], "Cython", None).unwrap_err();
         assert!(error.contains("no .eb files"), "{error}");
         assert!(error.contains("Do not guess"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_listing_uses_the_stated_type_and_a_link_does_not() {
+        assert_eq!(class_of(Listed::Unknown, Listed::Dir), Class::Descend);
+        assert_eq!(class_of(Listed::Unknown, Listed::File), Class::Keep);
+        assert_eq!(class_of(Listed::Unknown, Listed::Symlink), Class::Skip);
+        assert_eq!(class_of(Listed::Unknown, Listed::Unknown), Class::Skip);
+        assert_eq!(class_of(Listed::Symlink, Listed::Dir), Class::Skip);
+        assert_eq!(class_of(Listed::Dir, Listed::Symlink), Class::Descend);
+        assert_eq!(class_of(Listed::File, Listed::Dir), Class::Keep);
+        assert!(visit_allowed(MAX_ENTRIES - 1));
+        assert!(!visit_allowed(MAX_ENTRIES));
+        assert!(!visit_allowed(MAX_ENTRIES + 1));
+    }
+
+    #[test]
+    fn a_git_directory_is_not_scanned() {
+        let temp = tree();
+        write(
+            temp.path(),
+            ".git/Cython-1.2.3-GCCcore-13.3.0.eb",
+            "name = 'Cython'\nversion = '1.2.3'\ntoolchain = {'name': 'GCCcore', 'version': '13.3.0'}\n",
+        );
+        let found = dep_versions(
+            &[temp.path().to_path_buf()],
+            "Cython",
+            Some("GCCcore-13.3.0"),
+        )
+        .unwrap();
+        let versions: Vec<_> = found.matching.iter().map(|v| v.version.as_str()).collect();
+        assert_eq!(versions, ["0.29.37"]);
+        assert_eq!(found.easyconfigs_scanned, 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_and_a_pipe_are_left_out_of_the_versions() {
+        let temp = tree();
+        let outside = tempfile::tempdir().unwrap();
+        write(
+            outside.path(),
+            "Cython-9.9.9-GCCcore-13.3.0.eb",
+            "name = 'Cython'\nversion = '9.9.9'\ntoolchain = {'name': 'GCCcore', 'version': '13.3.0'}\n",
+        );
+        std::os::unix::fs::symlink(outside.path(), temp.path().join("linked")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("Cython-9.9.9-GCCcore-13.3.0.eb"),
+            temp.path()
+                .join("easybuild/easyconfigs/c/Cython/Cython-9.9.9-GCCcore-13.3.0.eb"),
+        )
+        .unwrap();
+        let pipe = temp
+            .path()
+            .join("easybuild/easyconfigs/c/Cython/Cython-8.8.8-GCCcore-13.3.0.eb");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success());
+        let found = dep_versions(
+            &[temp.path().to_path_buf()],
+            "Cython",
+            Some("GCCcore-13.3.0"),
+        )
+        .unwrap();
+        let versions: Vec<_> = found.matching.iter().map(|v| v.version.as_str()).collect();
+        assert_eq!(versions, ["0.29.37"]);
+        assert_eq!(found.easyconfigs_scanned, 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_listing_class_matches_the_directory_entry() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("dir")).unwrap();
+        std::fs::write(temp.path().join("file.eb"), "x").unwrap();
+        std::os::unix::fs::symlink(temp.path().join("dir"), temp.path().join("link")).unwrap();
+        assert!(std::process::Command::new("mkfifo")
+            .arg(temp.path().join("pipe"))
+            .status()
+            .unwrap()
+            .success());
+        let mut saw = BTreeMap::new();
+        for entry in std::fs::read_dir(temp.path()).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            saw.insert(name, classify_entry(&entry));
+        }
+        assert_eq!(saw.get("dir").copied().flatten(), Some(Class::Descend));
+        assert_eq!(saw.get("file.eb").copied().flatten(), Some(Class::Keep));
+        assert_eq!(saw.get("link").copied().flatten(), Some(Class::Skip));
+        assert_eq!(saw.get("pipe").copied().flatten(), Some(Class::Skip));
     }
 }

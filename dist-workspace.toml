@@ -28,7 +28,9 @@ targets = [
 # Publish the binary as eb-stack; crate package is eb_stack.
 pr-run-mode = "plan"
 
-# dist asks for macos-14 for Apple silicon; GitHub cancels a job on that
-# label the second it is created, so the target builds on macos-15.
-[dist.github-custom-runners]
-aarch64-apple-darwin = "macos-15"
+# Apple silicon builds on the Intel macOS runner, as a cross build. GitHub
+# cancels a job on the Apple-silicon labels after 15 minutes in the queue
+# when it has no runner of that type to give.
+[dist.github-custom-runners.aarch64-apple-darwin]
+runner = "macos-15-intel"
+host = "x86_64-apple-darwin"

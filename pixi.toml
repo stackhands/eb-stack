@@ -12,6 +12,7 @@ fmt-check = { cmd = "cargo fmt --all --check", description = "Rust formatting ch
 clippy = { cmd = "cargo clippy --locked --all-targets -- -D warnings", description = "Clippy with warnings as errors" }
 prek = { cmd = "prek run -a", description = "Run all prek hooks" }
 check = { cmd = "cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --lib", description = "fmt + clippy + lib tests" }
+formal = { cmd = "cargo test --locked --test formal_checks -- --nocapture", env = { EB_STACK_FORMAL = "1" }, description = "Lean 4 and Temporal Logic of Actions checks" }
 package = { cmd = "cargo package --locked", description = "Source package dry-run for crates.io" }
 
 [feature.docs.dependencies]
