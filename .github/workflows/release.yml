@@ -54,7 +54,7 @@ jobs:
   # A pull request only plans.
   tag:
     if: github.event_name == 'push'
-    uses: stackhands/.github/.github/workflows/release-tag.yml@7189dd95a7ce3a9d205ac6550e6f61c969262bb8 # main
+    uses: stackhands/.github/.github/workflows/release-tag.yml@3a6e71bfc27ba019d768fbd91511a2feb149cd07 # main
 
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
@@ -325,7 +325,7 @@ jobs:
         run: |
           # Remove the granular manifests
           rm -f "$RUNNER_TEMP"/files/*-dist-manifest.json
-      - uses: stackhands/.github/.github/actions/release@7189dd95a7ce3a9d205ac6550e6f61c969262bb8 # main
+      - uses: stackhands/.github/.github/actions/release@3a6e71bfc27ba019d768fbd91511a2feb149cd07 # main
         with:
           draft: true
 
