@@ -98,7 +98,6 @@ layer. The public files contain reusable package intent and target topology.
 
 The [release guide](https://github.com/stackhands/.github/blob/main/RELEASING.md) has the steps.
 `main` takes changes from pull requests only, so a release gets a branch `chore/release-X.Y.Z`.
-The hook in `cog.toml` also writes `llms.txt` and `llms-full.txt` again.
 
 `CITATION.cff` gets no `date-released`.
 `tests/public_metadata.rs` rejects that line, so the field stays absent until the test is updated for a published citation.
