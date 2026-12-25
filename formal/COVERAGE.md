@@ -186,7 +186,7 @@ The model checker reports a violation of `SymlinkFileInside`.
 The counterexample descends a symbolic link to a file inside the roots.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that file when the working directory is `formal/`.
-`tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk, file-list, directory-flush and lock-reopen checks.
+`tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk, file-list, directory-flush, lock-reopen and retry checks.
 
 ## Directory flush and campaign lock
 
@@ -222,3 +222,114 @@ An absent lock is created with `O_CREAT` and `O_EXCL` at the requested mode.
 `formal/LockReopen-broken-proc.cfg` violates `RegularIsTaken`.
 `formal/LockReopen-broken-mode.cfg` violates `AbsentUsesRequestedMode`.
 `formal/LockReopen-broken-record.cfg` violates `RecordFollowsClassify`.
+
+## Schedule retry
+
+`formal/ScheduleRetry.lean` covers `RunState.retry` in `src/schedule.rs`.
+A failed task returns to the open state and adds one to its retry count.
+A done, held, open, or unknown task is refused.
+A refused retry leaves the task and its retry count as they were.
+The plan check comes before the done map, the held map, and the failed map.
+A task outside the plan is refused even when the failed map contains it.
+A task in the done map, the held map, and the failed map stays in each map and keeps its count.
+A task that is held and failed, and is not done, stays held and failed.
+A returned count stops at 4294967295.
+`formal/broken/failed_task_returns_to_ready.lean` refuses a failed task.
+Lean rejects `failed_task_returns_to_ready` on that file.
+`formal/broken/done_task_is_refused.lean` returns a done task.
+Lean rejects `done_task_is_refused` on that file.
+`formal/broken/held_task_is_refused.lean` returns a held task.
+Lean rejects `held_task_is_refused` on that file.
+`formal/broken/open_task_is_refused.lean` returns an open task.
+Lean rejects `open_task_is_refused` on that file.
+`formal/broken/unknown_task_is_refused.lean` returns an unknown task.
+Lean rejects `unknown_task_is_refused` on that file.
+`formal/broken/retry_counts_the_return.lean` returns a failed task without counting it.
+Lean rejects `retry_counts_the_return` on that file.
+`formal/broken/refused_retry_keeps_the_count.lean` counts a refused retry.
+Lean rejects `refused_retry_keeps_the_count` on that file.
+`formal/broken/failed_membership_returns.lean` refuses a task that is only failed.
+Lean rejects `failed_membership_returns` on that file.
+`formal/broken/unknown_and_failed_is_refused.lean` returns a task that is not in the plan.
+Lean rejects `unknown_and_failed_is_refused` on that file.
+`formal/broken/done_and_held_stays_done.lean` treats a done task that is also held as held.
+Lean rejects `done_and_held_stays_done` on that file.
+`formal/broken/held_and_failed_stays_held.lean` returns a held task that is also failed.
+Lean rejects `held_and_failed_stays_held` on that file.
+`formal/broken/retry_count_saturates.lean` adds one past 4294967295.
+Lean rejects `retry_count_saturates` on that file.
+`formal/ScheduleRetry.tla` covers `RunState.retry` in `src/schedule.rs` and the retry step of `run_stack_next` and `run_stack_fill` in `src/schedule_run.rs`.
+The model hands out two tasks.
+It ends those tasks and retries them.
+Task 2 needs task 1.
+Task 3 is not in the plan.
+`MaxRetries` is 2 so the checked state space stays finite.
+The implementation has no cap of 2.
+`RunState.retry` stores the count in a `u32` and uses a saturating add.
+The Lean count uses that saturating add and stops at 4294967295.
+The model gives each task one label.
+`RunState` keeps `done`, `running`, and `failed` as separate maps, so one task can sit in two of them.
+A task in `done` is refused before a task in `running`, and a task in `running` is refused before a task in `failed`.
+The Rust tests `retry_leaves_a_succeeded_task_done` and `retry_refuses_a_failed_task_that_is_still_held` in `src/schedule.rs` cover a task that is in two maps.
+`done_and_held_stays_done` and `held_and_failed_stays_held` in `formal/ScheduleRetry.lean` cover the same overlap.
+A call carries at most one report and two retries, so the checked calls stay finite.
+The call writes the state only when the report is accepted and every retry is accepted.
+`after` and `afterCount` are the state and the retry count that `Retry` leaves.
+`RefusedCallKeepsState` requires a refused call to leave the state and the retry counts unchanged.
+`FailedSameCallReturns` requires one retry of a held task, after that same call reports it failed, to return the task to open and add one to its count.
+`FailedRetryIsReady` requires a failed task to return to the open state.
+`DoneRetryIsRefused` requires a done task to stay done.
+`HeldRetryIsRefused` requires a held task to stay held.
+`OpenRetryIsRefused` requires an open task to stay open.
+`UnknownRetryIsRefused` requires an unknown task to be refused.
+`RetryIsCounted` requires a returned task to add one to its retry count.
+`RefusedRetryKeepsCount` requires a refused retry to leave the task and its retry count as they were.
+`NeedsComeFirst` requires task 2 to stay unstarted until task 1 is done.
+The good config sets every broken constant false.
+That run generated 193489 states and found 3014 distinct states.
+The depth of the search is 14.
+`formal/ScheduleRetry-broken-failed.cfg` sets `RefuseFailed` true.
+The model checker reports a violation of `FailedRetryIsReady`.
+The counterexample ends task 1 as failed and then refuses the retry, so the task stays failed.
+`formal/ScheduleRetry-broken-done.cfg` sets `RetryDone` true.
+The model checker reports a violation of `DoneRetryIsRefused`.
+The counterexample ends task 1 as done and then returns it to open.
+`formal/ScheduleRetry-broken-held.cfg` sets `RetryHeld` true.
+The model checker reports a violation of `HeldRetryIsRefused`.
+The counterexample hands task 1 out and then returns that held task to open.
+`formal/ScheduleRetry-broken-open.cfg` sets `RetryOpen` true.
+The model checker reports a violation of `OpenRetryIsRefused`.
+The counterexample retries an open task and records the outcome as returned.
+`formal/ScheduleRetry-broken-unknown.cfg` sets `RetryUnknown` true.
+The model checker reports a violation of `UnknownRetryIsRefused`.
+The counterexample retries task 3, which is not in the plan, and records the outcome as returned.
+`formal/ScheduleRetry-broken-count.cfg` sets `ForgetCount` true.
+The model checker reports a violation of `RetryIsCounted`.
+The counterexample returns a failed task to open and leaves its retry count at 0.
+`formal/ScheduleRetry-broken-refused-count.cfg` sets `CountRefusal` true.
+The model checker reports a violation of `RefusedRetryKeepsCount`.
+The counterexample refuses a retry of an open task and adds one to its retry count.
+`formal/ScheduleRetry-broken-needs.cfg` sets `IgnoreNeeds` true.
+The model checker reports a violation of `NeedsComeFirst`.
+The counterexample starts task 2 while task 1 is still open.
+`formal/ScheduleRetry-broken-mark-done.cfg` sets `MarkDone` true.
+The model checker reports a violation of `FailedRetryIsReady`.
+The counterexample returns a failed task and leaves that task done.
+`formal/ScheduleRetry-broken-free-held.cfg` sets `FreeHeld` true.
+The model checker reports a violation of `HeldRetryIsRefused`.
+The counterexample refuses a retry of a held task and leaves that task open.
+`formal/ScheduleRetry-broken-partial.cfg` sets `CommitPartial` true.
+The model checker reports a violation of `RefusedCallKeepsState`.
+The counterexample reports task 1 failed and retries that task twice.
+The call is refused, and task 1 is left open with retry count 1.
+`formal/ScheduleRetry-broken-write.cfg` sets `WriteOnRefuse` true.
+The model checker reports a violation of `RefusedCallKeepsState`.
+The counterexample reports task 1 done and retries that task.
+The call is refused, and task 1 is left done.
+`formal/ScheduleRetry-broken-same-call.cfg` sets `DropSameCall` true.
+The model checker reports a violation of `FailedSameCallReturns`.
+The counterexample reports task 1 failed and retries that task.
+The call is recorded as returned, and task 1 is left failed with retry count 0.
+`cd formal && lean ScheduleRetry.lean` must succeed.
+`elan` reads `formal/lean-toolchain`, which pins `leanprover/lean4:v4.34.1`, and the first Lean run needs the network.
+`FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal` runs `java` on the Temporal Logic of Actions model.

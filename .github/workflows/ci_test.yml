@@ -313,6 +313,7 @@ jobs:
             --test sbom_from_lock \
             --test sbom_page_drift \
             --test sbom_schema \
+            --test schedule_retry \
             --test skill_easyblock_fix \
             --test solved_dot \
             --test solver_completeness \

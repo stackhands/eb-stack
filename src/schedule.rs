@@ -775,6 +775,9 @@ pub struct RunState {
     /// the tasks its share of the free cores does not cover to the others.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub nodes: BTreeMap<String, Seen>,
+    /// How many times each task was returned from failed to the ready set.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retries: BTreeMap<String, u32>,
 }
 
 /// What a worker that asks for work is told.
@@ -960,6 +963,33 @@ impl RunState {
         } else {
             self.failed.insert(task.to_string(), ended);
         }
+        Ok(())
+    }
+
+    /// Return a failed task to the ready set.
+    ///
+    /// A task the plan does not name is an error, and so is a task that is
+    /// done, held, or open.
+    /// `self` is unchanged on either error.
+    /// A task that already built stays in `done`.
+    pub fn retry(&mut self, graph: &TaskGraph, task: &str) -> Result<(), String> {
+        if !graph.tasks.iter().any(|t| t.id == task) {
+            return Err(format!("task {task} is not in the plan"));
+        }
+        if self.done.contains_key(task) {
+            return Err(format!("task {task} is done, not failed"));
+        }
+        if let Some(held) = self.running.get(task) {
+            return Err(format!(
+                "task {task} is held by {}, not failed",
+                held.worker
+            ));
+        }
+        if self.failed.remove(task).is_none() {
+            return Err(format!("task {task} is not failed"));
+        }
+        let count = self.retries.entry(task.to_string()).or_insert(0);
+        *count = count.saturating_add(1);
         Ok(())
     }
 
@@ -1498,6 +1528,130 @@ mod tests {
                 blocked: vec!["L1".to_string(), "L2".to_string()]
             }
         );
+    }
+
+    #[test]
+    fn a_retry_returns_the_failed_task_and_keeps_a_done_task() {
+        let closures = [
+            closure("A/1", &["s/1", "A/1"]),
+            closure("B/1", &["s/1", "B/1"]),
+            closure("C/1", &["C/1"]),
+        ];
+        let graph = graph_of(&closures, &["s/1", "A/1", "B/1", "C/1"], &[("s/1", 50)]);
+        let mut state = RunState::default();
+        let shared = started(state.next(&graph, limits(1), "w1", "t0").unwrap());
+        assert_eq!(graph.tasks[shared].id, "M:s/1");
+        state.report("M:s/1", "w1", false, None).unwrap();
+        let other = started(state.next(&graph, limits(1), "w1", "t1").unwrap());
+        assert_eq!(graph.tasks[other].id, "L3");
+        state.report("L3", "w1", true, None).unwrap();
+        let done = state.done.clone();
+        state.retry(&graph, "M:s/1").unwrap();
+        assert!(state.failed.is_empty());
+        assert_eq!(state.retries.get("M:s/1"), Some(&1));
+        assert_eq!(state.done, done);
+        let open = state.clone();
+        let second = state.retry(&graph, "M:s/1").unwrap_err();
+        assert!(second.contains("is not failed"), "{second}");
+        let unknown = state.retry(&graph, "nope").unwrap_err();
+        assert!(unknown.contains("is not in the plan"), "{unknown}");
+        assert_eq!(state, open);
+        let again = started(state.next(&graph, limits(1), "w1", "t2").unwrap());
+        assert_eq!(graph.tasks[again].id, "M:s/1");
+        let held = state.clone();
+        let refused = state.retry(&graph, "M:s/1").unwrap_err();
+        assert!(refused.contains("is held by w1, not failed"), "{refused}");
+        assert_eq!(state, held);
+        state.report("M:s/1", "w1", false, None).unwrap();
+        state.retry(&graph, "M:s/1").unwrap();
+        assert_eq!(state.retries.get("M:s/1"), Some(&2));
+        assert_eq!(state.done, done);
+        let done_refused = state.retry(&graph, "L3").unwrap_err();
+        assert!(
+            done_refused.contains("is done, not failed"),
+            "{done_refused}"
+        );
+        assert_eq!(state.done, done);
+        let restarted = started(state.next(&graph, limits(1), "w1", "t3").unwrap());
+        assert_eq!(graph.tasks[restarted].id, "M:s/1");
+        state.report("M:s/1", "w1", true, None).unwrap();
+        assert!(state.done.contains_key("M:s/1"));
+        assert!(state.done.contains_key("L3"));
+        let line = started(state.next(&graph, limits(2), "w1", "t4").unwrap());
+        assert!(graph.tasks[line].id == "L1" || graph.tasks[line].id == "L2");
+    }
+
+    #[test]
+    fn retry_does_not_hand_out_a_task_another_worker_holds() {
+        let closures = [closure("A/1", &["A/1"]), closure("B/1", &["B/1"])];
+        let graph = graph_of(&closures, &["A/1", "B/1"], &[("A/1", 9), ("B/1", 1)]);
+        let mut state = RunState::default();
+        let first = started(state.next(&graph, limits(2), "w1", "t0").unwrap());
+        let second = started(state.next(&graph, limits(2), "w2", "t0").unwrap());
+        assert_eq!(graph.tasks[first].id, "L1");
+        assert_eq!(graph.tasks[second].id, "L2");
+        state.report("L1", "w1", false, None).unwrap();
+        let snapshot = state.clone();
+        let err = state.retry(&graph, "L2").unwrap_err();
+        assert!(err.contains("held by w2, not failed"), "{err}");
+        assert_eq!(state, snapshot);
+        assert_eq!(state.running["L2"].worker, "w2");
+        state.retry(&graph, "L1").unwrap();
+        let again = started(state.next(&graph, limits(2), "w1", "t1").unwrap());
+        assert_eq!(graph.tasks[again].id, "L1");
+        assert_eq!(state.running["L1"].worker, "w1");
+        assert_eq!(state.running["L2"].worker, "w2");
+    }
+
+    #[test]
+    fn retry_refuses_a_failed_task_that_is_still_held() {
+        let graph = graph_of(&[closure("A/1", &["A/1"])], &["A/1"], &[]);
+        let mut state = RunState::default();
+        state.failed.insert(
+            "L1".to_string(),
+            Ended {
+                worker: "w1".to_string(),
+                seconds: None,
+            },
+        );
+        state.running.insert(
+            "L1".to_string(),
+            Held {
+                worker: "w2".to_string(),
+                since: "t0".to_string(),
+                ..Held::default()
+            },
+        );
+        let snapshot = state.clone();
+        let err = state.retry(&graph, "L1").unwrap_err();
+        assert!(err.contains("held by w2, not failed"), "{err}");
+        assert_eq!(state, snapshot);
+    }
+
+    #[test]
+    fn retry_leaves_a_succeeded_task_done() {
+        let graph = graph_of(&[closure("A/1", &["A/1"])], &["A/1"], &[]);
+        let mut state = RunState::default();
+        state.done.insert(
+            "L1".to_string(),
+            Ended {
+                worker: "w1".to_string(),
+                seconds: Some(4),
+            },
+        );
+        state.failed.insert(
+            "L1".to_string(),
+            Ended {
+                worker: "w1".to_string(),
+                seconds: None,
+            },
+        );
+        let snapshot = state.clone();
+        let err = state.retry(&graph, "L1").unwrap_err();
+        assert!(err.contains("done, not failed"), "{err}");
+        assert_eq!(state, snapshot);
+        assert_eq!(state.done["L1"].seconds, Some(4));
+        assert!(state.retries.is_empty());
     }
 
     #[test]
