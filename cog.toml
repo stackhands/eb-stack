@@ -9,12 +9,8 @@ disable_changelog = true
 # A release is cut from a branch that becomes a pull request to main.
 branch_whitelist = ["chore/release-*", "main"]
 
-# The hook sets the version in Cargo.toml, Cargo.lock, pixi.toml,
-# pyproject.toml, server.json, CITATION.cff and docs/source/conf.py, and in the
-# pages that state the current release; it refuses when one of them no longer
-# names the old version.
 pre_bump_hooks = [
-    "tools/release-prepare {{version}}",
+  "uv run -q https://raw.githubusercontent.com/stackhands/.github/7189dd95a7ce3a9d205ac6550e6f61c969262bb8/tools/release/prepare.py {{version}}",
 ]
 
 [commit_types]

@@ -96,64 +96,30 @@ layer. The public files contain reusable package intent and target topology.
 
 ## Releasing
 
-Version source of truth: `version` in root `Cargo.toml` (currently **0.20.0**).
+The [release guide](https://github.com/stackhands/.github/blob/main/RELEASING.md) has the steps.
+`main` takes changes from pull requests only, so a release gets a branch `chore/release-X.Y.Z`.
+The hook in `cog.toml` also writes `llms.txt` and `llms-full.txt` again.
 
-`cog bump` cuts a release. `cog.toml` runs `tools/release-prepare` before the
-bump commit, which builds `CHANGELOG.md` from `changelog.d/` with towncrier,
-sets the version in every file that declares or states it, and writes
-`llms.txt` and `llms-full.txt` again; the script's header lists the files.
-It refuses when one of them no longer names the old version.
+`CITATION.cff` gets no `date-released`.
+`tests/public_metadata.rs` rejects that line, so the field stays absent until the test is updated for a published citation.
 
-1. Branch from `main`: `git switch -c chore/release-X.Y.Z origin/main`.
-2. `cog bump --minor` (or `--patch`, `--major`, `--version X.Y.Z`). It runs
-   the hook, commits `chore(version): X.Y.Z` and creates the tag on that
-   commit. `cog bump --minor --dry-run` prints the version only.
-3. Push the branch, open the pull request, and merge it with a merge commit
-   once its checks pass, so the tagged commit is on `main`.
+These workflows run on the tag:
 
-`CITATION.cff` gets no `date-released`: `tests/public_metadata.rs` rejects
-that line, so the field stays absent until the test is updated for a
-published citation.
+- `release.yml` comes from cargo-dist and has edits by hand, which `dist-workspace.toml` lists.
+  It builds the installers and archives, and drafts the release.
+  The addresses of the installers work once the draft is published.
+- `publish.yml` uploads `eb_stack` to crates.io with Trusted Publishing, and skips a version that crates.io has already.
+  Then it registers the server with `mcp_registry.yml`.
 
-Then sign the tag cog made and push it:
+The jobs `host`, `crates` and `publish` in them run in the environment `release`.
+
+crates.io gives a token only after it lists stackhands/eb-stack as a Trusted Publisher.
+Until then, upload the crate by hand from the tagged checkout, and start the registration from the tag:
 
 ```bash
-git tag -s -f v0.20.0 -m "eb-stack 0.20.0" 'v0.20.0^{}'
-git push origin v0.20.0
-# .github/workflows/release.yml (cargo-dist) builds the installers and
-# archives, attests the build provenance of every asset and opens a DRAFT
-# GitHub Release. Check the assets and an attestation
-# (gh attestation verify FILE --repo stackhands/eb-stack), then publish the
-# draft; the installer URLs resolve once it is published.
-# .github/workflows/publish.yml publishes eb_stack to crates.io with Trusted
-# Publishing and then registers the MCP server (mcp_registry.yml). It skips a
-# version already on crates.io. Until crates.io lists stackhands/eb-stack as a
-# Trusted Publisher, publish by hand from the tagged checkout, then run the
-# mcp-registry workflow from the tag (gh workflow run mcp_registry.yml
-# --ref v0.20.0); it does nothing on a branch:
 cargo publish --locked
+gh workflow run mcp_registry.yml --ref vX.Y.Z
 ```
-
-### What protects a release
-
-The ancestry check at the start of the `release` and `publish` workflows
-stops a tag pushed on the wrong commit by mistake. It does not stop a person with write access
-who tags a commit carrying its own edited workflow files: the workflow that
-runs is the one in the tagged commit, and that copy can drop the check.
-Repository settings cover that case:
-
-- a tag ruleset on `v*` that restricts who creates, moves or deletes release
-  tags.
-- the `release` environment, which every job holding `contents: write`,
-  `id-token: write` or `attestations: write` runs in: `host` in
-  `release.yml`, `crates` in `publish.yml` and `publish` in
-  `mcp_registry.yml`. The environment has a
-  required reviewer and a deployment rule that admits `v*` tags only, so no
-  workflow copy reaches those permissions without a second person approving
-  the run.
-
-Each of those jobs waits for an approval of its `release` deployment;
-approve it after checking the run is for the tag just pushed.
 
 Verify the binary surface:
 
