@@ -1,0 +1,2 @@
+# Large files that stay in the history, one blob on a line. A new one is refused.
+10195999916f664df48381d6b1ff2caa19299173 assets/illustrations/01-claim-ladder.png
