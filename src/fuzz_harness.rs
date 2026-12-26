@@ -144,7 +144,7 @@ pub const TARGETS: &[Target] = &[
     },
     Target {
         name: "cargo",
-        corpus: corpus!("cargo", ["Cargo.toml", "crates.json"]),
+        corpus: corpus!("cargo", ["Cargo.toml.seed", "crates.json"]),
         run: cargo,
     },
     Target {

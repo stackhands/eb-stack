@@ -20,8 +20,7 @@ categories = [
     "config",
 ]
 # The crate carries the sources and the TOML tables they include; the test
-# corpus, fixtures, manual, skills and delivery bundles stay in the
-# repository.
+# fixtures, manual, skills and delivery bundles stay in the repository.
 exclude = [
     ".github/",
     ".pixi/",
@@ -81,6 +80,8 @@ exclude = [
     "skills/",
     "target/",
     "tests/",
+    # src/fuzz_harness.rs embeds this corpus with include_bytes!.
+    "!tests/fuzz_corpus/",
 ]
 
 [[bin]]
