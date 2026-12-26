@@ -7031,7 +7031,7 @@ Every other target selects and links HiGHS.
 `formal/Schedule.tla` covers `simulate` in `src/schedule.rs`.
 `formal/ScheduleRetry.lean` covers `RunState.retry` in `src/schedule.rs`.
 `formal/ScheduleRetry.tla` covers `RunState.retry` in `src/schedule.rs` and the retry step of `run_stack_next` and `run_stack_fill` in `src/schedule_run.rs`.
-`FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal` runs the `formal` job of the test workflow through `tests/formal_checks.rs`.
+`FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal` runs `tests/formal_checks.rs` and `tests/comparator.rs`.
 `elan` reads `formal/lean-toolchain`, which pins `leanprover/lean4:v4.34.1`, and the first `lean` run needs the network to fetch that pin.
 `java` runs the Temporal Logic of Actions checker from `tla2tools.jar`.
 
@@ -16053,8 +16053,8 @@ pixi run -e docs docbld
 
 # Run the formal checks
 
-`pixi run -e dev formal` runs the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.
-That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks -- --nocapture`.
+`pixi run -e dev formal` runs the Lean 4, Temporal Logic of Actions and Comparator checks.
+That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks --test comparator -- --nocapture`.
 Install `elan` so that `lean` is on `PATH`.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that pin from `formal/`.

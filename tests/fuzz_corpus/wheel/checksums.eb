@@ -1,0 +1,6 @@
+name = 'App'
+version = '1.0'
+sources = ['%(name)s-%(version)s-cp%(pymajver)s%(pyminver)s-cp%(pymajver)s%(pyminver)s-manylinux_2_28_x86_64.whl']
+checksums = [
+    {'App-1.0-cp313-cp313-manylinux_2_28_x86_64.whl': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'},
+]

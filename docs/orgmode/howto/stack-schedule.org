@@ -365,6 +365,6 @@ Every other target selects and links HiGHS.
 ~formal/Schedule.tla~ covers ~simulate~ in ~src/schedule.rs~.
 ~formal/ScheduleRetry.lean~ covers ~RunState.retry~ in ~src/schedule.rs~.
 ~formal/ScheduleRetry.tla~ covers ~RunState.retry~ in ~src/schedule.rs~ and the retry step of ~run_stack_next~ and ~run_stack_fill~ in ~src/schedule_run.rs~.
-~FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal~ runs the ~formal~ job of the test workflow through ~tests/formal_checks.rs~.
+~FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal~ runs ~tests/formal_checks.rs~ and ~tests/comparator.rs~.
 ~elan~ reads ~formal/lean-toolchain~, which pins ~leanprover/lean4:v4.34.1~, and the first ~lean~ run needs the network to fetch that pin.
 ~java~ runs the Temporal Logic of Actions checker from ~tla2tools.jar~.

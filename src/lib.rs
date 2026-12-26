@@ -49,6 +49,8 @@ mod git_cmd;
 pub use crate::ecosystem::parse_package_index;
 mod foreign;
 pub mod from_commit;
+#[doc(hidden)]
+pub mod fuzz_harness;
 pub mod hierarchy;
 mod index_bump;
 pub mod inode_budget;

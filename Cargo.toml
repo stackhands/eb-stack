@@ -29,6 +29,7 @@ exclude = [
     "deliveries/",
     "docs/",
     "formal/",
+    "fuzz/",
     "docs/build*/",
     "examples/",
     # Three fixture directories compile into the crate through include_str!

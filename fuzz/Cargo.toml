@@ -1,0 +1,136 @@
+[package]
+name = "eb_stack-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+rust-version = "1.90"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+
+[dependencies.eb_stack]
+path = ".."
+
+[workspace]
+
+[[bin]]
+name = "easyconfig"
+path = "fuzz_targets/easyconfig.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "easystack"
+path = "fuzz_targets/easystack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cli"
+path = "fuzz_targets/cli.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "domain"
+path = "fuzz_targets/domain.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "version"
+path = "fuzz_targets/version.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "modulerc"
+path = "fuzz_targets/modulerc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "patch"
+path = "fuzz_targets/patch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "osv"
+path = "fuzz_targets/osv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sbom"
+path = "fuzz_targets/sbom.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "spack"
+path = "fuzz_targets/spack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wheel"
+path = "fuzz_targets/wheel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pypi"
+path = "fuzz_targets/pypi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cran"
+path = "fuzz_targets/cran.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cargo"
+path = "fuzz_targets/cargo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "emit"
+path = "fuzz_targets/emit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scratch"
+path = "fuzz_targets/scratch.rs"
+test = false
+doc = false
+bench = false

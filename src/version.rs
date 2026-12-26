@@ -77,6 +77,9 @@ fn leading_date(v: &str) -> Option<([u64; 3], &str)> {
     Some(([year.parse().ok()?, month as u64 + 1, day], rest))
 }
 
+/// Numbers and letter runs in `v`.
+///
+/// A digit run that does not fit in `u64` is `u64::MAX`.
 fn tokenize(v: &str) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut chars = v.chars().peekable();
@@ -91,9 +94,7 @@ fn tokenize(v: &str) -> Vec<Part> {
                     break;
                 }
             }
-            if let Ok(n) = s.parse::<u64>() {
-                parts.push(Part::Num(n));
-            }
+            parts.push(Part::Num(s.parse::<u64>().unwrap_or(u64::MAX)));
         } else if c.is_alphabetic() {
             let mut s = String::new();
             while let Some(&c) = chars.peek() {
@@ -330,8 +331,7 @@ fn matches_release_series(version: &str, prefix: &str) -> bool {
     if components.is_empty() {
         return false;
     }
-    let ceiling = series_ceiling(&components, components.len() - 1);
-    below_series_ceiling(version, &ceiling)
+    below_next_series(version, &components, components.len() - 1)
 }
 
 fn clause_matches(version: &str, clause: &RequirementClause) -> bool {
@@ -394,7 +394,8 @@ pub fn matches_req(version: &str, req: &str) -> bool {
 ///
 /// `1.2.3rc1` yields `[1, 2, 3]`, which is what the range operators below need:
 /// they bound a release series, and a pre-release suffix does not move the
-/// bound.
+/// bound. A digit run that does not fit in `u64` is `u64::MAX`, the same
+/// number `tokenize` keeps, so a series bound still sees that component.
 fn numeric_components(version: &str) -> Vec<u64> {
     let mut components = Vec::new();
     for field in version.split('.') {
@@ -402,16 +403,11 @@ fn numeric_components(version: &str) -> Vec<u64> {
         if digits.is_empty() {
             break;
         }
-        match digits.parse::<u64>() {
-            Ok(value) => components.push(value),
-            Err(_) => break,
-        }
+        components.push(digits.parse::<u64>().unwrap_or(u64::MAX));
     }
     components
 }
 
-/// Upper bound of a release series, as `[components…]` with `index` bumped and
-/// everything after it dropped.
 /// Whether `version` is in the series strictly below `ceiling`.
 ///
 /// `cmp_version` treats a pre-release of the ceiling as Less (`1.3.0rc1` <
@@ -436,14 +432,51 @@ fn below_series_ceiling(version: &str, ceiling: &str) -> bool {
     false
 }
 
-fn series_ceiling(components: &[u64], index: usize) -> String {
-    let mut bound: Vec<u64> = components[..=index].to_vec();
-    bound[index] += 1;
-    bound
-        .iter()
-        .map(u64::to_string)
-        .collect::<Vec<_>>()
-        .join(".")
+/// Upper bound of a release series, as `[components…]` with `index` bumped and
+/// everything after it dropped.
+///
+/// `None` when that component is `u64::MAX`: this width has no successor,
+/// and adding one would overflow.
+fn series_ceiling(components: &[u64], index: usize) -> Option<String> {
+    let mut bound = components[..=index].to_vec();
+    bound[index] = bound[index].checked_add(1)?;
+    Some(
+        bound
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join("."),
+    )
+}
+
+/// Whether `version` sits strictly below the successor of `components[index]`.
+///
+/// A component of `u64::MAX` has no successor. The series is then every
+/// version whose components before `index` are not past `components`.
+/// When an earlier component has a successor, the version also stays below
+/// the successor of the nearest such component. Callers have already
+/// rejected a version below the floor.
+fn below_next_series(version: &str, components: &[u64], index: usize) -> bool {
+    let Some(ceiling) = series_ceiling(components, index) else {
+        let earlier = (0..index)
+            .rev()
+            .find_map(|at| series_ceiling(components, at));
+        if let Some(bound) = earlier {
+            if !below_series_ceiling(version, &bound) {
+                return false;
+            }
+        }
+        let nums = numeric_components(version);
+        for (at, component) in components.iter().enumerate().take(index) {
+            match nums.get(at).copied().unwrap_or(0).cmp(component) {
+                Ordering::Less => return true,
+                Ordering::Greater => return false,
+                Ordering::Equal => {}
+            }
+        }
+        return true;
+    };
+    below_series_ceiling(version, &ceiling)
 }
 
 /// `~=X.Y.Z` is `>=X.Y.Z, <X.(Y+1)`; `~=X.Y` is `>=X.Y, <(X+1)`.
@@ -456,8 +489,7 @@ fn matches_compatible_release(version: &str, floor: &str) -> bool {
         // `~=X` is not a valid compatible release, so only the floor applies.
         return true;
     }
-    let ceiling = series_ceiling(&components, components.len() - 2);
-    below_series_ceiling(version, &ceiling)
+    below_next_series(version, &components, components.len() - 2)
 }
 
 /// `^X.Y.Z` allows anything up to the next change of the left-most non-zero
@@ -474,8 +506,7 @@ fn matches_caret(version: &str, floor: &str) -> bool {
         .iter()
         .position(|component| *component != 0)
         .unwrap_or(components.len() - 1);
-    let ceiling = series_ceiling(&components, significant);
-    below_series_ceiling(version, &ceiling)
+    below_next_series(version, &components, significant)
 }
 
 /// `~X.Y.Z` and `~X.Y` allow patch-level changes, `~X` minor-level ones.
@@ -488,8 +519,7 @@ fn matches_tilde(version: &str, floor: &str) -> bool {
         return true;
     }
     let index = if components.len() >= 2 { 1 } else { 0 };
-    let ceiling = series_ceiling(&components, index);
-    below_series_ceiling(version, &ceiling)
+    below_next_series(version, &components, index)
 }
 
 #[cfg(test)]
@@ -705,5 +735,168 @@ mod tests {
             parse_version_parts("2July2025"),
             [Part::Num(2), Part::Alpha("july".into()), Part::Num(2025)]
         );
+    }
+
+    #[test]
+    fn a_digit_run_past_u64_stays_a_number() {
+        let wide = "99999999999999999999";
+        assert_eq!(parse_version_parts(wide), [Part::Num(u64::MAX)]);
+        assert_eq!(
+            parse_version_parts("1.18446744073709551616.2"),
+            [Part::Num(1), Part::Num(u64::MAX), Part::Num(2)]
+        );
+        assert_eq!(cmp_version(wide, "0"), Ordering::Greater);
+        assert_eq!(cmp_version("1.2", &format!("1.{wide}")), Ordering::Less);
+    }
+
+    #[test]
+    fn a_u64_max_component_has_a_series_ceiling() {
+        let max = u64::MAX.to_string();
+        assert!(matches_req(&max, &format!("^{max}")));
+        assert!(matches_req(&format!("1.{max}"), &format!("~1.{max}")));
+        assert!(!matches_req("2.0.0", &format!("~1.{max}")));
+        assert!(matches_req(&format!("{max}.5"), &format!("~={max}.0")));
+        assert!(!matches_req("0.1.0", &format!("^{max}")));
+        assert!(matches_req(&max, &format!("=={max}.*")));
+        assert!(matches_req(&format!("{max}.1"), &format!("=={max}.*")));
+        assert!(!matches_req("1", &format!("=={max}.*")));
+    }
+
+    #[test]
+    fn a_digit_run_past_u64_keeps_the_same_series_as_u64_max() {
+        let wide = "99999999999999999999";
+        let max = u64::MAX.to_string();
+        assert_eq!(
+            parse_version_parts(&format!("1.2.{wide}")),
+            parse_version_parts(&format!("1.2.{max}"))
+        );
+        assert!(!matches_req("1.3.0", &format!("~=1.2.{wide}")));
+        assert!(!matches_req("1.3.0", &format!("~=1.2.{max}")));
+        assert!(matches_req(wide, &format!("=={wide}.*")));
+        assert!(matches_req(&format!("{wide}.1"), &format!("=={wide}.*")));
+        assert!(matches_req(&max, &format!("=={wide}.*")));
+        assert!(matches_req(&format!("0.0.{wide}"), &format!("^0.0.{wide}")));
+        assert!(matches_req(&format!("0.0.{max}"), &format!("^0.0.{max}")));
+        assert!(!matches_req("0.1.0", &format!("^0.0.{wide}")));
+        assert!(!matches_req("0.1.0", &format!("^0.0.{max}")));
+        assert!(!matches_req("2.0.0", &format!("~1.{wide}")));
+        assert!(!matches_req("2.0.0", &format!("~1.{max}")));
+        assert!(!matches_req(&format!("1.{wide}"), "==1.2.*"));
+        assert!(!matches_req(&format!("1.{max}"), "==1.2.*"));
+    }
+
+    #[test]
+    fn a_series_at_u64_max_stays_open_above_the_floor() {
+        let wide = "99999999999999999999";
+        let max = u64::MAX.to_string();
+        assert!(matches_req(&format!("{max}.1"), &format!("^{max}")));
+        assert!(matches_req(&format!("{wide}.1"), &format!("^{wide}")));
+        assert!(matches_req(&format!("{max}.1"), &format!("^{wide}")));
+        assert!(matches_req(&format!("{wide}.1"), &format!("~{max}")));
+        assert!(matches_req(&format!("{max}.1"), &format!("~{wide}")));
+        assert!(matches_req(&format!("1.{max}.1"), &format!("~1.{max}")));
+        assert!(matches_req(&format!("1.{wide}.1"), &format!("~1.{wide}")));
+        assert!(matches_req(&format!("{max}.9"), &format!("~={max}.0")));
+        assert!(matches_req(&format!("{wide}.9"), &format!("~={wide}.0")));
+        assert!(matches_req(&format!("{max}.9"), &format!("=={wide}.*")));
+        assert!(matches_req(&format!("{wide}.9"), &format!("=={max}.*")));
+        assert!(matches_req(
+            &format!("1.{max}.2.1"),
+            &format!("==1.{wide}.2.*")
+        ));
+        assert!(!matches_req(
+            &format!("1.{max}.3"),
+            &format!("==1.{wide}.2.*")
+        ));
+        assert!(!matches_req(
+            &format!("1.{wide}.3"),
+            &format!("==1.{max}.2.*")
+        ));
+        assert!(!matches_req("1.0.0", &format!("^{max}")));
+        assert!(!matches_req("1.0.0", &format!("~0.{max}")));
+        assert!(matches_req(&format!("0.{max}.1"), &format!("~0.{max}")));
+        assert!(matches_req(&format!("0.{wide}.1"), &format!("^0.{wide}")));
+        assert!(!matches_req("1.0.0", &format!("^0.{max}")));
+    }
+
+    #[test]
+    fn an_open_series_rejects_a_date_the_finite_ceiling_rejects() {
+        let max = u64::MAX.to_string();
+        assert!(!matches_req("3Aug2024", "~3.5"));
+        assert!(!matches_req("3Aug2024", &format!("~3.{max}")));
+        assert!(!matches_req("2Aug2023", &format!("~3.{max}")));
+        assert!(matches_req(&format!("3.{max}.1"), &format!("~3.{max}")));
+        assert!(!matches_req("4rc1", &format!("~3.{max}")));
+        assert!(!matches_req("1Aug2023", "~=1.5.0"));
+        assert!(!matches_req("1Aug2023", &format!("~=1.{max}.0")));
+        assert!(matches_req(&format!("1.{max}.1"), &format!("~=1.{max}.0")));
+        assert!(!matches_req("3Aug2024", "==3.5.*"));
+        assert!(!matches_req("3Aug2024", &format!("==3.{max}.*")));
+        assert!(matches_req(&format!("3.{max}.1"), &format!("==3.{max}.*")));
+        assert!(!matches_req("3Aug2024", &format!("==3.{max}.{max}.*")));
+        assert!(matches_req(
+            &format!("3.{max}.{max}.1"),
+            &format!("==3.{max}.{max}.*")
+        ));
+        assert!(!matches_req("3Aug2024", &format!("~=3.{max}.{max}.0")));
+        assert!(matches_req(
+            &format!("3.{max}.{max}.1"),
+            &format!("~=3.{max}.{max}.0")
+        ));
+        assert!(!matches_req("2Aug2023", &format!("^0.0.{max}")));
+        assert!(matches_req(&format!("0.0.{max}.1"), &format!("^0.0.{max}")));
+        assert!(matches_req(&format!("0.{max}.1"), &format!("^0.{max}")));
+        assert!(!matches_req("1.0.0", &format!("^0.{max}")));
+        assert!(matches_req(&format!("{max}.1"), &format!("^{max}")));
+    }
+
+    #[test]
+    fn an_open_series_walks_past_every_saturated_earlier_component() {
+        let max = u64::MAX.to_string();
+        let wide = "99999999999999999999";
+        let floor = format!("3.{max}.{max}.{max}");
+        assert!(!matches_req("3Aug2024", &format!("=={floor}.*")));
+        assert!(matches_req(&format!("{floor}.1"), &format!("=={floor}.*")));
+        assert!(!matches_req("4.0", &format!("=={floor}.*")));
+        assert!(matches_req(&format!("{floor}.9"), &format!("~{floor}")));
+        assert!(!matches_req("3Aug2024", &format!("~{floor}")));
+        assert!(!matches_req(
+            "3Aug2024",
+            &format!("==3.{wide}.{wide}.{wide}.*")
+        ));
+        assert!(matches_req(
+            &format!("3.{wide}.{wide}.{wide}.1"),
+            &format!("==3.{wide}.{wide}.{wide}.*")
+        ));
+        let compat = format!("3.{max}.{max}.{max}.0");
+        assert!(!matches_req("3Aug2024", &format!("~={compat}")));
+        assert!(matches_req(
+            &format!("3.{max}.{max}.{max}.1"),
+            &format!("~={compat}")
+        ));
+        let gapped = format!("3.{max}.{max}.4.{max}");
+        assert!(!matches_req("3Aug2024", &format!("=={gapped}.*")));
+        assert!(matches_req(
+            &format!("{gapped}.2"),
+            &format!("=={gapped}.*")
+        ));
+        assert!(!matches_req(
+            &format!("3.{max}.{max}.5"),
+            &format!("=={gapped}.*")
+        ));
+        assert!(!matches_req(
+            &format!("3.{max}.{max}.4.1"),
+            &format!("=={gapped}.*")
+        ));
+        assert!(matches_req(
+            &format!("0.{max}.{max}.1"),
+            &format!("^0.{max}.{max}")
+        ));
+        assert!(!matches_req("2Aug2023", &format!("^0.{max}.{max}")));
+        assert!(matches_req(
+            &format!("{max}.{max}.1"),
+            &format!("=={max}.{max}.*")
+        ));
+        assert!(matches_req(&format!("{max}.1"), &format!("^{max}")));
     }
 }

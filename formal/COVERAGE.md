@@ -35,8 +35,8 @@ java -cp tla2tools.jar tlc2.TLC -noGenerateSpecTE \
 `tests/formal_checks.rs` runs both checkers when `EB_STACK_FORMAL=1`.
 `FORMAL_CHECKER_JAR` names `tla2tools.jar`.
 The `formal` job of `.github/workflows/ci_test.yml` runs that test.
-`pixi run -e dev formal` runs the same test.
-That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks -- --nocapture`.
+`pixi run -e dev formal` runs the Lean 4, Temporal Logic of Actions and Comparator checks.
+That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks --test comparator -- --nocapture`.
 Install `elan` so that `lean` is on `PATH`.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that pin from `formal/`.
@@ -186,7 +186,8 @@ The model checker reports a violation of `SymlinkFileInside`.
 The counterexample descends a symbolic link to a file inside the roots.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that file when the working directory is `formal/`.
-`tests/formal_checks.rs` is the one formal entry point for the schedule, solver, dependency-walk, file-list, directory-flush, lock-reopen and retry checks.
+`tests/formal_checks.rs` runs the schedule, solver, dependency-walk, file-list, directory-flush, lock-reopen, retry and fuzz-input checks.
+`tests/comparator.rs` runs the Comparator checks of the fuzz-input theorems.
 
 ## Directory flush and campaign lock
 
@@ -195,7 +196,7 @@ The counterexample descends a symbolic link to a file inside the roots.
 A FIFO at that name is refused.
 A regular file at that name is refused.
 `open_lock_file` in `src/campaign.rs`, `open_lock` in `src/inode_budget.rs` and `open_lock` in `src/schedule_run.rs` classify an existing lock with `O_PATH` on Linux.
-A lock that is not a regular file is refused before the access-mode open.
+Only a regular file is taken as a lock, and that check happens before the access-mode open.
 `formal/DirFlush.tla` covers the order of those opens.
 `formal/DirFlush.cfg` generates 9 states, finds 6 distinct states and reaches depth 2.
 `formal/DirFlush-broken-dir.cfg` violates `DirectoryIsFlushed`.
@@ -212,7 +213,7 @@ A lock that is not a regular file is refused before the access-mode open.
 An existing path is classified with `O_PATH` before the access-mode open.
 The access-mode open uses `O_EMPTYPATH` on that descriptor.
 `/proc/self/fd` is the fallback when `O_EMPTYPATH` is refused.
-A second lookup of the path is not an inode reopen.
+The inode reopen stays on the open descriptor.
 An absent lock is created with `O_CREAT` and `O_EXCL` at the requested mode.
 `open_record_lock` classifies a FIFO before the access-mode open.
 `formal/LockReopen.tla` covers that order.
@@ -333,3 +334,45 @@ The call is recorded as returned, and task 1 is left failed with retry count 0.
 `cd formal && lean ScheduleRetry.lean` must succeed.
 `elan` reads `formal/lean-toolchain`, which pins `leanprover/lean4:v4.34.1`, and the first Lean run needs the network.
 `FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal` runs `java` on the Temporal Logic of Actions model.
+
+## Fuzz inputs
+
+`formal/FuzzInputs.lean` covers `stays_inside`, `Scratch::resolve`, `Scratch::write`, `fuzz_limit` and `inputs` in `src/fuzz_harness.rs`.
+The file also covers `percent_decode` and `recorded_file` in `src/osv.rs`, `without_extras` and `marker_names_extra` in `src/pypi.rs`, `tokenize`, `numeric_components`, `series_ceiling` and `below_next_series` in `src/version.rs`, `llvm_family_version_rest` in `src/easystack.rs`, `remote_patch_filename` and `canonical_spack_version_constraint` in `src/manifest.rs`, and `guess_patch_level` in `src/patch_apply.rs`.
+`formal/ComparatorChallenges/` states the same theorems as Comparator challenges.
+`formal/FuzzInputs.tla` covers the same behaviour.
+Each file in `formal/broken/` for these theorems changes the model and keeps the theorem.
+Each `formal/FuzzInputs-broken-*.cfg` breaks one invariant of `formal/FuzzInputs.tla`.
+The model checker on `formal/FuzzInputs.cfg` generated 294912 states and found 221184 distinct states.
+The depth of that search is 3.
+Each of the 18 broken configs violates its invariant.
+`cd formal && lake build FuzzInputs` must succeed.
+
+## Open series
+
+`formal/FuzzInputs.lean` states `open_series_stays_below_earlier_successor` for `below_next_series` in `src/version.rs`.
+`formal/broken/open_series_stays_below_earlier_successor.lean` rejects that theorem.
+`formal/OpenSeries.tla` covers the same bound.
+The model checker on `formal/OpenSeries.cfg` generated 36 states and found 24 distinct states.
+`formal/OpenSeries-broken-type.cfg` violates `TypeOK`.
+`formal/OpenSeries-broken-earlier.cfg` violates `OpenSeriesBelowEarlier`.
+`formal/OpenSeries-broken-inside.cfg` violates `OpenSeriesKeepsInside`.
+
+## Patch strip level
+
+`formal/FuzzInputs.lean` states `dot_component_is_one_strip_level` for `guess_patch_level` in `src/patch_apply.rs`.
+A `.` component is one strip level.
+A leading `.` is level 0 when the rest names the file, and otherwise shifts the strip level of the rest by one.
+A `..` component gives no level.
+`formal/broken/dot_component_is_one_strip_level.lean` skips every path with a `.` component and rejects that theorem.
+`formal/PatchStrip.tla` covers the same strip level.
+`TypeOK`, `DotResolvesHere`, `DotCountsAsStrip` and `ClimbRefused` are the invariants.
+`DotCountsAsStrip` gives level 0 when a leading `.` names the file, and otherwise one plus the least strip level of the rest.
+`DotResolvesHere` gives level 0 when a decided path has no `..` component and names the file.
+The model checker on `formal/PatchStrip.cfg` generated 162 states and found 108 distinct states from 54 initial states.
+The depth of that search is 2.
+`formal/PatchStrip-broken-type.cfg` violates `TypeOK`.
+`formal/PatchStrip-broken-dot.cfg` violates `DotCountsAsStrip`.
+`formal/PatchStrip-broken-resolve.cfg` violates `DotResolvesHere`.
+`formal/PatchStrip-broken-climb.cfg` violates `ClimbRefused`.
+`a_dot_component_counts_as_one_strip_level` in `src/patch_apply.rs` replays the cases of that theorem.

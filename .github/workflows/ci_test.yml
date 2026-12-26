@@ -81,6 +81,11 @@ jobs:
         env:
           EB_STACK_FORMAL: "1"
         run: cargo test --locked --test formal_checks -- --nocapture
+      - name: Comparator fallback checks
+        env:
+          EB_STACK_FORMAL: "1"
+          EB_STACK_COMPARATOR_MODE: fallback
+        run: cargo test --locked --test comparator -- --nocapture
 
   ledger:
     name: ledger proofs and writer exclusion
@@ -267,6 +272,7 @@ jobs:
             --test fetch_prs_script \
             --test fix_cost \
             --test from_commit \
+            --test fuzz_harness \
             --test generation_lint \
             --test stack_gap \
             --test stack_provided \

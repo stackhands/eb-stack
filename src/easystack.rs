@@ -253,11 +253,16 @@ pub fn llvm_family_version(label: &str, family: &str) -> Option<String> {
 
 /// `Some` when `label` is `family` or `family-<version>` with a digit version.
 /// The returned string is the version, empty when `label` is the bare name.
+/// The cut after the family name is a character boundary, because a slice
+/// inside a character panics.
 fn llvm_family_version_rest<'a>(label: &'a str, family: &str) -> Option<&'a str> {
     if label.eq_ignore_ascii_case(family) {
         return Some("");
     }
-    if label.len() <= family.len() || !label[..family.len()].eq_ignore_ascii_case(family) {
+    if label.len() <= family.len() || !label.is_char_boundary(family.len()) {
+        return None;
+    }
+    if !label[..family.len()].eq_ignore_ascii_case(family) {
         return None;
     }
     let rest = label[family.len()..].strip_prefix('-')?;
@@ -778,5 +783,19 @@ FFTW-3.3.10-gompi-2026.1.eb --include-systems=x86_64
             "953321cef7def8a07ac690c9c528ce859f3e9702"
         );
         assert!(!opts["QuantumESPRESSO-7.5-foss-2026.1.eb"].contains_key("include-systems"));
+    }
+
+    #[test]
+    fn a_label_that_splits_a_character_is_not_a_family() {
+        let label = "ééé";
+        assert!(llvm_family_name(label).is_none());
+        for family in LLVM_FAMILY {
+            assert!(llvm_family_version(label, family).is_none());
+        }
+        assert_eq!(llvm_family_name("lfoss-2026.1"), Some("lfoss"));
+        assert_eq!(
+            llvm_family_version("lfoss-2026.1", "lfoss").as_deref(),
+            Some("2026.1")
+        );
     }
 }
