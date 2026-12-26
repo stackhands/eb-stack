@@ -10,7 +10,10 @@
 
 {% block linktags %}
   {{ super() }}
-{% if pagename in ("search", "genindex", "py-modindex") %}
+{% if pagename == "rust-items" %}
+  {% set meta = dict(meta, description="Look up structs, traits, functions and modules by name in the eb-stack Rust API.") %}
+{% endif %}
+{% if pagename in ("search", "genindex", "py-modindex", "rust-items") %}
   {% include "components/meta-opengraph.html" %}
 {% endif %}
 <meta name="twitter:image" content="{{ (meta.cover or meta.image)|e }}">
