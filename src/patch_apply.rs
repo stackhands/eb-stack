@@ -224,11 +224,26 @@ pub(crate) fn patched_files(patch: &str) -> Vec<(String, bool)> {
 
 /// EasyBuild's `guess_patch_level`: the first patched file that exists in
 /// `root` once its leading components are stripped decides the level.
+/// An absolute path, a NUL byte and `..` are not probed. A `.` component
+/// counts as one level, as it does for EasyBuild and for `patch -p`.
 pub(crate) fn guess_patch_level(files: &[(String, bool)], root: &Path) -> Option<u32> {
+    let Ok(base) = root.canonicalize() else {
+        return None;
+    };
     for (file, _) in files {
+        if file.starts_with('/') || file.contains(['\\', '\0']) {
+            continue;
+        }
         let parts: Vec<&str> = file.split('/').filter(|part| !part.is_empty()).collect();
+        if parts.contains(&"..") {
+            continue;
+        }
         for level in 0..parts.len() {
-            if root.join(parts[level..].join("/")).is_file() {
+            let probe = base.join(parts[level..].join("/"));
+            let inside = probe
+                .canonicalize()
+                .is_ok_and(|real| real.starts_with(&base) && real.is_file());
+            if inside {
                 return Some(level as u32);
             }
         }
@@ -1967,6 +1982,69 @@ fn remove_spans(body: &str, spans: &[(usize, usize)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_level_probe_stays_inside_the_root() {
+        let outer = tempfile::tempdir().expect("outer");
+        let root = outer.path().join("root");
+        std::fs::create_dir(&root).expect("root");
+        std::fs::write(outer.path().join("outside"), "x").expect("outside");
+        let climb = vec![("../outside".to_string(), false)];
+        assert_eq!(guess_patch_level(&climb, &root), None);
+        let absolute = vec![(outer.path().join("outside").display().to_string(), false)];
+        assert_eq!(guess_patch_level(&absolute, &root), None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outer.path().join("outside"), root.join("link"))
+                .expect("link");
+            let linked = vec![("a/link".to_string(), false)];
+            assert_eq!(guess_patch_level(&linked, &root), None);
+        }
+        std::fs::write(root.join("inside"), "x").expect("inside");
+        let kept = vec![("a/inside".to_string(), false)];
+        assert_eq!(guess_patch_level(&kept, &root), Some(1));
+    }
+
+    #[test]
+    fn a_dot_component_counts_as_one_strip_level() {
+        if Command::new("patch").arg("--version").output().is_err() {
+            panic!("GNU patch is required by this test");
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("pkg-2.0");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.txt"), "one\ntwo\nthree\n").unwrap();
+        let here = vec![("./src/a.txt".to_string(), false)];
+        assert_eq!(guess_patch_level(&here, &root), Some(0));
+        let climb = vec![("./pkg/../src/a.txt".to_string(), false)];
+        assert_eq!(guess_patch_level(&climb, &root), None);
+        let patch = temp.path().join("dot.patch");
+        std::fs::write(
+            &patch,
+            "--- ./pkg.orig/src/a.txt\n+++ ./pkg/src/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n",
+        )
+        .unwrap();
+        assert_eq!(
+            judge(&plain_entry(None), &patch, &root),
+            SourceVerdict::Applies(2)
+        );
+        std::fs::write(root.join("top.txt"), "x").unwrap();
+        let cases: [(&str, Option<u32>); 9] = [
+            ("./src/a.txt", Some(0)),
+            ("src/a.txt", Some(0)),
+            ("./pkg/src/a.txt", Some(2)),
+            ("pkg/./src/a.txt", Some(1)),
+            ("././src/a.txt", Some(0)),
+            ("./pkg/./src/a.txt", Some(2)),
+            ("./pkg/../src/a.txt", None),
+            ("./pkg/../top.txt", None),
+            ("./other/a.txt", None),
+        ];
+        for (file, level) in cases {
+            let files = vec![(file.to_string(), false)];
+            assert_eq!(guess_patch_level(&files, &root), level, "{file}");
+        }
+    }
 
     #[test]
     fn entries_read_levels_opts_and_copies() {

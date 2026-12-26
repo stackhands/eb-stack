@@ -1,0 +1,5 @@
+--- ./pkg.orig/src/a.txt
++++ ./pkg/src/a.txt
+@@ -1 +1 @@
+-old
++new

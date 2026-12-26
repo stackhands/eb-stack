@@ -1,0 +1,7 @@
+name = 'App'
+version = '1.0'
+toolchain = SYSTEM
+patches = [
+    ('App-1.0_fix.patch', 1),
+    {'App-1.0_opts.patch': {'opts': '-l --fuzz=2'}},
+]

@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.FuzzStep",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "fuzz_limit_is_bounded",
+    "corpus_then_empty_replayed"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

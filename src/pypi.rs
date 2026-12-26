@@ -341,14 +341,11 @@ pub(crate) fn parse_pep508(spec: &str) -> Pep508 {
         Some((req, marker)) => (req.trim(), Some(marker.trim().to_string())),
         None => (original.as_str(), None),
     };
-    if marker
-        .as_deref()
-        .is_some_and(|marker| marker.to_ascii_lowercase().contains("extra"))
-    {
+    if marker.as_deref().is_some_and(marker_names_extra) {
         return Pep508::SkipExtra { spec: original };
     }
-    let req = req.split_once('[').map(|(name, _)| name).unwrap_or(req);
-    let (name, pin) = split_name_and_pin(req);
+    let req = without_extras(req);
+    let (name, pin) = split_name_and_pin(&req);
     if name.is_empty() {
         return Pep508::Invalid {
             spec: original,
@@ -360,6 +357,49 @@ pub(crate) fn parse_pep508(spec: &str) -> Pep508 {
         pin,
         marker,
         original,
+    }
+}
+
+/// Whether a PEP 508 marker reads the `extra` variable.
+///
+/// Quoted values and longer identifiers that contain `extra` do not count.
+fn marker_names_extra(marker: &str) -> bool {
+    let mut quote: Option<char> = None;
+    let mut word = String::new();
+    for c in marker.chars().chain(std::iter::once(' ')) {
+        if let Some(open) = quote {
+            if c == open {
+                quote = None;
+            }
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            quote = Some(c);
+        }
+        if c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-' {
+            word.push(c);
+            continue;
+        }
+        if word.eq_ignore_ascii_case("extra") {
+            return true;
+        }
+        word.clear();
+    }
+    false
+}
+
+/// `req` with its `[extras]` list removed and the version specifier after it kept.
+fn without_extras(req: &str) -> std::borrow::Cow<'_, str> {
+    let Some(open) = req.find('[') else {
+        return std::borrow::Cow::Borrowed(req);
+    };
+    match req[open..].find(']') {
+        Some(close) => std::borrow::Cow::Owned(format!(
+            "{} {}",
+            req[..open].trim_end(),
+            req[open + close + 1..].trim_start()
+        )),
+        None => std::borrow::Cow::Borrowed(&req[..open]),
     }
 }
 
@@ -460,6 +500,37 @@ fn parse_requirements_txt(text: &str) -> Result<ForeignRecipe, ForeignError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pep508_keeps_the_pin_after_an_extras_list() {
+        match parse_pep508("requests[security, socks]>=2.0") {
+            Pep508::Requirement { name, pin, .. } => {
+                assert_eq!(name, "requests");
+                assert_eq!(pin.as_deref(), Some(">=2.0"));
+            }
+            _ => panic!("the extras list dropped the pin"),
+        }
+    }
+
+    #[test]
+    fn pep508_skips_only_a_marker_that_reads_extra() {
+        assert!(matches!(
+            parse_pep508("lxml ; extra == 'lxml'"),
+            Pep508::SkipExtra { .. }
+        ));
+        assert!(matches!(
+            parse_pep508("lxml ; os_name == 'extraneous'"),
+            Pep508::Requirement { .. }
+        ));
+        assert!(matches!(
+            parse_pep508("lxml ; platform_release == \"extra\""),
+            Pep508::Requirement { .. }
+        ));
+        assert!(matches!(
+            parse_pep508("lxml ; extras_hint == '1'"),
+            Pep508::Requirement { .. }
+        ));
+    }
 
     #[test]
     fn warehouse_json_reads_requires_dist() {

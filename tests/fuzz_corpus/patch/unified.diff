@@ -1,0 +1,5 @@
+--- a/src/x.c
++++ b/src/x.c
+@@ -1 +1 @@
+-old
++new

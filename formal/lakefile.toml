@@ -1,0 +1,10 @@
+name = "eb_stack_formal"
+version = "0.1.0"
+defaultTargets = ["FuzzInputs", "ComparatorChallenges"]
+
+[[lean_lib]]
+name = "FuzzInputs"
+
+[[lean_lib]]
+name = "ComparatorChallenges"
+globs = ["ComparatorChallenges.+"]

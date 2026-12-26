@@ -1,0 +1,23 @@
+{
+  "challenge_module": "ComparatorChallenges.Codecs",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "percent_escape_is_hex",
+    "pep508_keeps_pin_after_extras",
+    "pep508_extra_is_marker_name",
+    "long_digits_stay_numeric",
+    "remote_patch_name_is_segment",
+    "spack_double_equals_is_exact",
+    "wide_components_saturate",
+    "series_ceiling_open_at_u64_max",
+    "open_series_stays_below_earlier_successor",
+    "family_split_needs_boundary"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

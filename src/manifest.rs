@@ -294,6 +294,9 @@ fn is_remote_patch(location: &str) -> bool {
         .any(|prefix| location.starts_with(prefix))
 }
 
+/// The final path segment of a remote patch, when that segment names one file.
+///
+/// An empty segment, `.` and `..` are refused.
 fn remote_patch_filename(location: &str) -> Option<String> {
     let path = location
         .split(['?', '#'])
@@ -301,7 +304,11 @@ fn remote_patch_filename(location: &str) -> Option<String> {
         .unwrap_or(location)
         .trim_end_matches('/');
     let filename = path.rsplit('/').next()?;
-    (!filename.is_empty()).then(|| filename.to_string())
+    let segment = !filename.is_empty()
+        && filename != "."
+        && filename != ".."
+        && !filename.contains(['\\', '\0']);
+    segment.then(|| filename.to_string())
 }
 
 fn canonical_version_constraint(format: ForeignFormat, pin: Option<&str>) -> Option<String> {
@@ -340,12 +347,19 @@ fn rewrite_conda_eq_pin(pin: &str) -> String {
         .join(",")
 }
 
+/// A Spack version field in the shared constraint language.
+///
+/// A leading `==` is consumed before the exact prefix is written, so
+/// `==1.2.3` stays `==1.2.3`.
 fn canonical_spack_version_constraint(version: &str) -> Option<String> {
     let version = version.trim();
     if version.is_empty() {
         return None;
     }
-    if let Some(exact) = version.strip_prefix('=') {
+    if let Some(exact) = version
+        .strip_prefix("==")
+        .or_else(|| version.strip_prefix('='))
+    {
         return Some(format!("=={exact}"));
     }
     if matches!(version.chars().next(), Some('<' | '>' | '!' | '~')) {
@@ -430,5 +444,36 @@ fn foreign_virtual_capability(name: &str) -> Option<String> {
         Some(name.to_string())
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_patch_names_one_file_segment() {
+        assert_eq!(
+            remote_patch_filename("https://example.invalid/p/fix.patch?raw=1").as_deref(),
+            Some("fix.patch")
+        );
+        assert_eq!(remote_patch_filename("https://example.invalid/p/.."), None);
+        assert_eq!(remote_patch_filename("https://example.invalid/p/./"), None);
+        assert_eq!(
+            remote_patch_filename("https://example.invalid/p/..\\up"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_spack_double_equals_pin_stays_exact() {
+        assert_eq!(
+            canonical_spack_version_constraint("==1.2.3").as_deref(),
+            Some("==1.2.3")
+        );
+        assert_eq!(
+            canonical_spack_version_constraint("=1.2.3").as_deref(),
+            Some("==1.2.3")
+        );
     }
 }

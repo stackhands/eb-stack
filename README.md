@@ -509,8 +509,8 @@ cargo test --locked --all-targets
 
 The suite covers foreign syntax adapters, conditions, CycloneDX generation, profile materialization, stack-policy fallback, hierarchy-aware Resolvo locks, variant emission, known bump reproduction, target routing, persisted campaigns, binary verification, finding ownership, CLI, and MCP.
 
-`pixi run -e dev formal` runs the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.
-That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks -- --nocapture`.
+`pixi run -e dev formal` runs the Lean 4, Temporal Logic of Actions and Comparator checks.
+That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks --test comparator -- --nocapture`.
 Install `elan` so that `lean` is on `PATH`.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that pin from `formal/`.
