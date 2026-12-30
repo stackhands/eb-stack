@@ -112,6 +112,72 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn is_digest(text: &str) -> bool {
+    text.len() == 64 && rfc9162::from_hex(text).is_some() && text == text.to_ascii_lowercase()
+}
+
+/// A staged rollback names a completed exchange and reverses its module
+/// hashes. The publisher checks the link to that exact ledger entry.
+fn check_rollback(value: &Value) -> Result<()> {
+    fn only(object: &Value, keys: &[&str]) -> bool {
+        object
+            .as_object()
+            .is_some_and(|v| v.len() == keys.len() && keys.iter().all(|k| v.contains_key(*k)))
+    }
+    let build = &value["build"];
+    let run = build["run_id"]
+        .as_str()
+        .context("missing rollback run id")?;
+    check_scope(run)?;
+    let rel = build["module_file"]
+        .as_str()
+        .context("missing rollback module file")?;
+    let file = &value["modulefile"];
+    let path = file["path"]
+        .as_str()
+        .context("missing rollback module path")?;
+    let module = value["module"].as_str().context("missing module")?;
+    ensure!(
+        build["tool"] == "eb-staged-rebuild"
+            && matches!(value["stage"].as_str(), Some("started" | "finished"))
+            && value["corrects"].as_str().is_some_and(is_digest)
+            && value["reason"] == format!("run {run} was rolled back")
+            && only(
+                value,
+                &[
+                    "action",
+                    "actor",
+                    "build",
+                    "corrects",
+                    "location",
+                    "module",
+                    "modulefile",
+                    "reason",
+                    "stack",
+                    "stage",
+                    "target",
+                    "ts"
+                ]
+            )
+            && only(build, &["event_id", "tool", "module_file", "run_id"])
+            && only(file, &["path", "previous_sha256", "sha256"]),
+        "expected a staged rollback of a completed record"
+    );
+    ensure!(
+        rel.split('/').all(|p| !matches!(p, "" | "." | ".."))
+            && Path::new(path).is_absolute()
+            && !path.split('/').any(|p| matches!(p, "." | ".."))
+            && Path::new(path).ends_with(rel)
+            && Path::new(rel.strip_suffix(".lua").unwrap_or(rel)).ends_with(module)
+            && file["previous_sha256"].as_str().is_some_and(is_digest)
+            && file
+                .get("sha256")
+                .is_some_and(|hash| hash.is_null() || hash.as_str().is_some_and(is_digest)),
+        "invalid rollback module identity"
+    );
+    Ok(())
+}
+
 fn receipt(path: &Path, tree: &str) -> Result<Vec<u8>> {
     let raw = read(path, MAX_INPUT)?;
     let value: Value = serde_json::from_slice(&raw)?;
@@ -124,21 +190,16 @@ fn receipt(path: &Path, tree: &str) -> Result<Vec<u8>> {
             .all(|key| !record.contains_key(*key)),
         "expected a receipt before ledger indexing"
     );
-    ensure!(
-        matches!(
-            record["action"].as_str(),
-            Some("install" | "rebuild-inplace" | "rebuild-bump")
-        ),
-        "receipt must describe a build"
-    );
+    match record["action"].as_str() {
+        Some("install" | "rebuild-inplace" | "rebuild-bump") => (),
+        Some("correction") => check_rollback(&value)?,
+        _ => bail!("receipt must describe a build or its staged rollback"),
+    }
     let id = value
         .pointer("/build/event_id")
         .and_then(Value::as_str)
         .context("missing build.event_id")?;
-    ensure!(
-        rfc9162::from_hex(id).is_some() && id == id.to_ascii_lowercase(),
-        "invalid build.event_id"
-    );
+    ensure!(is_digest(id), "invalid build.event_id");
     ensure!(
         raw == (ledger::canonical(&value)? + "\n").as_bytes(),
         "expected one canonical receipt and a final line feed"

@@ -12867,6 +12867,12 @@ the build event identifier as 64 lowercase hexadecimal digits. Review the build
 result before signing. Keep the exact receipt alongside its detached signature
 when the ledger assigns an index and a record identifier.
 
+For a staged rollback, sign the start and finish separately. Each
+correction names the completed record in `corrects` and reverses its
+module hashes. The receipt signer checks the form of that request.
+The publisher must match it to the signed exchange and check the files
+at the live path. A general correction cannot serve as a build receipt.
+
 ```bash
 eb-stack ledger sign-evidence --origin example.org --tree 2026.06 \
   --receipt receipt.json --key builder.pem --public-key builder.pub \

@@ -107,6 +107,58 @@ fn cmd(root: &Path, role: &str, sign: bool) -> Command {
 }
 
 #[test]
+fn receipt_accepts_only_staged_rollback_corrections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    pair(root, "evidence", "ML-DSA-65");
+    let rollback = json!({
+        "action":"correction", "actor":"builder", "ts":"2026-06-01T11:00:00Z",
+        "stack":"release1", "target":"cpu", "module":"Example/1", "location":"/opt/site/Example/1",
+        "reason":"run backup was rolled back", "stage":"started", "corrects":"cd".repeat(32),
+        "build":{"tool":"eb-staged-rebuild", "run_id":"backup",
+                 "module_file":"all/Example/1.lua", "event_id":"ab".repeat(32)},
+        "modulefile":{"path":"/opt/site/modules/all/Example/1.lua",
+                      "previous_sha256":"de".repeat(32),"sha256":"ef".repeat(32)}
+    });
+    let write = |record: &serde_json::Value| {
+        fs::write(
+            root.join("receipt"),
+            ledger::canonical(record).unwrap() + "\n",
+        )
+        .unwrap();
+    };
+    for (field, replacement) in [
+        ("/action", "finding"),
+        ("/corrects", "short"),
+        ("/stage", "aborted"),
+        ("/reason", "administrative edit"),
+        ("/build/tool", "external"),
+        ("/build/run_id", "elsewhere"),
+        ("/build/module_file", "../Example/1.lua"),
+        ("/modulefile/previous_sha256", "bad"),
+        ("/modulefile/sha256", "bad"),
+        ("/modulefile/path", "/opt/site/modules/all/Example/2.lua"),
+    ] {
+        let mut wrong = rollback.clone();
+        *wrong.pointer_mut(field).unwrap() = json!(replacement);
+        write(&wrong);
+        run(cmd(root, "receipt", true), false);
+        assert!(!root.join("envelope.json").exists());
+    }
+    write(&rollback);
+    run(cmd(root, "receipt", true), true);
+    run(cmd(root, "receipt", false), true);
+    let mut finish = rollback;
+    finish["stage"] = json!("finished");
+    finish["build"]["event_id"] = json!("12".repeat(32));
+    write(&finish);
+    run(cmd(root, "receipt", false), false);
+    fs::rename(root.join("envelope.json"), root.join("start.json")).unwrap();
+    run(cmd(root, "receipt", true), true);
+    run(cmd(root, "receipt", false), true);
+}
+
+#[test]
 fn receipt_accepts_a_private_pipe_and_rejects_regular_stdin() {
     use std::process::Stdio;
 
