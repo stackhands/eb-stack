@@ -112,6 +112,8 @@ The model checker reports a violation of `KnownNoStat`.
 `formal/DepWalk-broken-bound.cfg` sets `AdmitPast` true.
 The model checker reports a violation of `VisitBound`.
 The counterexample reaches `visited` = 4 with `MaxEntries` = 3.
+`formal/ComparatorChallenges/DepWalkModel.lean` contains the definitions of `formal/DepWalk.lean`, and `formal/ComparatorChallenges/DepWalk.lean` states the same 11 theorems with separate proofs as a Comparator challenge.
+`cd formal && lake build DepWalk` must succeed.
 `formal/FileList.lean` covers `action_of` and `lstat_called` in `src/easyconfig_tree.rs`.
 `action_of` descends a directory.
 An unknown listing uses the `lstat` type.
@@ -184,10 +186,12 @@ The counterexample descends a symbolic link directory outside the roots.
 `formal/FileList-broken-linkfile.cfg` sets `DescendSymlinkFile` true.
 The model checker reports a violation of `SymlinkFileInside`.
 The counterexample descends a symbolic link to a file inside the roots.
+`formal/ComparatorChallenges/FileListModel.lean` contains the definitions of `formal/FileList.lean`, and `formal/ComparatorChallenges/FileList.lean` states the same 9 theorems with separate proofs as a Comparator challenge.
+`cd formal && lake build FileList` must succeed.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that file when the working directory is `formal/`.
 `tests/formal_checks.rs` runs the schedule, solver, dependency-walk, file-list, directory-flush, lock-reopen, retry, fuzz-input and progress checks.
-`tests/comparator.rs` runs the Comparator checks of the fuzz-input, retry, lock-reopen and progress theorems.
+`tests/comparator.rs` runs the Comparator checks of the fuzz-input, retry, lock-reopen, progress, dependency-walk and file-list theorems.
 
 ## Directory flush and campaign lock
 

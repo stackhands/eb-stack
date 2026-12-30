@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const CONFIGS: [&str; 7] = [
+const CONFIGS: [&str; 9] = [
     "ComparatorChallenges/Scratch.json",
     "ComparatorChallenges/FuzzStep.json",
     "ComparatorChallenges/Codecs.json",
@@ -19,9 +19,18 @@ const CONFIGS: [&str; 7] = [
     "ComparatorChallenges/ScheduleRetry.json",
     "ComparatorChallenges/LockReopen.json",
     "ComparatorChallenges/StackProgress.json",
+    "ComparatorChallenges/DepWalk.json",
+    "ComparatorChallenges/FileList.json",
 ];
 
-const SOLUTIONS: [&str; 4] = ["FuzzInputs", "ScheduleRetry", "LockReopen", "StackProgress"];
+const SOLUTIONS: [&str; 6] = [
+    "FuzzInputs",
+    "ScheduleRetry",
+    "LockReopen",
+    "StackProgress",
+    "DepWalk",
+    "FileList",
+];
 
 const PERMITTED: [&str; 3] = ["propext", "Quot.sound", "Classical.choice"];
 

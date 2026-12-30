@@ -693,7 +693,7 @@ fn lean_accepts_the_dependency_walk_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    assert_lean_model("DepWalk.lean", &DEPWALK_LEAN_BROKEN);
+    assert_lake_model("DepWalk", &DEPWALK_LEAN_BROKEN);
 }
 
 #[test]
@@ -783,7 +783,7 @@ fn lean_accepts_the_file_list_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    assert_lean_model("FileList.lean", &FILELIST_LEAN_BROKEN);
+    assert_lake_model("FileList", &FILELIST_LEAN_BROKEN);
 }
 
 #[test]

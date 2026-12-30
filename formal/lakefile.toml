@@ -1,6 +1,6 @@
 name = "eb_stack_formal"
 version = "0.1.0"
-defaultTargets = ["FuzzInputs", "ScheduleRetry", "LockReopen", "StackProgress", "ComparatorChallenges"]
+defaultTargets = ["FuzzInputs", "ScheduleRetry", "LockReopen", "StackProgress", "DepWalk", "FileList", "ComparatorChallenges"]
 
 [[lean_lib]]
 name = "FuzzInputs"
@@ -13,6 +13,12 @@ name = "LockReopen"
 
 [[lean_lib]]
 name = "StackProgress"
+
+[[lean_lib]]
+name = "DepWalk"
+
+[[lean_lib]]
+name = "FileList"
 
 [[lean_lib]]
 name = "ComparatorChallenges"
