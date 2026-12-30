@@ -1,0 +1,10 @@
+[version]
+files = [
+  "README.md",
+  "CONTRIBUTING.md",
+  "docs/orgmode/changelog.org",
+  "docs/orgmode/explanation/sbom-blast-radius.org",
+  "docs/orgmode/get-started.org",
+  "docs/orgmode/index.org",
+  "docs/orgmode/install.org",
+]

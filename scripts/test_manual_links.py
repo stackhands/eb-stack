@@ -1,7 +1,7 @@
-"""Behavioural checks of the public document manifest in llms_leakguard.py.
+"""Behavioural checks of the public document manifest in manual_links.py.
 
-Run with `python3 -m unittest scripts.test_llms_leakguard` from the repository
-root; tests/llms_txt.rs runs it in CI.
+Run with `python3 -m unittest scripts.test_manual_links` from the repository
+root; tests/manual_index.rs runs it in CI.
 """
 
 import sys
@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import llms_leakguard as guard  # noqa: E402
+import manual_links as guard  # noqa: E402
 
 REPO = "https://github.com/stackhands/eb-stack"
 

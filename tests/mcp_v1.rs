@@ -309,6 +309,8 @@ fn mcp_catalog_matches_the_version_one_workflows() {
         "eb_ledger_tiles",
         "eb_ledger_find",
         "eb_ledger_show",
+        "eb_ledger_sign_evidence",
+        "eb_ledger_verify_evidence",
         "eb_ledger_verify",
         "eb_ledger_prove",
         "eb_ledger_backfill",
@@ -321,7 +323,7 @@ fn mcp_catalog_matches_the_version_one_workflows() {
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 75, "unexpected MCP tools: {names:?}");
+    assert_eq!(names.len(), 77, "unexpected MCP tools: {names:?}");
 
     let inspect = response["result"]["tools"]
         .as_array()
@@ -3165,6 +3167,8 @@ fn mcp_schemas_cover_cli_flags() {
         ("eb_ledger_tiles", "ledger tiles"),
         ("eb_ledger_find", "ledger find"),
         ("eb_ledger_show", "ledger show"),
+        ("eb_ledger_sign_evidence", "ledger sign-evidence"),
+        ("eb_ledger_verify_evidence", "ledger verify-evidence"),
         ("eb_ledger_verify", "ledger verify"),
         ("eb_ledger_prove", "ledger prove"),
         ("eb_ledger_backfill", "ledger backfill"),
@@ -4604,6 +4608,8 @@ fn every_cli_subcommand_has_an_mcp_tool() {
         ("eb_ledger_tiles", &["ledger", "tiles"]),
         ("eb_ledger_find", &["ledger", "find"]),
         ("eb_ledger_show", &["ledger", "show"]),
+        ("eb_ledger_sign_evidence", &["ledger", "sign-evidence"]),
+        ("eb_ledger_verify_evidence", &["ledger", "verify-evidence"]),
         ("eb_ledger_verify", &["ledger", "verify"]),
         ("eb_ledger_prove", &["ledger", "prove"]),
         ("eb_ledger_backfill", &["ledger", "backfill"]),

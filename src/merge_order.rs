@@ -21,11 +21,9 @@
 
 use crate::jenkins::package_name;
 use crate::pr_overlap::{OverlapIndex, PrInput, PrRecord};
-use petgraph::algo::tarjan_scc;
-use petgraph::graph::DiGraph;
-use petgraph::visit::EdgeRef;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use wavesched::merge_order::{plan_merge_order_with, MergeUnit, TieBreak};
 
 /// Schema of [`MergeOrder`].
 pub const MERGE_ORDER_SCHEMA_VERSION: u32 = 1;
@@ -99,150 +97,65 @@ pub fn plan(records: &[PrRecord], index: &OverlapIndex, merged: &[u64]) -> Merge
     let mut merged_ids: Vec<u64> = merged.to_vec();
     merged_ids.sort_unstable();
     merged_ids.dedup();
-    let merged_set: BTreeSet<u64> = merged_ids.iter().copied().collect();
-    let mut installed: BTreeSet<String> = BTreeSet::new();
-    for record in records.iter().filter(|r| merged_set.contains(&r.pr)) {
-        installed.extend(record.to_build.iter().cloned());
-    }
-    let active: Vec<&PrRecord> = records
+    let (done, active): (Vec<&PrRecord>, Vec<&PrRecord>) = records
         .iter()
-        .filter(|r| !merged_set.contains(&r.pr))
-        .collect();
-    let asked: BTreeMap<u64, BTreeSet<String>> = active
-        .iter()
-        .map(|record| {
-            let set = record
-                .entries
-                .iter()
-                .filter_map(|e| entry_module(&e.easyconfig))
-                .collect();
-            (record.pr, set)
+        .partition(|record| merged_ids.binary_search(&record.pr).is_ok());
+    // Ascending by number, because the planner breaks ties in the order of
+    // its input. The last record of a number counts.
+    let active: BTreeMap<u64, &PrRecord> = active.into_iter().map(|r| (r.pr, r)).collect();
+    let units: Vec<MergeUnit> = active
+        .values()
+        .copied()
+        .chain(done)
+        .map(|record| MergeUnit {
+            id: record.pr.to_string(),
+            asked: asked_modules(record),
+            builds: record.to_build.iter().cloned().collect(),
         })
         .collect();
-    let builds: BTreeMap<u64, BTreeSet<String>> = active
+    let edges: Vec<(String, String)> = index
+        .rows
         .iter()
-        .map(|record| (record.pr, record.to_build.iter().cloned().collect()))
+        .filter(|row| row.kind == "depends-on")
+        .filter_map(|row| Some((row.from?.to_string(), row.to?.to_string())))
         .collect();
-    let mut graph = DiGraph::<u64, ()>::new();
-    let mut node = BTreeMap::new();
-    for pr in asked.keys() {
-        node.insert(*pr, graph.add_node(*pr));
-    }
-    for (&from, from_asked) in &asked {
-        for (&to, to_builds) in &builds {
-            let reaches = from != to
-                && from_asked
-                    .iter()
-                    .any(|m| to_builds.contains(m) && !asked[&to].contains(m));
-            if reaches {
-                graph.add_edge(node[&from], node[&to], ());
-            }
-        }
-    }
-    for row in index.rows.iter().filter(|row| row.kind == "depends-on") {
-        let (Some(from), Some(to)) = (row.from, row.to) else {
-            continue;
-        };
-        if from == to {
-            continue;
-        }
-        let (Some(&from_node), Some(&to_node)) = (node.get(&from), node.get(&to)) else {
-            continue;
-        };
-        let present = graph.edges(from_node).any(|edge| edge.target() == to_node);
-        if !present {
-            graph.add_edge(from_node, to_node, ());
-        }
-    }
-    let mut cycles = Vec::new();
-    let mut which = BTreeMap::new();
-    for component in tarjan_scc(&graph) {
-        if component.len() < 2 {
-            continue;
-        }
-        let mut prs: Vec<u64> = component.into_iter().map(|n| graph[n]).collect();
-        prs.sort_unstable();
-        let id = cycles.len();
-        for pr in &prs {
-            which.insert(*pr, id);
-        }
-        cycles.push(prs);
-    }
-    cycles.sort();
-    let mut open: BTreeMap<u64, BTreeSet<u64>> = graph
-        .node_weights()
-        .map(|pr| (*pr, BTreeSet::new()))
+    let merged_names: Vec<String> = merged_ids.iter().map(u64::to_string).collect();
+    let planned = plan_merge_order_with(&units, &edges, &merged_names, TieBreak::InputOrder);
+
+    // The planner only returns names it was given.
+    let number: BTreeMap<String, u64> = active.keys().map(|pr| (pr.to_string(), *pr)).collect();
+    let numbers =
+        |ids: &[String]| -> Vec<u64> { ids.iter().filter_map(|id| number.get(id).copied()).collect() };
+    let steps = planned
+        .steps
+        .into_iter()
+        .filter_map(|step| {
+            Some(MergeStep {
+                position: step.position,
+                pr: number.get(&step.unit).copied()?,
+                after: numbers(&step.after),
+                builds: step.builds,
+                saves: step
+                    .saves
+                    .into_iter()
+                    .filter_map(|saved| {
+                        Some(Saved {
+                            pr: number.get(&saved.unit).copied()?,
+                            modules: saved.resources,
+                        })
+                    })
+                    .collect(),
+                reason: step.reason,
+            })
+        })
         .collect();
-    for edge in graph.edge_references() {
-        let (from, to) = (graph[edge.source()], graph[edge.target()]);
-        let inside = which
-            .get(&from)
-            .is_some_and(|id| which.get(&to) == Some(id));
-        if !inside {
-            open.entry(to).or_default().insert(from);
-        }
-    }
-    let original = open.clone();
-    let mut remaining: BTreeSet<u64> = open.keys().copied().collect();
-    let mut steps = Vec::new();
-    while !remaining.is_empty() {
-        let mut ready: Vec<u64> = remaining
-            .iter()
-            .copied()
-            .filter(|pr| open[pr].is_empty())
-            .collect();
-        if ready.is_empty() {
-            ready.extend(remaining.iter().copied());
-        }
-        let Some(pick) = ready
-            .into_iter()
-            .min_by_key(|pr| (builds[pr].difference(&installed).count(), *pr))
-        else {
-            break;
-        };
-        let residual: Vec<String> = builds[&pick].difference(&installed).cloned().collect();
-        let built: BTreeSet<&str> = residual.iter().map(String::as_str).collect();
-        let mut saves = Vec::new();
-        for pr in &remaining {
-            if *pr == pick {
-                continue;
-            }
-            let modules: Vec<String> = builds[pr]
-                .difference(&installed)
-                .filter(|module| built.contains(module.as_str()))
-                .cloned()
-                .collect();
-            if !modules.is_empty() {
-                saves.push(Saved { pr: *pr, modules });
-            }
-        }
-        let n = residual.len();
-        let reason = if which.contains_key(&pick) {
-            format!("smallest residual build set ({n}) inside a cycle")
-        } else {
-            format!("smallest residual build set ({n})")
-        };
-        remaining.remove(&pick);
-        for preds in open.values_mut() {
-            preds.remove(&pick);
-        }
-        installed.extend(residual.iter().cloned());
-        steps.push(MergeStep {
-            position: steps.len() + 1,
-            pr: pick,
-            after: original[&pick].iter().copied().collect(),
-            builds: residual,
-            saves,
-            reason,
-        });
-    }
     MergeOrder {
         schema_version: MERGE_ORDER_SCHEMA_VERSION,
         generated_at: index.generated_at.clone(),
         installed_source: index.installed_source.clone(),
         merged: merged_ids,
         steps,
-        cycles,
+        cycles: planned.cycles.iter().map(|ids| numbers(ids)).collect(),
         conflicts: Vec::new(),
         arches: Vec::new(),
     }

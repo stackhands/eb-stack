@@ -75,12 +75,32 @@ jobs:
           jar="$RUNNER_TEMP/tla2tools.jar"
           curl --fail --location --silent --show-error --output "$jar" \
             https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-          echo "9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1  $jar" | sha256sum --check -
+          echo "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8  $jar" | sha256sum --check -
           echo "FORMAL_CHECKER_JAR=$jar" >> "$GITHUB_ENV"
       - name: Formal checks
         env:
           EB_STACK_FORMAL: "1"
         run: cargo test --locked --test formal_checks -- --nocapture
+      - name: Comparator fallback checks
+        env:
+          EB_STACK_FORMAL: "1"
+          EB_STACK_COMPARATOR_MODE: fallback
+        run: cargo test --locked --test comparator -- --nocapture
+
+  ledger-evidence:
+    name: Sign receipts and verify complete ledger heads
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Confirm the provider and run the signature tests
+        run: |
+          openssl version
+          openssl list -signature-algorithms | grep -i ML-DSA-65
+          cargo test --locked --test ledger_evidence
 
   ledger:
     name: ledger proofs and writer exclusion
@@ -267,11 +287,13 @@ jobs:
             --test fetch_prs_script \
             --test fix_cost \
             --test from_commit \
+            --test fuzz_harness \
             --test generation_lint \
             --test stack_gap \
             --test stack_provided \
             --test stack_shadow \
             --test stack_shard \
+            --test stack_shard_parity \
             --test inode_footprints_snapshot \
             --test planning_capacity \
             --test planning_storage \
@@ -289,7 +311,7 @@ jobs:
             --test toolchain_hierarchy_parity \
             --test jenkins_build_list \
             --test lint_fixtures \
-            --test llms_txt \
+            --test manual_index \
             --test mcp_registry \
             --test mcp_stdio \
             --test observed_bindings_cli \
@@ -298,6 +320,7 @@ jobs:
             --test optimisation_criteria \
             --test parity_audit_script \
             --test pr_merge_order \
+            --test pr_merge_order_parity \
             --test pr_overlap \
             --test pr_overlap_arch \
             --test pr_overlap_easyconfigs \

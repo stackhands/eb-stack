@@ -92,7 +92,7 @@ absolute path there.
 
 * Tools
 
-The catalog has 75 tools. ~tools/list~ returns one tool for each CLI
+The catalog has 77 tools. ~tools/list~ returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. ~mcp~ publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The ~text~ field
@@ -150,6 +150,8 @@ name in the schema ~tools/list~ returns. The
 | ~ledger tiles~ | ~eb_ledger_tiles~ |
 | ~ledger find~ | ~eb_ledger_find~ |
 | ~ledger show~ | ~eb_ledger_show~ |
+| ~ledger sign-evidence~ | ~eb_ledger_sign_evidence~ |
+| ~ledger verify-evidence~ | ~eb_ledger_verify_evidence~ |
 | ~ledger verify~ | ~eb_ledger_verify~ |
 | ~ledger prove~ | ~eb_ledger_prove~ |
 | ~ledger backfill~ | ~eb_ledger_backfill~ |
@@ -165,6 +167,19 @@ name in the schema ~tools/list~ returns. The
 | ~component-reach~ | ~eb_component_reach~ |
 | ~where~ | ~eb_where~ |
 | ~stack inventory~ | ~eb_stack_inventory~ |
+
+On Unix, give ~eb_ledger_verify_evidence~ the expected ~origin~, ~tree~,
+~public_key~ and ~signature~. Supply either ~receipt~ or all three of
+~head~, ~log~ and ~ledger_key~. The result includes the verified ~binding~
+and the CLI output in ~text~. Both evidence tools use ~/usr/bin/openssl~.
+The optional ~openssl~ argument must name that exact path.
+
+Use ~eb_ledger_sign_evidence~ only for rehearsals. It takes the same inputs
+and requires ~key~. The server refuses to sign unless the operator sets
+~EB_STACK_MCP_ALLOW_EVIDENCE_SIGNING=1~ before starting it. Create an
+owner-only disposable key named ~evidence.test.key~ directly under the
+workspace root. Keep service credentials outside the workspace and every
+read root. Run the CLI in the isolated signing job for production.
 
 These tools edit files or run EasyBuild. They are not CLI commands.
 
@@ -329,6 +344,8 @@ element.
 | ~eb_ledger_tiles~ | - | ~log~, ~tiles~ |
 | ~eb_ledger_find~ | ~public_key~ | ~log~, ~tiles~ |
 | ~eb_ledger_show~ | - | ~log~ |
+| ~eb_ledger_sign_evidence~ | ~receipt~, ~head~, ~log~, ~ledger_key~, ~public_key~, ~key~ (workspace only) | ~signature~ |
+| ~eb_ledger_verify_evidence~ | ~receipt~, ~head~, ~log~, ~ledger_key~, ~public_key~, ~signature~ | - |
 | ~eb_ledger_verify~ | ~public_key~, ~head~, ~from~, ~to~ | ~log~, ~tiles~ |
 | ~eb_ledger_prove~ | ~head~, ~public_key~ | ~log~, ~out~ |
 | ~eb_ledger_backfill~ | ~key~, ~public_key~, ~manifest~ | ~log~, ~head~ |
@@ -338,6 +355,11 @@ element.
 | ~eb_ledger_ingest_bot~ | ~tarball~, ~meta~, ~expect_head~, ~key~ | ~log~, ~tiles~, ~head_out~ |
 | ~eb_ledger_ingest_closure~ | ~export~, ~expect_head~, ~key~, ~public_key~ | ~log~, ~tiles~, ~head_out~, ~proof_out~ |
 | ~eb_ledger_move~ | ~expect_head~, ~key~ | ~log~, ~tiles~, ~head_out~ |
+
+Set the optional ~origin~ string on ~eb_ledger_backfill~ and
+~eb_ledger_anchor~ to the checkpoint name you pass to ~eb_ledger_verify~.
+The default comes from the first record's stack and year. Both tools
+refuse to replace a checkpoint under a different name or signer.
 
 Every ledger tool takes ~log~ and ~tiles~ as written paths, because the
 tile store and the writer lock sit beside the log. A value of the form

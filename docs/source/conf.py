@@ -244,19 +244,19 @@ def _tracked_source_context(app, pagename, templatename, context, doctree):
     context["meta"] = meta
     if not meta.get("description"):
         meta["description"] = _page_description(doctree)
-    markdown = os.path.join(_repo, "docs", "llm", pagename + ".md")
+    markdown = os.path.join(_repo, "docs", "markdown", pagename + ".md")
     if os.path.isfile(markdown):
-        context["llm_markdown_url"] = (
+        context["markdown_url"] = (
             "https://eb-stack.rgoswami.me/" + pagename + ".html.md"
         )
     else:
-        context["llm_markdown_url"] = ""
+        context["markdown_url"] = ""
 
 
 def _generate_markdown_pages(app):
-    """Write docs/llm from the Org manual. Those pages are not stored in git."""
+    """Write docs/markdown from the Org manual. Those pages are not stored in git."""
     del app
-    script = os.path.join(_repo, "scripts", "gen-llms-txt.py")
+    script = os.path.join(_repo, "scripts", "manual_text.py")
     subprocess.check_call([sys.executable, script, "--pages-only"], cwd=_repo)
 
 
@@ -267,7 +267,7 @@ def _publish_markdown_pages(app, exception):
     out = app.outdir
     for name in ("llms.txt", "llms-full.txt"):
         shutil.copyfile(os.path.join(_repo, name), os.path.join(out, name))
-    markdown_pages = os.path.join(_repo, "docs", "llm")
+    markdown_pages = os.path.join(_repo, "docs", "markdown")
     for dirpath, _dirnames, filenames in os.walk(markdown_pages):
         for filename in filenames:
             if not filename.endswith(".md"):

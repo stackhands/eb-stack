@@ -49,6 +49,7 @@ mod git_cmd;
 pub use crate::ecosystem::parse_package_index;
 mod foreign;
 pub mod from_commit;
+pub mod fuzz_harness;
 pub mod hierarchy;
 mod index_bump;
 pub mod inode_budget;
@@ -56,6 +57,8 @@ pub mod input_hash;
 mod install_prefix;
 pub mod jenkins;
 pub mod ledger;
+#[cfg(unix)]
+pub mod ledger_evidence;
 #[cfg(unix)]
 pub mod ledger_maintenance;
 pub mod ledger_provider;

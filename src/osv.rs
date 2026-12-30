@@ -186,7 +186,13 @@ pub fn resolve_vulnerability_with(
 /// `queries.json` records the date and each request URL. The named files are
 /// the bodies returned for those URLs, so a later run does not ask the network.
 pub fn load_recorded_osv(dir: &Path) -> Result<MapClient, String> {
-    let manifest_path = dir.join("queries.json");
+    let manifest_path = recorded_file(dir, "queries.json").ok_or_else(|| {
+        format!(
+            "{} is outside {}",
+            dir.join("queries.json").display(),
+            dir.display()
+        )
+    })?;
     let text = std::fs::read_to_string(&manifest_path)
         .map_err(|error| format!("read {}: {error}", manifest_path.display()))?;
     let manifest: serde_json::Value = serde_json::from_str(&text)
@@ -205,7 +211,13 @@ pub fn load_recorded_osv(dir: &Path) -> Result<MapClient, String> {
             .get("file")
             .and_then(|value| value.as_str())
             .ok_or_else(|| format!("{} query has no file", manifest_path.display()))?;
-        let path = dir.join(file);
+        let path = recorded_file(dir, file).ok_or_else(|| {
+            format!(
+                "{} names {file:?}, which is outside {}",
+                manifest_path.display(),
+                dir.display()
+            )
+        })?;
         let body =
             std::fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
         pages.insert(url.to_string(), body);
@@ -668,6 +680,9 @@ fn ecosystem_of_purl(kind: &str) -> String {
     }
 }
 
+/// Percent-decode `raw`.
+///
+/// `%` is an escape only when the next two bytes are hexadecimal digits.
 fn percent_decode(raw: &str) -> Result<String, String> {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -677,10 +692,10 @@ fn percent_decode(raw: &str) -> Result<String, String> {
             if i + 2 >= bytes.len() {
                 return Err(format!("bad percent escape in {raw}"));
             }
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
-                .map_err(|_| format!("bad percent escape in {raw}"))?;
-            let value =
-                u8::from_str_radix(hex, 16).map_err(|_| format!("bad percent escape in {raw}"))?;
+            let (Some(high), Some(low)) = (hex_digit(bytes[i + 1]), hex_digit(bytes[i + 2])) else {
+                return Err(format!("bad percent escape in {raw}"));
+            };
+            let value = high * 16 + low;
             out.push(value);
             i += 3;
         } else {
@@ -689,6 +704,60 @@ fn percent_decode(raw: &str) -> Result<String, String> {
         }
     }
     String::from_utf8(out).map_err(|_| format!("purl is not utf-8: {raw}"))
+}
+
+/// The value of one ASCII hexadecimal digit, and `None` for every other byte.
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// `dir/file` when `file` names a path inside `dir`.
+///
+/// A NUL byte, an absolute path, a `..` that leaves `dir`, and a symbolic
+/// link on the way that resolves outside `dir` are refused.
+fn recorded_file(dir: &Path, file: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    if file.is_empty() || file.contains('\0') {
+        return None;
+    }
+    let relative = Path::new(file);
+    if relative.is_absolute() || file.starts_with('/') || file.starts_with('\\') {
+        return None;
+    }
+    let root = dir.canonicalize().ok()?;
+    let mut depth = 0usize;
+    let mut current = root.clone();
+    for component in relative.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if depth == 0 {
+                    return None;
+                }
+                current.pop();
+                depth -= 1;
+            }
+            Component::Normal(name) => {
+                current.push(name);
+                match current.symlink_metadata() {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        let target = current.canonicalize().ok()?;
+                        let inside = target.strip_prefix(&root).ok()?;
+                        depth = inside.components().count();
+                        current = target;
+                    }
+                    _ => depth += 1,
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    current.starts_with(&root).then_some(current)
 }
 
 #[cfg(test)]
@@ -1023,5 +1092,42 @@ exts_list = [('urllib3', '2.7.0', {})]\n\
         assert_eq!(normalize_bound(prerelease), "0");
         assert_eq!(normalize_bound("1.2.3"), "1.2.3");
         assert_eq!(normalize_bound(" 1.2.3 "), "1.2.3");
+    }
+
+    #[test]
+    fn a_percent_escape_takes_only_hexadecimal_digits() {
+        assert_eq!(percent_decode("a%2Fb%2f").as_deref(), Ok("a/b/"));
+        assert!(percent_decode("a%+1").is_err());
+        assert!(percent_decode("a%-1").is_err());
+        assert!(parse_purl("pkg:pypi/name@%+1").is_err());
+    }
+
+    #[test]
+    fn recorded_osv_files_stay_inside_their_directory() {
+        let outer = tempfile::tempdir().expect("outer");
+        let dir = outer.path().join("osv");
+        std::fs::create_dir(&dir).expect("dir");
+        std::fs::write(outer.path().join("secret.json"), "{}").expect("secret");
+        std::fs::write(dir.join("inside.json"), "{}").expect("inside");
+        let queries = |file: &str| {
+            serde_json::json!({"queries": [{"url": "https://api.osv.dev/v1/vulns/X", "file": file}]})
+                .to_string()
+        };
+        std::fs::write(dir.join("queries.json"), queries("inside.json")).expect("queries");
+        assert!(load_recorded_osv(&dir).is_ok());
+        let absolute = outer.path().join("secret.json").display().to_string();
+        for file in ["../secret.json", absolute.as_str(), "inside.json\u{0}"] {
+            std::fs::write(dir.join("queries.json"), queries(file)).expect("queries");
+            let error = load_recorded_osv(&dir).expect_err(file);
+            assert!(error.contains("outside"), "{file:?}: {error}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outer.path().join("secret.json"), dir.join("link.json"))
+                .expect("link");
+            std::fs::write(dir.join("queries.json"), queries("link.json")).expect("queries");
+            let error = load_recorded_osv(&dir).expect_err("link");
+            assert!(error.contains("outside"), "{error}");
+        }
     }
 }

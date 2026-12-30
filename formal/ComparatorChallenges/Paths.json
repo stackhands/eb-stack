@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.Paths",
+  "solution_module": "FuzzInputs",
+  "theorem_names": [
+    "recorded_osv_stays_inside",
+    "patch_level_probe_stays_inside",
+    "dot_component_is_one_strip_level"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

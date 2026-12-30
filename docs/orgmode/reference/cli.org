@@ -80,6 +80,8 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~campaign finding resolve~ | Resolve a claimed finding with an action, evidence, and the paths it changed |
 | ~ledger append~ | Append one event record to a per-stack ledger as a canonical JSON line and to its tile log, and sign the new head |
 | ~ledger head~ | Sign a ledger's current head and the tile log's checkpoint, for a published anchor |
+| ~ledger sign-evidence~ | Sign a canonical build receipt or countersign an authenticated head with ML-DSA-65 |
+| ~ledger verify-evidence~ | Check a detached signature against the bytes, role, origin, tree and public key |
 | ~ledger tiles~ | Write the tile log beside a ledger, or bring it up to date |
 | ~ledger find~ | Find records by ~field=value~ keys through the tile log's sidecars, each proven in the checkpoint |
 | ~ledger show~ | List ledger records newest first, for one module or software name, or say what provided a module at a time |
@@ -1051,7 +1053,8 @@ sets are disjoint. Groups are packed into at most ~--shards~ shards,
 heaviest first onto the lightest shard. A module weighs its ~--weights~
 value (~Name/VersionFull~ or the easyconfig filename, a tab, then seconds;
 a fraction rounds up), or ~--default-weight~ (1) when the file does not
-list it. ~--filter-deps~, or ~EASYBUILD_FILTER_DEPS~ when the flag is
+list it. A weight or a sum of weights stops at the largest 64-bit value.
+~--filter-deps~, or ~EASYBUILD_FILTER_DEPS~ when the flag is
 absent, drops dependencies the way EasyBuild does.
 
 A line with ~--from-commit=SHA~ or ~--from-pr=N~ is resolved the way
@@ -2065,7 +2068,7 @@ which ~eb-stack where~ reads.
 | ~--generated-at RFC3339~ | Overrides the UTC timestamp |
 | ~--producer NAME~ | Producer string; ~eb-stack/VERSION~ when absent |
 | ~--json~ | Print a JSON summary |
-| ~--no-zig~ | Use the built-in Rust emitter even when the ~eb-where~ companion binary is on ~PATH~ or named by ~EB_WHERE_BIN~ |
+| ~--no-zig~ | Use the built-in Rust emitter even when a trusted ~eb-where~ companion binary sits beside ~eb-stack~ or is named by ~EB_WHERE_BIN~; a run with ~--key~ always uses it |
 
 * ~pr-overlap~
 
@@ -2519,7 +2522,7 @@ needs no job on the partition that owns the tree.
 | ~--targets~ | List the known targets with their shard and module counts |
 | ~--json~ | Machine-readable output |
 | ~--tsv~ | Tab-separated rows, in query mode only |
-| ~--no-zig~ | Use the built-in Rust engine even when the ~eb-where~ companion binary is on ~PATH~ or named by ~EB_WHERE_BIN~ |
+| ~--no-zig~ | Use the built-in Rust engine even when a trusted ~eb-where~ companion binary sits beside ~eb-stack~ or is named by ~EB_WHERE_BIN~; ~--verify~ always uses it |
 
 Every inventory file carries the public key of its signer. With a trusted
 key, a file must be signed by that key. Without one, an unsigned file is
@@ -2599,6 +2602,54 @@ state, claim ladder, class/disposition table, and repair protocol.
 
 * Ledger commands
 
+On Unix, use OpenSSL 3.5 or newer for detached ML-DSA-65 signatures.
+The verifier takes its site, release and public key from trusted configuration.
+Keep each private key in the signing job, away from build commands, the log
+and the source cache. A key file must have a single link and owner-only access.
+A signing service can pipe a PEM key directly to ~--key -~. Standard input
+must be a private pipe owned by the user who runs the command. The provider
+reads it directly. The command rejects a terminal or a redirected regular file.
+Check both exit statuses before publishing the detached signature.
+Use a separate public key for each role. Use ~--openssl~ to name an absolute
+executable path when the provider is installed elsewhere.
+
+The receipt is one canonical JSON object followed by a line feed. It carries
+the build event identifier as 64 lowercase hexadecimal digits. Review the build
+result before signing. Keep the exact receipt alongside its detached signature
+when the ledger assigns an index and a record identifier.
+
+For a staged rollback, sign the start and finish separately. Each
+correction names the completed record in ~corrects~ and reverses its
+module hashes. The receipt signer checks the form of that request.
+The publisher must match it to the signed exchange and check the files
+at the live path. A general correction cannot serve as a build receipt.
+
+#+begin_src bash
+eb-stack ledger sign-evidence --origin example.org --tree 2026.06 \
+  --receipt receipt.json --key builder.pem --public-key builder.pub \
+  --signature receipt.sig.json
+eb-stack ledger verify-evidence --origin example.org --tree 2026.06 \
+  --receipt receipt.json --public-key builder.pub --signature receipt.sig.json
+#+end_src
+
+The checkpoint command first verifies the Ed25519 signature, the entire log
+and its tree. Keep the log at the same revision as the head being checked.
+A previous trusted checkpoint still supplies the continuity check with
+~ledger verify --from~. Signing refuses to replace an existing envelope.
+
+#+begin_src bash
+eb-stack ledger sign-evidence --origin example.org --tree 2026.06 \
+  --head head.json --log ledger/2026.06.jsonl --ledger-key publisher.pub \
+  --key checkpoint.pem --public-key checkpoint.pub --signature head.sig.json
+eb-stack ledger verify-evidence --origin example.org --tree 2026.06 \
+  --head head.json --log ledger/2026.06.jsonl --ledger-key publisher.pub \
+  --public-key checkpoint.pub --signature head.sig.json
+#+end_src
+
+Before a writer creates a version 3 pack, upgrade every program that reads
+or writes that pack to rfc9162 0.16.0 or newer. Existing version 1 and 2 packs
+remain readable. Detached signatures do not change log entries or their proofs.
+
 #+begin_src bash
 eb-stack ledger append RECORD.json \
   --log ledger/2026.06.jsonl \
@@ -2637,11 +2688,11 @@ eb-stack ledger prove \
 
 eb-stack ledger backfill \
   --log /ABS/ledger.jsonl --key /ABS/KEY.pem --head /ABS/HEAD.json \
-  --public-key /ABS/KEY.pub --manifest /ABS/manifest.json --manifest-sha256 HEX
+  --public-key /ABS/KEY.pub --manifest /ABS/manifest.json --manifest-sha256 HEX [--origin ORIGIN]
 
 eb-stack ledger anchor \
   --log /ABS/ledger.jsonl --key /ABS/KEY.pem --public-key /ABS/KEY.pub \
-  --anchors /ABS/anchors
+  --anchors /ABS/anchors [--origin ORIGIN]
 
 eb-stack ledger verify-anchors \
   --log /ABS/ledger.jsonl --public-key /ABS/KEY.pub --anchors /ABS/anchors
@@ -2676,6 +2727,13 @@ eb-stack ledger move \
 #+end_src
 
 ~ledger backfill~, ~ledger anchor~, ~ledger verify-anchors~ and ~ledger project~ need a Unix system; on any other they exit with an error.
+
+Use the same ~--origin~ for ~ledger backfill~, ~ledger anchor~ and
+~ledger verify~. For example, pass ~--origin site/releases/2025~ on each
+command when that is the name registered for the log. Without the option,
+the first record supplies the stack and year. Both maintenance commands
+check the existing checkpoint before they write. A different origin or a
+different signer stops the command with status 2.
 
 A ledger is one append-only JSON Lines file per stack. Each line is one
 event on one installation, and every line of a file has the same ~stack~.
@@ -3149,6 +3207,7 @@ plus sandboxed recipe and easyblock tools:
 - ~eb_repro_summary~;
 - ~eb_ledger_append~, ~eb_ledger_head~, ~eb_ledger_tiles~,
   ~eb_ledger_find~, ~eb_ledger_show~, ~eb_ledger_verify~,
+  ~eb_ledger_sign_evidence~, ~eb_ledger_verify_evidence~,
   ~eb_ledger_prove~, ~eb_ledger_backfill~, ~eb_ledger_anchor~,
   ~eb_ledger_verify_anchors~, ~eb_ledger_project~, ~eb_ledger_ingest_bot~,
   ~eb_ledger_ingest_closure~, ~eb_ledger_move~.

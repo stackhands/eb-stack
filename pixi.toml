@@ -12,7 +12,11 @@ fmt-check = { cmd = "cargo fmt --all --check", description = "Rust formatting ch
 clippy = { cmd = "cargo clippy --locked --all-targets -- -D warnings", description = "Clippy with warnings as errors" }
 prek = { cmd = "prek run -a", description = "Run all prek hooks" }
 check = { cmd = "cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --lib", description = "fmt + clippy + lib tests" }
-formal = { cmd = "cargo test --locked --test formal_checks -- --nocapture", env = { EB_STACK_FORMAL = "1" }, description = "Lean 4 and Temporal Logic of Actions checks" }
+formal = { cmd = "cargo test --locked --test formal_checks --test comparator -- --nocapture", env = { EB_STACK_FORMAL = "1" }, description = "Lean 4, Temporal Logic of Actions and Comparator checks" }
+fuzz = { cmd = "sh fuzz/bounded.sh", description = "Bounded cargo-fuzz run of every target" }
+fuzz-replay = { cmd = "cargo test --locked --test fuzz_harness", description = "Deterministic fuzz replay in the test suite" }
+comparator = { cmd = "cargo test --locked --test comparator -- --nocapture", env = { EB_STACK_FORMAL = "1", EB_STACK_COMPARATOR_MODE = "comparator" }, description = "Comparator checks of the Lean 4 challenges" }
+comparator-fallback = { cmd = "cargo test --locked --test comparator -- --nocapture", env = { EB_STACK_FORMAL = "1", EB_STACK_COMPARATOR_MODE = "fallback" }, description = "Fallback checks of the Lean 4 challenges" }
 package = { cmd = "cargo package --locked", description = "Source package dry-run for crates.io" }
 
 [feature.docs.dependencies]

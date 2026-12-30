@@ -455,6 +455,8 @@ another one.
   `eb_rebuild_set`, `eb_easyblock_reach`;
 - `eb_repro_summary`;
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`, `eb_ledger_find`,
+  `eb_ledger_sign_evidence` (opt-in, disposable workspace key only),
+  `eb_ledger_verify_evidence`,
   `eb_ledger_show`, `eb_ledger_verify`, `eb_ledger_prove`, `eb_ledger_backfill`,
   `eb_ledger_anchor`, `eb_ledger_verify_anchors`, `eb_ledger_project`,
   `eb_ledger_ingest_bot`, `eb_ledger_ingest_closure`, `eb_ledger_move`.
@@ -509,8 +511,8 @@ cargo test --locked --all-targets
 
 The suite covers foreign syntax adapters, conditions, CycloneDX generation, profile materialization, stack-policy fallback, hierarchy-aware Resolvo locks, variant emission, known bump reproduction, target routing, persisted campaigns, binary verification, finding ownership, CLI, and MCP.
 
-`pixi run -e dev formal` runs the Lean 4 proofs and the Temporal Logic of Actions models in `formal/`.
-That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks -- --nocapture`.
+`pixi run -e dev formal` runs the Lean 4, Temporal Logic of Actions and Comparator checks.
+That task sets `EB_STACK_FORMAL=1` and runs `cargo test --locked --test formal_checks --test comparator -- --nocapture`.
 Install `elan` so that `lean` is on `PATH`.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that pin from `formal/`.

@@ -20,8 +20,7 @@ categories = [
     "config",
 ]
 # The crate carries the sources and the TOML tables they include; the test
-# corpus, fixtures, manual, skills and delivery bundles stay in the
-# repository.
+# fixtures, manual, skills and delivery bundles stay in the repository.
 exclude = [
     ".github/",
     ".pixi/",
@@ -29,6 +28,7 @@ exclude = [
     "deliveries/",
     "docs/",
     "formal/",
+    "fuzz/",
     "docs/build*/",
     "examples/",
     # Three fixture directories compile into the crate through include_str!
@@ -80,6 +80,8 @@ exclude = [
     "skills/",
     "target/",
     "tests/",
+    # src/fuzz_harness.rs embeds this corpus with include_bytes!.
+    "!tests/fuzz_corpus/",
 ]
 
 [[bin]]
@@ -118,9 +120,11 @@ ed25519-dalek = { version = "3", features = ["pkcs8", "pem"] }
 # RFC 9162 Merkle log for `ledger`, plus tiled/indexed storage.
 # A shared source gives both crates the same Merkle tree types.
 # Exact versions define registry dependencies, and the revision fixes development source.
-rfc9162 = "=0.12.0"
-rfc9162-tiles = "=0.12.0"
-rfc9162-log = "=0.12.0"
+rfc9162 = "=0.16.0"
+rfc9162-tiles = "=0.16.0"
+rfc9162-log = "=0.16.0"
+# Shard, wave and merge-order planning, shared with other schedulers.
+wavesched = "0.3"
 # Private directories for verifying copies of a ledger and staging anchors.
 tempfile = "3"
 

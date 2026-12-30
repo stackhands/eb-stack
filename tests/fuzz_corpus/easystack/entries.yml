@@ -1,0 +1,6 @@
+easyconfigs:
+- App-1.0-foss-2026.1.eb
+- Lib-2.0-GCCcore-15.2.0.eb:
+    options:
+      from-commit: 4bda830
+      debug: True

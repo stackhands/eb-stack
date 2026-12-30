@@ -143,6 +143,49 @@ const LOCKREOPEN_CHECKER_BROKEN: [(&str, &str); 5] = [
     ("LockReopen-broken-record.cfg", "RecordFollowsClassify"),
 ];
 
+const FUZZ_LEAN_BROKEN: [&str; 19] = [
+    "scratch_gate_stays_inside",
+    "scratch_gate_refuses_nul",
+    "scratch_gate_refuses_absolute",
+    "scratch_gate_refuses_leaving_link",
+    "fuzz_limit_is_bounded",
+    "corpus_then_empty_replayed",
+    "percent_escape_is_hex",
+    "recorded_osv_stays_inside",
+    "pep508_keeps_pin_after_extras",
+    "pep508_extra_is_marker_name",
+    "long_digits_stay_numeric",
+    "remote_patch_name_is_segment",
+    "spack_double_equals_is_exact",
+    "patch_level_probe_stays_inside",
+    "wide_components_saturate",
+    "series_ceiling_open_at_u64_max",
+    "open_series_stays_below_earlier_successor",
+    "family_split_needs_boundary",
+    "dot_component_is_one_strip_level",
+];
+
+const FUZZ_CHECKER_BROKEN: [(&str, &str); 18] = [
+    ("FuzzInputs-broken-type.cfg", "TypeOK"),
+    ("FuzzInputs-broken-inside.cfg", "GateStaysInside"),
+    ("FuzzInputs-broken-nul.cfg", "GateRefusesNul"),
+    ("FuzzInputs-broken-absolute.cfg", "GateRefusesAbsolute"),
+    ("FuzzInputs-broken-link.cfg", "GateRefusesLeavingLink"),
+    ("FuzzInputs-broken-limit.cfg", "LimitBounded"),
+    ("FuzzInputs-broken-corpus.cfg", "CorpusReplayed"),
+    ("FuzzInputs-broken-hex.cfg", "PercentEscapeHex"),
+    ("FuzzInputs-broken-osv.cfg", "RecordedOsvInside"),
+    ("FuzzInputs-broken-extras.cfg", "ExtrasKeepPin"),
+    ("FuzzInputs-broken-marker.cfg", "ExtraIsMarkerName"),
+    ("FuzzInputs-broken-digits.cfg", "LongDigitsNumeric"),
+    ("FuzzInputs-broken-remote.cfg", "RemotePatchSegment"),
+    ("FuzzInputs-broken-spack.cfg", "SpackDoubleEqualsExact"),
+    ("FuzzInputs-broken-probe.cfg", "PatchProbeInside"),
+    ("FuzzInputs-broken-components.cfg", "SeriesDigitsSaturate"),
+    ("FuzzInputs-broken-ceiling.cfg", "SeriesCeilingOpen"),
+    ("FuzzInputs-broken-family.cfg", "FamilySplitOnBoundary"),
+];
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -307,6 +350,7 @@ fn every_lean_theorem_has_a_broken_variant() {
         .chain(DIRFLUSH_LEAN_BROKEN.iter())
         .chain(LOCKREOPEN_LEAN_BROKEN.iter())
         .chain(RETRY_LEAN_BROKEN.iter())
+        .chain(FUZZ_LEAN_BROKEN.iter())
         .map(|name| name.to_string())
         .collect();
     expected.sort();
@@ -480,7 +524,7 @@ fn checker_rejects_each_broken_schedule_config() {
         let report = text(&output);
         assert!(!output.status.success(), "{config} was accepted:\n{report}");
         assert!(
-            report.contains(&format!("Invariant {invariant} is violated.")),
+            reports_invariant_violation(&report, invariant),
             "{config}:\n{report}"
         );
     }
@@ -533,13 +577,22 @@ fn assert_model(model: &str, config: &str, label: &str) {
     );
 }
 
+/// The Temporal Logic of Actions checker names a later-state violation and an
+/// initial-state violation differently.
+fn reports_invariant_violation(report: &str, invariant: &str) -> bool {
+    report.contains(&format!("Invariant {invariant} is violated."))
+        || report.contains(&format!(
+            "Invariant {invariant} is violated by the initial state"
+        ))
+}
+
 fn assert_broken_configs(model: &str, pairs: &[(&str, &str)]) {
     for (config, invariant) in pairs {
         let output = run_model(model, config, config);
         let report = text(&output);
         assert!(!output.status.success(), "{config} was accepted:\n{report}");
         assert!(
-            report.contains(&format!("Invariant {invariant} is violated.")),
+            reports_invariant_violation(&report, invariant),
             "{config}:\n{report}"
         );
     }
@@ -925,4 +978,141 @@ fn checker_rejects_each_broken_retry_config() {
         return;
     }
     assert_broken_configs("ScheduleRetry.tla", &RETRY_CHECKER_BROKEN);
+}
+
+#[test]
+fn every_fuzz_inputs_theorem_has_a_broken_variant() {
+    assert_broken_lean_variants("FuzzInputs.lean", &FUZZ_LEAN_BROKEN);
+}
+
+#[test]
+fn fuzz_inputs_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("FuzzInputs.tla"));
+    let good = read(&formal.join("FuzzInputs.cfg"));
+    for (_, invariant) in FUZZ_CHECKER_BROKEN {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+}
+
+/// Build `formal/FuzzInputs.lean` with Lake, which resolves its import of
+/// `ComparatorChallenges.Model`.
+fn lake_build_fuzz_inputs(formal: &Path) -> Output {
+    let lake = std::env::var("LAKE").unwrap_or_else(|_| "lake".to_string());
+    run(Command::new(lake)
+        .args(["build", "FuzzInputs"])
+        .current_dir(formal))
+}
+
+#[test]
+fn lean_accepts_the_fuzz_inputs_and_rejects_each_broken_variant() {
+    if !formal_requested() {
+        return;
+    }
+    let formal = repo().join("formal");
+    let good = lake_build_fuzz_inputs(&formal);
+    assert!(good.status.success(), "{}", text(&good));
+    for name in FUZZ_LEAN_BROKEN {
+        let file = format!("broken/{name}.lean");
+        let broken = run_lean(&formal, &file);
+        let output = text(&broken);
+        assert!(!broken.status.success(), "{file} was accepted:\n{output}");
+        assert!(
+            output.contains("is false"),
+            "{file} failed for another reason:\n{output}"
+        );
+    }
+}
+
+#[test]
+fn checker_accepts_the_fuzz_inputs_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("FuzzInputs.tla", "FuzzInputs.cfg", "fuzz-inputs-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_fuzz_inputs_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("FuzzInputs.tla", &FUZZ_CHECKER_BROKEN);
+}
+
+const OPEN_SERIES_CHECKER_BROKEN: [(&str, &str); 3] = [
+    ("OpenSeries-broken-type.cfg", "TypeOK"),
+    ("OpenSeries-broken-earlier.cfg", "OpenSeriesBelowEarlier"),
+    ("OpenSeries-broken-inside.cfg", "OpenSeriesKeepsInside"),
+];
+
+#[test]
+fn open_series_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("OpenSeries.tla"));
+    let good = read(&formal.join("OpenSeries.cfg"));
+    for (_, invariant) in OPEN_SERIES_CHECKER_BROKEN {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+}
+
+#[test]
+fn checker_accepts_the_open_series_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("OpenSeries.tla", "OpenSeries.cfg", "open-series-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_open_series_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("OpenSeries.tla", &OPEN_SERIES_CHECKER_BROKEN);
+}
+
+const PATCH_STRIP_CHECKER_BROKEN: [(&str, &str); 4] = [
+    ("PatchStrip-broken-type.cfg", "TypeOK"),
+    ("PatchStrip-broken-dot.cfg", "DotCountsAsStrip"),
+    ("PatchStrip-broken-resolve.cfg", "DotResolvesHere"),
+    ("PatchStrip-broken-climb.cfg", "ClimbRefused"),
+];
+
+#[test]
+fn patch_strip_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("PatchStrip.tla"));
+    let good = read(&formal.join("PatchStrip.cfg"));
+    for (_, invariant) in PATCH_STRIP_CHECKER_BROKEN {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+    }
+}
+
+#[test]
+fn checker_accepts_the_patch_strip_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("PatchStrip.tla", "PatchStrip.cfg", "patch-strip-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_patch_strip_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("PatchStrip.tla", &PATCH_STRIP_CHECKER_BROKEN);
 }
