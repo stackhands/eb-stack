@@ -1697,7 +1697,7 @@ fn tool_catalog() -> Vec<Value> {
             &[("log", "string"), ("record", "integer"), ("head", "string")],
             &[("public_key", "string"), ("out", "string")],
         ),
-        tool(
+        tool_with_optional(
             "eb_ledger_backfill",
             "Append one finding record per observation of an observed-history manifest pinned by its SHA-256, each at most once, and prove each is in the signed head. Every path is absolute. Same as `ledger backfill`.",
             &[
@@ -1708,8 +1708,9 @@ fn tool_catalog() -> Vec<Value> {
                 ("manifest", "string"),
                 ("manifest_sha256", "string"),
             ],
+            &[("origin","string")],
         ),
-        tool(
+        tool_with_optional(
             "eb_ledger_anchor",
             "Sign today's ledger head and publish it once as <anchors>/<YYYY-MM-DD>.head.json after proving it binds to the log and extends the latest anchor; an existing anchor is never replaced. Same as `ledger anchor`.",
             &[
@@ -1718,6 +1719,7 @@ fn tool_catalog() -> Vec<Value> {
                 ("public_key", "string"),
                 ("anchors", "string"),
             ],
+            &[("origin","string")],
         ),
         tool(
             "eb_ledger_verify_anchors",
@@ -5494,23 +5496,37 @@ fn ledger_prove_tool(arguments: &Value) -> Result<Value, String> {
 fn ledger_maintenance_tool(name: &str, arguments: &Value) -> Result<Value, String> {
     use crate::ledger_maintenance as maintenance;
     let path = |key: &str| required_path(arguments, key);
+    let origin = arguments
+        .get("origin")
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| "origin must be a string".to_string())
+        })
+        .transpose()?;
     let result = match name {
-        "eb_ledger_backfill" => maintenance::backfill(&maintenance::BackfillRequest {
-            log: path("log")?,
-            key: path("key")?,
-            head: path("head")?,
-            public_key: path("public_key")?,
-            manifest: path("manifest")?,
-            manifest_sha256: required_string(arguments, "manifest_sha256")?,
-            now: maintenance::now_seconds(),
-        }),
-        "eb_ledger_anchor" => maintenance::anchor(&maintenance::AnchorRequest {
-            log: path("log")?,
-            key: path("key")?,
-            public_key: path("public_key")?,
-            anchors: path("anchors")?,
-            now: maintenance::now_seconds(),
-        }),
+        "eb_ledger_backfill" => maintenance::backfill_with_origin(
+            &maintenance::BackfillRequest {
+                log: path("log")?,
+                key: path("key")?,
+                head: path("head")?,
+                public_key: path("public_key")?,
+                manifest: path("manifest")?,
+                manifest_sha256: required_string(arguments, "manifest_sha256")?,
+                now: maintenance::now_seconds(),
+            },
+            origin,
+        ),
+        "eb_ledger_anchor" => maintenance::anchor_with_origin(
+            &maintenance::AnchorRequest {
+                log: path("log")?,
+                key: path("key")?,
+                public_key: path("public_key")?,
+                anchors: path("anchors")?,
+                now: maintenance::now_seconds(),
+            },
+            origin,
+        ),
         "eb_ledger_verify_anchors" => {
             maintenance::verify_anchors(&path("log")?, &path("public_key")?, &path("anchors")?)
         }

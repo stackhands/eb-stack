@@ -2682,11 +2682,11 @@ eb-stack ledger prove \
 
 eb-stack ledger backfill \
   --log /ABS/ledger.jsonl --key /ABS/KEY.pem --head /ABS/HEAD.json \
-  --public-key /ABS/KEY.pub --manifest /ABS/manifest.json --manifest-sha256 HEX
+  --public-key /ABS/KEY.pub --manifest /ABS/manifest.json --manifest-sha256 HEX [--origin ORIGIN]
 
 eb-stack ledger anchor \
   --log /ABS/ledger.jsonl --key /ABS/KEY.pem --public-key /ABS/KEY.pub \
-  --anchors /ABS/anchors
+  --anchors /ABS/anchors [--origin ORIGIN]
 
 eb-stack ledger verify-anchors \
   --log /ABS/ledger.jsonl --public-key /ABS/KEY.pub --anchors /ABS/anchors
@@ -2721,6 +2721,13 @@ eb-stack ledger move \
 #+end_src
 
 ~ledger backfill~, ~ledger anchor~, ~ledger verify-anchors~ and ~ledger project~ need a Unix system; on any other they exit with an error.
+
+Use the same ~--origin~ for ~ledger backfill~, ~ledger anchor~ and
+~ledger verify~. For example, pass ~--origin site/releases/2025~ on each
+command when that is the name registered for the log. Without the option,
+the first record supplies the stack and year. Both maintenance commands
+check the existing checkpoint before they write. A different origin or a
+different signer stops the command with status 2.
 
 A ledger is one append-only JSON Lines file per stack. Each line is one
 event on one installation, and every line of a file has the same ~stack~.

@@ -444,6 +444,38 @@ fn read_index_checkpoint(
     Ok((store, published.size, published.root))
 }
 
+/// Authenticate existing checkpoints before maintenance signs a replacement.
+/// A log without checkpoints can register its origin on the first signature.
+pub(crate) fn registration(
+    log: &Path,
+    first: Option<&Entry>,
+    given: Option<&str>,
+    trusted: &VerifyingKey,
+) -> Result<Option<(u64, String)>> {
+    let dir = tiles_dir(log, None);
+    let mut tip = None;
+    for (path, index) in [(&dir, false), (&index_dir(&dir), true)] {
+        let file = path.join(CHECKPOINT);
+        match file.symlink_metadata() {
+            Ok(meta) if meta.is_file() => (),
+            Ok(_) => bail!("checkpoint {} is not a regular file", file.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(|| format!("inspect {}", file.display())),
+        }
+        let name = if first.is_none() && given.is_none() {
+            origin_from_log(log, None)?
+        } else {
+            origin(first, given)?
+        };
+        let name = if index { index_origin(&name) } else { name };
+        let signed = read_checkpoint(&open_store(path)?, path, &name, trusted)?;
+        if !index {
+            tip = Some((signed.size, rfc9162::hex(&signed.root)));
+        }
+    }
+    Ok(tip)
+}
+
 /// The checkpoint the store holds, once `trusted` has signed it and its
 /// origin is `origin`.
 fn read_checkpoint(

@@ -356,6 +356,11 @@ element.
 | ~eb_ledger_ingest_closure~ | ~export~, ~expect_head~, ~key~, ~public_key~ | ~log~, ~tiles~, ~head_out~, ~proof_out~ |
 | ~eb_ledger_move~ | ~expect_head~, ~key~ | ~log~, ~tiles~, ~head_out~ |
 
+Set the optional ~origin~ string on ~eb_ledger_backfill~ and
+~eb_ledger_anchor~ to the checkpoint name you pass to ~eb_ledger_verify~.
+The default comes from the first record's stack and year. Both tools
+refuse to replace a checkpoint under a different name or signer.
+
 Every ledger tool takes ~log~ and ~tiles~ as written paths, because the
 tile store and the writer lock sit beside the log. A value of the form
 ~KEY=PATH~ (~commit_tree~, ~pr_tree~, ~arch_installed~, ~path_map~, and

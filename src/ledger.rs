@@ -1491,6 +1491,17 @@ pub struct AppendValueRequest {
 
 /// Append one record `Value` to the log under an exclusive lock on the log file.
 pub fn append_value(request: &AppendValueRequest) -> Result<AppendReport> {
+    append_value_checked(request, None)
+}
+
+/// Maintenance verifies the published checkpoint with the actual signing
+/// key while the log lock still protects the entries it covers.
+pub(crate) type SigningCheck<'a> = dyn Fn(&[Entry], &VerifyingKey) -> Result<()> + 'a;
+
+fn append_value_checked(
+    request: &AppendValueRequest,
+    check: Option<&SigningCheck<'_>>,
+) -> Result<AppendReport> {
     if request.head_out.is_some() != request.key.is_some() {
         return Err(crate::cli_parse::usage(
             "--key and --head-out go together: the key signs the head that --head-out names",
@@ -1640,6 +1651,9 @@ pub fn append_value(request: &AppendValueRequest) -> Result<AppendReport> {
             );
         }
     }
+    if let (Some(check), Some(key)) = (check, &key) {
+        check(&entries, &key.key.verifying_key())?;
+    }
     let quarantined = if committed < current.len() {
         Some(quarantine_tail(
             &file,
@@ -1698,6 +1712,13 @@ pub fn append_value(request: &AppendValueRequest) -> Result<AppendReport> {
 /// prefix of the log. A new record is refused when that head does not cover
 /// the current tip. A retry of a record already in the log may sign the tip.
 pub fn append(request: &AppendRequest) -> Result<AppendReport> {
+    append_checked(request, None)
+}
+
+pub(crate) fn append_checked(
+    request: &AppendRequest,
+    check: Option<&SigningCheck<'_>>,
+) -> Result<AppendReport> {
     if request.head_out.is_some() != request.key.is_some() {
         return Err(crate::cli_parse::usage(
             "--key and --head-out go together: the key signs the head that --head-out names",
@@ -1710,16 +1731,19 @@ pub fn append(request: &AppendRequest) -> Result<AppendReport> {
         .with_context(|| format!("read record {}", request.record.display()))?;
     let record: Value = serde_json::from_str(&text)
         .with_context(|| format!("parse record {}", request.record.display()))?;
-    append_value(&AppendValueRequest {
-        log: request.log.clone(),
-        record,
-        label: format!("record {}", request.record.display()),
-        expect_head: request.expect_head.clone(),
-        key: request.key.clone(),
-        head_out: request.head_out.clone(),
-        tiles: request.tiles.clone(),
-        origin: request.origin.clone(),
-    })
+    append_value_checked(
+        &AppendValueRequest {
+            log: request.log.clone(),
+            record,
+            label: format!("record {}", request.record.display()),
+            expect_head: request.expect_head.clone(),
+            key: request.key.clone(),
+            head_out: request.head_out.clone(),
+            tiles: request.tiles.clone(),
+            origin: request.origin.clone(),
+        },
+        check,
+    )
 }
 
 /// What `ledger ingest-closure` needs.
@@ -1904,6 +1928,13 @@ pub struct HeadReport {
 /// append wrote is never replaced by an older one. The signer opens the log
 /// and its record lock for reading only.
 pub fn sign_head(request: &HeadRequest) -> Result<HeadReport> {
+    sign_head_checked(request, None)
+}
+
+pub(crate) fn sign_head_checked(
+    request: &HeadRequest,
+    check: Option<&SigningCheck<'_>>,
+) -> Result<HeadReport> {
     let key = open_signing_key(&request.key, &request.log)?;
     check_tile_namespace(
         &request.log,
@@ -1954,6 +1985,9 @@ pub fn sign_head(request: &HeadRequest) -> Result<HeadReport> {
                 previous.root
             );
         }
+    }
+    if let Some(check) = check {
+        check(&entries, &key.key.verifying_key())?;
     }
     let head = SignedHead::sign(&entries, &key.key, &ts);
     let dir = crate::ledger_tiles::tiles_dir(&request.log, request.tiles.as_deref());

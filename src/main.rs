@@ -856,6 +856,9 @@ enum LedgerCommand {
         /// SHA-256 of the manifest's bytes, 64 lower-case hex characters.
         #[arg(long)]
         manifest_sha256: String,
+        /// Checkpoint origin registered for this log. Defaults to the first record's stack and year.
+        #[arg(long)]
+        origin: Option<String>,
     },
     /// Sign today's head and add it to a directory of immutable daily anchors.
     ///
@@ -883,6 +886,9 @@ enum LedgerCommand {
         /// Directory of daily anchors, outside the log's directory.
         #[arg(long)]
         anchors: PathBuf,
+        /// Checkpoint origin registered for this log. Defaults to the first record's stack and year.
+        #[arg(long)]
+        origin: Option<String>,
     },
     /// Prove the chain of daily anchors against the log.
     ///
@@ -3513,27 +3519,35 @@ fn run_ledger_maintenance(command: LedgerCommand) -> Result<()> {
             public_key,
             manifest,
             manifest_sha256,
-        } => maintenance::backfill(&maintenance::BackfillRequest {
-            log,
-            key,
-            head,
-            public_key,
-            manifest,
-            manifest_sha256,
-            now: maintenance::now_seconds(),
-        }),
+            origin,
+        } => maintenance::backfill_with_origin(
+            &maintenance::BackfillRequest {
+                log,
+                key,
+                head,
+                public_key,
+                manifest,
+                manifest_sha256,
+                now: maintenance::now_seconds(),
+            },
+            origin.as_deref(),
+        ),
         LedgerCommand::Anchor {
             log,
             key,
             public_key,
             anchors,
-        } => maintenance::anchor(&maintenance::AnchorRequest {
-            log,
-            key,
-            public_key,
-            anchors,
-            now: maintenance::now_seconds(),
-        }),
+            origin,
+        } => maintenance::anchor_with_origin(
+            &maintenance::AnchorRequest {
+                log,
+                key,
+                public_key,
+                anchors,
+                now: maintenance::now_seconds(),
+            },
+            origin.as_deref(),
+        ),
         LedgerCommand::VerifyAnchors {
             log,
             public_key,
