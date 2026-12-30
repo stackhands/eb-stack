@@ -175,6 +175,26 @@ fn refuses_unsealed_input_wrong_algorithm_and_broad_key_permissions() {
 }
 
 #[test]
+fn signing_refuses_linked_credentials() {
+    for symbolic in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        pair(root, "evidence", "ML-DSA-65");
+        record(root, "release1");
+        let path = root.join("evidence.key");
+        let private = root.join("issuer.pem");
+        fs::rename(&path, &private).unwrap();
+        if symbolic {
+            std::os::unix::fs::symlink(&private, &path).unwrap();
+        } else {
+            fs::hard_link(&private, &path).unwrap();
+        }
+        run(cmd(root, "receipt", true), false);
+        assert!(!root.join("envelope.json").exists());
+    }
+}
+
+#[test]
 fn countersign_only_the_whole_authenticated_log() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

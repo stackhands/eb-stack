@@ -231,7 +231,12 @@ fn public_der(openssl: &Path, pin: &Path) -> Result<Vec<u8>> {
 }
 
 fn sign(openssl: &Path, message: &Path, key: &Path) -> Result<Vec<u8>> {
-    let meta = fs::symlink_metadata(key).context("inspect signing credential")?;
+    let credential = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(key)
+        .context("open signing credential")?;
+    let meta = credential.metadata().context("inspect signing credential")?;
     // SAFETY: geteuid has no preconditions and accesses no caller memory.
     let uid = unsafe { libc::geteuid() };
     ensure!(
@@ -242,10 +247,10 @@ fn sign(openssl: &Path, message: &Path, key: &Path) -> Result<Vec<u8>> {
             && meta.len() <= MAX_KEY,
         "expected an owner-only, single-link signing credential"
     );
+    // The provider consumes the file we checked, even if its name changes.
     let output = provider(openssl)
-        .args(["pkeyutl", "-sign", "-inkey"])
-        .arg(key.canonicalize()?)
-        .arg("-in")
+        .stdin(Stdio::from(credential))
+        .args(["pkeyutl", "-sign", "-inkey", "/dev/stdin", "-in"])
         .arg(message)
         .args(["-pkeyopt", CONTEXT])
         .output()
