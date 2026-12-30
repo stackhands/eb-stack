@@ -429,7 +429,10 @@ fn lower_foreign(format: crate::foreign::ForeignFormat, text: &str) {
     };
     let plan = crate::manifest::package_plan_from_foreign(&recipe, &foss());
     let encoded = round_trip(serde_json::to_string(&plan), "a lowered plan encodes");
-    let decoded = round_trip(PackagePlan::from_json_str(&encoded), "a lowered plan decodes");
+    let decoded = round_trip(
+        PackagePlan::from_json_str(&encoded),
+        "a lowered plan decodes",
+    );
     assert_eq!(decoded, plan, "a lowered plan survives a JSON round trip");
     assert_eq!(recipe.dependencies.len(), plan.dependencies.len());
     for patch in &plan.build.patches {
@@ -577,7 +580,10 @@ pub fn easystack(data: &[u8]) {
     if let Ok(entries) = crate::easystack::parse_easystack_entries(&text) {
         let paths: Vec<&str> = entries.iter().map(|entry| entry.file.as_str()).collect();
         let written = crate::easystack::easystack_from_paths(&paths, &BTreeMap::new());
-        let again = round_trip(crate::easystack::parse_easystack_entries(&written), "an easystack written by easystack_from_paths parses");
+        let again = round_trip(
+            crate::easystack::parse_easystack_entries(&written),
+            "an easystack written by easystack_from_paths parses",
+        );
         let files: Vec<&str> = again.iter().map(|entry| entry.file.as_str()).collect();
         assert_eq!(files, paths, "easystack entries survive a round trip");
     }
@@ -595,7 +601,10 @@ pub fn cli(data: &[u8]) {
         } else {
             format!("{}/{}", toolchain.name, toolchain.version)
         };
-        let again = round_trip(crate::cli_parse::parse_toolchain_spec(&rendered, "--toolchain"), "a parsed toolchain renders and parses again");
+        let again = round_trip(
+            crate::cli_parse::parse_toolchain_spec(&rendered, "--toolchain"),
+            "a parsed toolchain renders and parses again",
+        );
         assert_eq!(again.name, toolchain.name);
         assert_eq!(again.version, toolchain.version);
     }
@@ -967,7 +976,10 @@ pub fn sbom(data: &[u8]) {
     if let Ok(lock) = serde_json::from_slice::<StackLock>(bytes) {
         let document = crate::sbom::lock_to_cyclonedx(&lock);
         let encoded = round_trip(serde_json::to_vec(&document), "a CycloneDX value encodes");
-        round_trip(cyclonedx_bom::prelude::Bom::parse_from_json(encoded.as_slice()), "lock_to_cyclonedx writes a CycloneDX SBOM");
+        round_trip(
+            cyclonedx_bom::prelude::Bom::parse_from_json(encoded.as_slice()),
+            "lock_to_cyclonedx writes a CycloneDX SBOM",
+        );
     }
     let _ = crate::sbom_det::encode_purl_qualifier(&text_of(bytes));
 }
@@ -977,7 +989,10 @@ pub fn manifest(data: &[u8]) {
     let text = text_of(data);
     if let Ok(plan) = PackagePlan::from_json_str(&text) {
         let encoded = round_trip(serde_json::to_string(&plan), "a package plan encodes");
-        let decoded = round_trip(PackagePlan::from_json_str(&encoded), "a package plan decodes");
+        let decoded = round_trip(
+            PackagePlan::from_json_str(&encoded),
+            "a package plan decodes",
+        );
         assert_eq!(decoded, plan, "a package plan survives a JSON round trip");
     }
     if let Ok(recipe) = crate::pypi::parse_pypi_str(&text) {
