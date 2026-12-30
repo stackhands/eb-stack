@@ -1407,22 +1407,23 @@ dependencies = [
 
 [[package]]
 name = "rfc9162"
-version = "0.12.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e51c55539b84941ed69b6b84ab3d72163fce4d795c302aa96798e3434e7ba1d6"
+checksum = "287071cd97c0ccde480b17fff10238d3ecf73f620c86c770212b468a4a9c356f"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "rfc9162-log"
-version = "0.12.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4c7e3a7924b02000d1312d976844bf29bdb05375ea49c0b4fd7b781bf5930a6"
+checksum = "7c7eea517c51d5e06903393ed4692816cd332380fb95f47a3cb1383c6b90e146"
 dependencies = [
  "ed25519-dalek",
  "rfc9162",
  "rfc9162-tiles",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -1430,16 +1431,18 @@ dependencies = [
 
 [[package]]
 name = "rfc9162-tiles"
-version = "0.12.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f30cdbb45a2a1ce3b7441e505b501cd6b9c3a2c513309ef9273663cadefaedaf"
+checksum = "7d58d2e53bac4d3a8a0208ad2e1c498a6958993f772f07cac800a48edec7cf96"
 dependencies = [
  "ed25519-dalek",
  "miniz_oxide",
  "rfc9162",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
+ "winapi-util",
 ]
 
 [[package]]
@@ -2248,6 +2251,15 @@ name = "winapi-i686-pc-windows-gnu"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+
+[[package]]
+name = "winapi-util"
+version = "0.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "winapi-x86_64-pc-windows-gnu"
