@@ -1210,6 +1210,54 @@ fn body(record: &Map<String, Value>) -> Value {
     Value::Object(body)
 }
 
+/// Check the origin before creating any lock or ledger files. Repeat the
+/// check inside the log lock with the signer and the exact committed entries.
+fn preflight(log: &Path, public_key: &Path, origin: Option<&str>) -> Result<()> {
+    if let Some(name) = origin {
+        crate::ledger_tiles::origin(None, Some(name)).map_err(|e| refused(format!("{e:#}")))?;
+    }
+    let trusted = ledger::read_public_key(public_key).map_err(|e| refused(format!("{e:#}")))?;
+    crate::ledger_tiles::registration(log, None, origin, &trusted)
+        .map_err(|e| refused(format!("cannot verify the registered checkpoint: {e:#}")))?;
+    Ok(())
+}
+
+fn check_registration(
+    log: &Path,
+    public_key: &Path,
+    origin: Option<&str>,
+    entries: &[Entry],
+    signer: &ed25519_dalek::VerifyingKey,
+) -> Result<()> {
+    let trusted = ledger::read_public_key(public_key).map_err(|e| refused(format!("{e:#}")))?;
+    if &trusted != signer {
+        return Err(refused(
+            "the signing key does not match the registered public key",
+        ));
+    }
+    let tip = crate::ledger_tiles::registration(log, entries.first(), origin, signer)
+        .map_err(|e| refused(format!("cannot verify the registered checkpoint: {e:#}")))?;
+    if let Some((size, root)) = tip {
+        let n = usize::try_from(size)
+            .map_err(|_| equivocation("checkpoint size exceeds the address space"))?;
+        if n > entries.len() || rfc9162::Head::over(&ledger::leaves(&entries[..n])).root != root {
+            return Err(equivocation(format!(
+                "ledger {} does not extend the registered checkpoint at size {size}",
+                log.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn signing_failure(command: &str, error: anyhow::Error) -> anyhow::Error {
+    if failure_of(&error).is_some() {
+        error
+    } else {
+        pending(format!("`ledger {command}` failed: {error:#}"))
+    }
+}
+
 /// Append the manifest's observations, each at most once.
 ///
 /// Every record is built from the manifest alone, so a retry sends the same
@@ -1219,6 +1267,11 @@ fn body(record: &Map<String, Value>) -> Value {
 /// appended. Each receipt needs [`ledger::verify`] to prove the record is in
 /// the signed head written by the append.
 pub fn backfill(request: &BackfillRequest) -> Result<Value> {
+    backfill_with_origin(request, None)
+}
+
+/// Backfill under the checkpoint origin registered by the operator.
+pub fn backfill_with_origin(request: &BackfillRequest, origin: Option<&str>) -> Result<Value> {
     let (log, key, head) = (&request.log, &request.key, &request.head);
     new_or_file(log, "ledger")?;
     new_or_file(head, "head")?;
@@ -1240,6 +1293,7 @@ pub fn backfill(request: &BackfillRequest) -> Result<Value> {
     )?;
     let (manifest, digest) =
         load_manifest(&request.manifest, &request.manifest_sha256, request.now)?;
+    preflight(log, &request.public_key, origin)?;
     let records = backfill_records(&manifest, &digest);
     let manifest_id = manifest["manifest_id"].as_str().unwrap_or_default();
     let stack = manifest["stack"].as_str().unwrap_or_default();
@@ -1326,7 +1380,7 @@ pub fn backfill(request: &BackfillRequest) -> Result<Value> {
             .to_string();
         let path = private.path().join(format!("{number:06}.json"));
         write_private(&path, (dumps(record, None) + "\n").as_bytes())?;
-        let mut receipt = append_one(request, &path, &event_id)?;
+        let mut receipt = append_one(request, &path, &event_id, origin)?;
         receipt["event_id"] = Value::from(event_id);
         receipts.push(receipt);
     }
@@ -1344,17 +1398,27 @@ pub fn backfill(request: &BackfillRequest) -> Result<Value> {
 }
 
 /// Append one record and prove it is in the head the append signed.
-fn append_one(request: &BackfillRequest, record: &Path, event_id: &str) -> Result<Value> {
-    let report = ledger::append(&ledger::AppendRequest {
-        log: request.log.clone(),
-        record: record.to_path_buf(),
-        expect_head: lexists(&request.head).then(|| request.head.clone()),
-        key: Some(request.key.clone()),
-        head_out: Some(request.head.clone()),
-        tiles: None,
-        origin: None,
-    })
-    .map_err(|error| pending(format!("`ledger append` failed: {error:#}")))?;
+fn append_one(
+    request: &BackfillRequest,
+    record: &Path,
+    event_id: &str,
+    origin: Option<&str>,
+) -> Result<Value> {
+    let report = ledger::append_checked(
+        &ledger::AppendRequest {
+            log: request.log.clone(),
+            record: record.to_path_buf(),
+            expect_head: lexists(&request.head).then(|| request.head.clone()),
+            key: Some(request.key.clone()),
+            head_out: Some(request.head.clone()),
+            tiles: None,
+            origin: origin.map(str::to_owned),
+        },
+        Some(&|entries, key| {
+            check_registration(&request.log, &request.public_key, origin, entries, key)
+        }),
+    )
+    .map_err(|error| signing_failure("append", error))?;
     let (index, size, root) = (report.index, report.head.size, &report.head.root);
     let written = SignedHead::read(&request.head).map_err(|error| {
         pending(format!(
@@ -1394,7 +1458,7 @@ fn append_one(request: &BackfillRequest, record: &Path, event_id: &str) -> Resul
             head: request.head.clone(),
         },
         tiles: None,
-        origin: None,
+        origin: origin.map(str::to_owned),
     })
     .map_err(|error| pending(format!("`ledger verify` failed: {error:#}")))?;
     Ok(json!({
@@ -1688,8 +1752,14 @@ pub struct AnchorRequest {
 /// existing file is never replaced: when today's anchor exists the call
 /// proves it still extends into the log and reports it.
 pub fn anchor(request: &AnchorRequest) -> Result<Value> {
+    anchor_with_origin(request, None)
+}
+
+/// Anchor a log under the checkpoint origin registered by the operator.
+pub fn anchor_with_origin(request: &AnchorRequest, origin: Option<&str>) -> Result<Value> {
     let (log, key, anchors) = (&request.log, &request.key, &request.anchors);
     anchor_paths(log, Some(key.as_path()), &request.public_key, anchors)?;
+    preflight(log, &request.public_key, origin)?;
     let lock = DirectoryLock::acquire(anchors, LOCK_TIMEOUT)?;
     clear_staging(anchors)?;
     let ts = utc(request.now);
@@ -1707,7 +1777,7 @@ pub fn anchor(request: &AnchorRequest) -> Result<Value> {
         .prefix(STAGING_PREFIX)
         .tempdir_in(anchors)
         .map_err(|error| io_refused("create a staging directory in", anchors, &error))?;
-    let result = publish(request, staging.path(), &ts, &day, today, prior);
+    let result = publish(request, staging.path(), &ts, &day, today, prior, origin);
     let _ = staging.close();
     let synced = fsync_dir(anchors);
     drop(lock);
@@ -1723,18 +1793,24 @@ fn publish(
     day: &str,
     today: Option<&Anchor>,
     prior: Option<&Anchor>,
+    origin: Option<&str>,
 ) -> Result<Value> {
     let (log, anchors) = (&request.log, &request.anchors);
     let candidate = staging.join("head.json");
-    let report = ledger::sign_head(&ledger::HeadRequest {
-        log: log.clone(),
-        key: request.key.clone(),
-        out: candidate.clone(),
-        ts: Some(ts.to_string()),
-        tiles: None,
-        origin: None,
-    })
-    .map_err(|error| pending(format!("`ledger head` failed: {error:#}")))?;
+    let report = ledger::sign_head_checked(
+        &ledger::HeadRequest {
+            log: log.clone(),
+            key: request.key.clone(),
+            out: candidate.clone(),
+            ts: Some(ts.to_string()),
+            tiles: None,
+            origin: origin.map(str::to_owned),
+        },
+        Some(&|entries, key| {
+            check_registration(&request.log, &request.public_key, origin, entries, key)
+        }),
+    )
+    .map_err(|error| signing_failure("head", error))?;
     let signed_bytes = read_regular(&candidate, "signed head")?;
     let signed = parse_head(&signed_bytes, "the signed head")?;
     // An empty log has no record to derive a checkpoint origin from and is

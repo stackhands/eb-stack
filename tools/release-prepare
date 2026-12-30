@@ -79,7 +79,7 @@ for page in "${current_release[@]}"; do
     set_in "${page}" -e "${alone}" -e "${alone}"
 done
 
-python3 scripts/gen-llms-txt.py
+python3 scripts/manual_text.py
 
 echo "release-prepare: ${old} -> ${new}"
 git status --short | awk '{print $1}' | sort | uniq -c

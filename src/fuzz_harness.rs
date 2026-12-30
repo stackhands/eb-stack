@@ -311,6 +311,16 @@ fn with_scratch<T>(body: impl FnOnce(&Scratch) -> T) -> Option<T> {
     })
 }
 
+// Malformed fuzz inputs may be rejected. Once the library emits a value,
+// failure to read its own output is a finding and must stop this case.
+#[track_caller]
+fn round_trip<T, E: std::fmt::Debug>(result: std::result::Result<T, E>, rule: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("{rule}: {error:?}"),
+    }
+}
+
 fn bounded(data: &[u8]) -> &[u8] {
     &data[..data.len().min(MAX_INPUT)]
 }
@@ -418,8 +428,11 @@ fn lower_foreign(format: crate::foreign::ForeignFormat, text: &str) {
         return;
     };
     let plan = crate::manifest::package_plan_from_foreign(&recipe, &foss());
-    let encoded = serde_json::to_string(&plan).expect("a lowered plan encodes");
-    let decoded = PackagePlan::from_json_str(&encoded).expect("a lowered plan decodes");
+    let encoded = round_trip(serde_json::to_string(&plan), "a lowered plan encodes");
+    let decoded = round_trip(
+        PackagePlan::from_json_str(&encoded),
+        "a lowered plan decodes",
+    );
     assert_eq!(decoded, plan, "a lowered plan survives a JSON round trip");
     assert_eq!(recipe.dependencies.len(), plan.dependencies.len());
     for patch in &plan.build.patches {
@@ -567,8 +580,10 @@ pub fn easystack(data: &[u8]) {
     if let Ok(entries) = crate::easystack::parse_easystack_entries(&text) {
         let paths: Vec<&str> = entries.iter().map(|entry| entry.file.as_str()).collect();
         let written = crate::easystack::easystack_from_paths(&paths, &BTreeMap::new());
-        let again = crate::easystack::parse_easystack_entries(&written)
-            .expect("an easystack written by easystack_from_paths parses");
+        let again = round_trip(
+            crate::easystack::parse_easystack_entries(&written),
+            "an easystack written by easystack_from_paths parses",
+        );
         let files: Vec<&str> = again.iter().map(|entry| entry.file.as_str()).collect();
         assert_eq!(files, paths, "easystack entries survive a round trip");
     }
@@ -586,8 +601,10 @@ pub fn cli(data: &[u8]) {
         } else {
             format!("{}/{}", toolchain.name, toolchain.version)
         };
-        let again = crate::cli_parse::parse_toolchain_spec(&rendered, "--toolchain")
-            .expect("a parsed toolchain renders and parses again");
+        let again = round_trip(
+            crate::cli_parse::parse_toolchain_spec(&rendered, "--toolchain"),
+            "a parsed toolchain renders and parses again",
+        );
         assert_eq!(again.name, toolchain.name);
         assert_eq!(again.version, toolchain.version);
     }
@@ -627,8 +644,8 @@ pub fn domain(data: &[u8]) {
         assert_eq!(Criterion::parse(criterion.as_str()), Ok(criterion));
     }
     if let Ok(lock) = serde_json::from_str::<StackLock>(&text) {
-        let encoded = serde_json::to_string(&lock).expect("a stack lock encodes");
-        let decoded: StackLock = serde_json::from_str(&encoded).expect("a stack lock decodes");
+        let encoded = round_trip(serde_json::to_string(&lock), "a stack lock encodes");
+        let decoded: StackLock = round_trip(serde_json::from_str(&encoded), "a stack lock decodes");
         assert_eq!(decoded, lock, "a stack lock survives a JSON round trip");
         let _ = crate::easystack::lock_to_easystack(&lock, &BTreeMap::new());
     }
@@ -958,9 +975,11 @@ pub fn sbom(data: &[u8]) {
     let _ = cyclonedx_bom::prelude::Bom::parse_from_json(bytes);
     if let Ok(lock) = serde_json::from_slice::<StackLock>(bytes) {
         let document = crate::sbom::lock_to_cyclonedx(&lock);
-        let encoded = serde_json::to_vec(&document).expect("a CycloneDX value encodes");
-        cyclonedx_bom::prelude::Bom::parse_from_json(encoded.as_slice())
-            .expect("lock_to_cyclonedx writes a CycloneDX SBOM");
+        let encoded = round_trip(serde_json::to_vec(&document), "a CycloneDX value encodes");
+        round_trip(
+            cyclonedx_bom::prelude::Bom::parse_from_json(encoded.as_slice()),
+            "lock_to_cyclonedx writes a CycloneDX SBOM",
+        );
     }
     let _ = crate::sbom_det::encode_purl_qualifier(&text_of(bytes));
 }
@@ -969,8 +988,11 @@ pub fn sbom(data: &[u8]) {
 pub fn manifest(data: &[u8]) {
     let text = text_of(data);
     if let Ok(plan) = PackagePlan::from_json_str(&text) {
-        let encoded = serde_json::to_string(&plan).expect("a package plan encodes");
-        let decoded = PackagePlan::from_json_str(&encoded).expect("a package plan decodes");
+        let encoded = round_trip(serde_json::to_string(&plan), "a package plan encodes");
+        let decoded = round_trip(
+            PackagePlan::from_json_str(&encoded),
+            "a package plan decodes",
+        );
         assert_eq!(decoded, plan, "a package plan survives a JSON round trip");
     }
     if let Ok(recipe) = crate::pypi::parse_pypi_str(&text) {

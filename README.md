@@ -11,7 +11,7 @@
 
 A plan is not a build. `package plan` and `package bump` can establish only **resolves**. `campaign run` owns **builds** and **binary-verified**.
 
-The GitHub release and the crates.io package are 0.20.0 and carry every command here except those the changelog lists as unreleased.
+The GitHub release and the crates.io package are 0.21.0 and carry every command here except those the changelog lists as unreleased.
 
 ## When EasyBuild alone is enough
 
@@ -85,10 +85,10 @@ stops while reading the crate index: the Cargo feature `edition2024` is
 not stabilized. `rustup toolchain install stable` and `rustup default
 stable` provide a new enough compiler.
 
-The GitHub release is 0.20.0, with installers and archives for Linux
+The GitHub release is 0.21.0, with installers and archives for Linux
 (x86-64, aarch64), macOS and Windows, and `eb-stack --version` prints
-`0.20.0` for it, as a build of this tree does. `cargo install eb_stack
---locked` builds the same 0.20.0 from crates.io.
+`0.21.0` for it, as a build of this tree does. `cargo install eb_stack
+--locked` builds the same 0.21.0 from crates.io.
 
 `cargo binstall` is not part of a Rust install. `cargo binstall
 eb_stack` fails with `no such command: binstall` until that program is
@@ -104,7 +104,7 @@ install -Dm755 target/release/eb-stack ~/.local/bin/eb-stack
 ```
 
 Add `~/.local/bin` to `PATH`. `eb-stack --version` then prints
-`eb-stack 0.20.0`. The test suite is `cargo test --locked`, in
+`eb-stack 0.21.0`. The test suite is `cargo test --locked`, in
 [Tests](#tests). It is not required before the first solve.
 
 The ledger commands `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` need a Unix system; on any other they exit with an error.
@@ -455,6 +455,8 @@ another one.
   `eb_rebuild_set`, `eb_easyblock_reach`;
 - `eb_repro_summary`;
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`, `eb_ledger_find`,
+  `eb_ledger_sign_evidence` (opt-in, disposable workspace key only),
+  `eb_ledger_verify_evidence`,
   `eb_ledger_show`, `eb_ledger_verify`, `eb_ledger_prove`, `eb_ledger_backfill`,
   `eb_ledger_anchor`, `eb_ledger_verify_anchors`, `eb_ledger_project`,
   `eb_ledger_ingest_bot`, `eb_ledger_ingest_closure`, `eb_ledger_move`.

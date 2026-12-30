@@ -401,6 +401,8 @@ fn mcp_stdio_catalog_lists_the_overlap_and_reach_tools() {
         "eb_ledger_tiles",
         "eb_ledger_find",
         "eb_ledger_show",
+        "eb_ledger_sign_evidence",
+        "eb_ledger_verify_evidence",
         "eb_ledger_verify",
         "eb_ledger_prove",
         "eb_ledger_ingest_bot",
@@ -416,7 +418,7 @@ fn mcp_stdio_catalog_lists_the_overlap_and_reach_tools() {
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 75, "{names:?}");
+    assert_eq!(names.len(), 77, "{names:?}");
 }
 
 fn software_layer_prs() -> Vec<PrInput> {

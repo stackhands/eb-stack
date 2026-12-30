@@ -5,16 +5,14 @@ members = ["cargo:."]
 [dist]
 cargo-dist-version = "0.30.3"
 ci = "github"
-# release.yml starts from the file dist generates and carries hand edits: a
-# main-ancestry guard, the `release` environment, a checksum-verified dist
-# install, a draft release, a `v` tag trigger and action versions dependabot
-# bumps. `dist host` is told not to regenerate or check the CI file.
+# release.yml starts from the file dist generates and carries hand edits: the
+# shared check of the tag and the shared release step, the `release`
+# environment, a checksum-verified dist install, a `v` tag trigger and action
+# versions dependabot bumps. `dist host` is told not to regenerate or check
+# the CI file.
 allow-dirty = ["ci"]
-# Build provenance for every release asset, attested in the host job: it is
-# the one job that holds write permissions and runs in the `release`
-# environment.
-github-attestations = true
-github-attestations-phase = "host"
+# The shared release step attests every asset in the host job.
+github-attestations = false
 installers = ["shell", "powershell"]
 targets = [
   "aarch64-apple-darwin",

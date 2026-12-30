@@ -4,6 +4,54 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.21.0 - 2026-12-25
+
+### Added
+
+- `eb-stack stack next --retry ID` and `eb-stack stack fill --retry ID` return a failed schedule task to the ready set.
+  The option is repeatable.
+  A retry of a task that is done, held, open, or unknown is refused.
+  A refused retry leaves `schedule-state.json` unchanged.
+  `retries` in `schedule-state.json` counts how many times each task was returned.
+  `formal/ScheduleRetry.lean` and `formal/ScheduleRetry.tla` check `retry` in `src/schedule.rs`.
+- `stack fill` shares the ready tasks between the nodes of a plan. The state records the cores each node had free after its last answer, under `nodes`. A node that asks while others have free cores takes the count of ready tasks times its free cores over the free cores of all nodes, rounded up and at least one, and leaves the rest. Two nodes with two ready tasks build one each at the node's width; one node used to take both at half of it while the other stood idle. A record ends with the node's `--lease`.
+- `stack schedule --cores N` adds the run in which every worker is a node of `N` cores that `stack fill` answers. The line gains `cores=`, `filled_s=` (seconds until the last build ends), `built=`, `busy_core_s=` (core-seconds given to builds), `held_core_s=` (core-seconds the nodes were held for) and `widest=`; `--json` carries the run as `filled`. `--mem-mb` and `--profiles` give the memory of each node and the scaling profiles, and need `--cores`. `eb_stack_schedule` takes `cores`, `mem_mb` and `profiles`.
+
+### Fixed
+
+- A classified lock is reopened with `O_EMPTYPATH`, and `/proc/self/fd` is only the fallback when that reopen is refused.
+  An absent lock is created with the same mode `OpenOptions` would use.
+  `open_record_lock` classifies an existing path with `O_PATH` before the access-mode open.
+- `open_lock_file` in `src/campaign.rs`, `open_lock` in `src/inode_budget.rs` and `open_lock` in `src/schedule_run.rs` refuse a lock that is not a regular file.
+  On Linux those opens classify an existing lock with `O_PATH`.
+- `sync_directory` and `fsync_dir` refuse a FIFO instead of waiting on it.
+
+### Documentation
+
+- The formal coverage note records the directory-walk checks.
+  `README.md`, `CONTRIBUTING.md`, `docs/orgmode/contributing.org` and `formal/COVERAGE.md` say how to run `pixi run -e dev formal` and what that task needs.
+- The manual links to its public dashboard, usage figures and citations and lets readers display one sentence per line.
+- `stack shard` help names `schedule.json`.
+  The Model Context Protocol text names `schedule.json`.
+  The `--out-dir` entry in the command-line reference names `schedule.json`.
+
+### Changed
+
+- The Apple-silicon release archive is built on the Intel macOS runner.
+- The `formal` job of the test workflow runs the Lean 4 and Temporal Logic of Actions checks.
+  `pixi run -e dev formal` runs the same checks.
+- The `good_lp` edge check keeps `default-features = false` and one solver feature.
+- The formal checks for `stack schedule` live in `formal/`.
+  Lean 4 checks the solver that each target links.
+  The Temporal Logic of Actions checks the order of tasks in `simulate`.
+- The formal checks in CI pin the SHA-256 of the Temporal Logic of Actions tools published on 2026-12-24.
+- `eb_dep_versions` classifies each directory entry in one function that the formal checks cover.
+  The scan reads the same entries as before, because `DirEntry::file_type` already resolves an unknown listing type with lstat.
+  `.github/workflows/ci_test.yml` pins the sha256 of the `tla2tools.jar` asset on the v1.8.0 release.
+- `files_under` classifies each directory entry in one function that the formal checks cover.
+  The file list is the same as before.
+
+
 ## 0.20.0 - 2026-12-23
 
 ### Added

@@ -3988,7 +3988,7 @@ pub fn run_stack_shard_with_storage(
         shard_json.push(json!({
             "name": name,
             "file": format!("{}.list", name),
-            "weight": shard_modules.iter().map(|m| weight(m)).sum::<u64>(),
+            "weight": crate::shard::total_weight(shard_modules, &weight),
             "lines": shard_lines.iter().map(|&i| lines[i].number).collect::<Vec<_>>(),
             "modules": shard_modules,
             "inode_footprint": shard_footprints[s]["inodes"],
@@ -4350,7 +4350,7 @@ pub fn run_stack_shard_with_storage(
                 index: w.index,
                 line_indices: &w.line_indices,
                 modules: &w.modules,
-                weight: w.modules.iter().map(|m| weight(m)).sum::<u64>(),
+                weight: crate::shard::total_weight(&w.modules, weight),
             })
             .collect()
     }
@@ -4420,7 +4420,7 @@ pub fn run_stack_shard_with_storage(
             } else {
                 json!("cpu-prerequisites.list")
             },
-            "weight": cpu_modules.iter().map(|module| weight(module)).sum::<u64>(),
+            "weight": crate::shard::total_weight(&cpu_modules, &weight),
             "inode_footprint": cpu_footprint.inodes,
             "inode_peak_module": cpu_footprint.peak_module,
             "modules": module_meta(&planned.cpu_prerequisites),

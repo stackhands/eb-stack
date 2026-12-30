@@ -67,7 +67,9 @@ Done ==
 
 Next == DecideKnown \/ DecideUnknown \/ Count \/ Done
 
-Spec == Init /\ [][Next]_vars
+Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
+
+WalkFinishes == <>(phase = "decided" /\ stopped)
 
 UnknownDirDescended ==
     (phase = "decided" /\ listing = "unknown" /\ stated = "dir")

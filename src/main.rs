@@ -6,6 +6,8 @@ use eb_stack::campaign::{
     claim_finding, resolve_finding, run_campaign as execute_campaign, CampaignRequest,
     CampaignStatus, FindingResolution,
 };
+#[cfg(unix)]
+use eb_stack::ledger_evidence;
 use eb_stack::package::{StackPolicy, STACK_POLICY_SCHEMA_VERSION};
 use eb_stack::package_config::PackageConfigLayer;
 use eb_stack::package_sources::{PackageSourceRoots, SourceRootKind};
@@ -167,8 +169,8 @@ enum Command {
     /// Reads signed shard inventories written by build shards into a shared
     /// world-readable `noarch` directory (`--inventory-dir` or
     /// `EB_STACK_INVENTORY_DIR`). Automatically accelerates through the static
-    /// Zig `eb-where` companion binary when present on `PATH` or via
-    /// `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback built in.
+    /// Zig `eb-where` companion binary when a trusted one sits beside this
+    /// program or is named by `EB_WHERE_BIN`; otherwise the Rust engine runs.
     #[command(
         after_long_help = "Examples:\n  eb-stack where dask --inventory-dir /sw/noarch/inventory\n  eb-stack where HDF5/1.14.6 --inventory-dir /sw/noarch/inventory --public-key inventory.pub\n  eb-stack where --targets --inventory-dir /sw/noarch/inventory\n  eb-stack where --verify --inventory-dir /sw/noarch/inventory --public-key inventory.pub"
     )]
@@ -602,6 +604,18 @@ enum ReproCommand {
 
 #[derive(Subcommand, Debug)]
 enum LedgerCommand {
+    /// Sign a build receipt or countersign a complete, authenticated log head with ML-DSA-65.
+    #[cfg(unix)]
+    #[command(
+        after_long_help = "Examples:\n  eb-stack ledger sign-evidence --receipt receipt.json --origin lab --tree 2026.06 --key builder.pem --public-key builder.pub --signature receipt.sig.json\n  eb-stack ledger sign-evidence --head head.json --log stack.jsonl --ledger-key ledger.pub --origin lab --tree 2026.06 --key publisher.pem --public-key publisher.pub --signature head.sig.json"
+    )]
+    SignEvidence(ledger_evidence::Sign),
+    /// Check detached ML-DSA-65 evidence against a supplied public key, site and tree.
+    #[cfg(unix)]
+    #[command(
+        after_long_help = "Examples:\n  eb-stack ledger verify-evidence --receipt receipt.json --origin lab --tree 2026.06 --public-key builder.pub --signature receipt.sig.json\n  eb-stack ledger verify-evidence --head head.json --log stack.jsonl --ledger-key ledger.pub --origin lab --tree 2026.06 --public-key publisher.pub --signature head.sig.json"
+    )]
+    VerifyEvidence(ledger_evidence::Evidence),
     /// Append one record to the log and its tile log, and sign the new head.
     ///
     /// The record is a JSON object with the ledger fields. It is written as
@@ -842,6 +856,9 @@ enum LedgerCommand {
         /// SHA-256 of the manifest's bytes, 64 lower-case hex characters.
         #[arg(long)]
         manifest_sha256: String,
+        /// Checkpoint origin registered for this log. Defaults to the first record's stack and year.
+        #[arg(long)]
+        origin: Option<String>,
     },
     /// Sign today's head and add it to a directory of immutable daily anchors.
     ///
@@ -869,6 +886,9 @@ enum LedgerCommand {
         /// Directory of daily anchors, outside the log's directory.
         #[arg(long)]
         anchors: PathBuf,
+        /// Checkpoint origin registered for this log. Defaults to the first record's stack and year.
+        #[arg(long)]
+        origin: Option<String>,
     },
     /// Prove the chain of daily anchors against the log.
     ///
@@ -2945,7 +2965,7 @@ enum StackCommand {
     /// world-readable (`0644`) shard inventory under `<out-dir>/shards/<target>/<shard>.json`.
     ///
     /// Accelerates via the static Zig `eb-where` companion binary when present
-    /// on `PATH` or via `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback.
+    /// beside this program or named by `EB_WHERE_BIN`; `--key` uses the Rust engine.
     #[command(
         after_long_help = "Examples:\n  eb-stack stack inventory --target x86_64-zen4 --shard shard-01 --modules-dir /sw/arch/zen4/modules/all --out-dir /sw/noarch/inventory --key /etc/eb-stack/inventory.pem\n  eb-stack stack inventory --target noarch --shard full --modules-dir /sw/noarch/modules/all --out-dir /sw/noarch/inventory"
     )]
@@ -3187,6 +3207,10 @@ fn dispatch() -> Result<()> {
 fn run_ledger(command: LedgerCommand) -> Result<()> {
     use eb_stack::ledger;
     match command {
+        #[cfg(unix)]
+        LedgerCommand::SignEvidence(args) => println!("{}", args.evidence.run(Some(&args.key))?),
+        #[cfg(unix)]
+        LedgerCommand::VerifyEvidence(args) => println!("{}", args.run(None)?),
         LedgerCommand::Append {
             record,
             log,
@@ -3495,27 +3519,35 @@ fn run_ledger_maintenance(command: LedgerCommand) -> Result<()> {
             public_key,
             manifest,
             manifest_sha256,
-        } => maintenance::backfill(&maintenance::BackfillRequest {
-            log,
-            key,
-            head,
-            public_key,
-            manifest,
-            manifest_sha256,
-            now: maintenance::now_seconds(),
-        }),
+            origin,
+        } => maintenance::backfill_with_origin(
+            &maintenance::BackfillRequest {
+                log,
+                key,
+                head,
+                public_key,
+                manifest,
+                manifest_sha256,
+                now: maintenance::now_seconds(),
+            },
+            origin.as_deref(),
+        ),
         LedgerCommand::Anchor {
             log,
             key,
             public_key,
             anchors,
-        } => maintenance::anchor(&maintenance::AnchorRequest {
-            log,
-            key,
-            public_key,
-            anchors,
-            now: maintenance::now_seconds(),
-        }),
+            origin,
+        } => maintenance::anchor_with_origin(
+            &maintenance::AnchorRequest {
+                log,
+                key,
+                public_key,
+                anchors,
+                now: maintenance::now_seconds(),
+            },
+            origin.as_deref(),
+        ),
         LedgerCommand::VerifyAnchors {
             log,
             public_key,
@@ -5522,7 +5554,9 @@ fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
     };
     use std::ffi::OsString;
 
-    if !args.no_zig {
+    // A signing run stays in this process: the private key path is not
+    // handed to another program.
+    if !args.no_zig && args.key.is_none() {
         if let Some(bin) = find_eb_where_bin() {
             let mut zargs: Vec<OsString> = vec![
                 OsString::from("emit"),
@@ -5548,10 +5582,6 @@ fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
             if let Some(only) = &args.only_list {
                 zargs.push(OsString::from("--only-list"));
                 zargs.push(only.as_os_str().to_os_string());
-            }
-            if let Some(key) = &args.key {
-                zargs.push(OsString::from("--key"));
-                zargs.push(key.as_os_str().to_os_string());
             }
             if let Some(ts) = &args.generated_at {
                 zargs.push(OsString::from("--generated-at"));
@@ -5681,12 +5711,11 @@ fn run_where(args: WhereArgs) -> Result<()> {
         return Err(require_signature_needs_key());
     }
 
-    if !args.no_zig {
+    // Verify signatures in this process, including queries with a pinned key.
+    if !args.no_zig && !args.verify && public_key.is_none() {
         if let Some(bin) = find_eb_where_bin() {
             let mut zargs: Vec<OsString> = Vec::new();
-            if args.verify {
-                zargs.push(OsString::from("verify"));
-            } else if args.list_targets {
+            if args.list_targets {
                 zargs.push(OsString::from("targets"));
             } else {
                 zargs.push(OsString::from("query"));
@@ -5696,13 +5725,6 @@ fn run_where(args: WhereArgs) -> Result<()> {
             }
             zargs.push(OsString::from("--inventory-dir"));
             zargs.push(inventory_dir.as_os_str().to_os_string());
-            if let Some(pk) = &public_key {
-                zargs.push(OsString::from("--public-key"));
-                zargs.push(pk.as_os_str().to_os_string());
-            }
-            if args.require_signature {
-                zargs.push(OsString::from("--require-signature"));
-            }
             for t in &args.targets_filter {
                 zargs.push(OsString::from("--target"));
                 zargs.push(OsString::from(t));

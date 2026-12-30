@@ -1313,6 +1313,155 @@ fn stdout_json(output: &Output) -> Value {
 }
 
 #[test]
+fn maintenance_preserves_the_registered_checkpoint_origin() {
+    let f = Fixture::new();
+    let origin = "site/releases/2025";
+    let (manifest, digest) = f.write_manifest(
+        "registered.json",
+        json!({"stack":"2025","observed_at":"2025-06-01T01:02:03Z"}),
+    );
+    let run = |command: &str, requested: Option<&str>| {
+        let mut args = vec![
+            "ledger",
+            command,
+            "--log",
+            s(&f.log),
+            "--public-key",
+            s(&f.public),
+            "--key",
+            s(&f.key),
+        ];
+        if command == "anchor" {
+            args.extend(["--anchors", s(&f.anchors)]);
+        } else {
+            args.extend([
+                "--head",
+                s(&f.head),
+                "--manifest",
+                s(&manifest),
+                "--manifest-sha256",
+                digest.as_str(),
+            ]);
+        }
+        if let Some(name) = requested {
+            args.extend(["--origin", name]);
+        }
+        eb(&args)
+    };
+    let before = tree(&f.root);
+    for name in ["", "two words", "bad+name"] {
+        assert_eq!(
+            run("backfill", Some(name)).status.code(),
+            Some(lm::REFUSED_EXIT)
+        );
+        assert_eq!(tree(&f.root), before);
+    }
+    assert_eq!(stdout_json(&run("backfill", Some(origin)))["appended"], 3);
+    assert_eq!(stdout_json(&run("backfill", Some(origin)))["replayed"], 3);
+    let before = tree(&f.root);
+    for command in ["backfill", "anchor"] {
+        for name in [None, Some("site/releases/2024")] {
+            let output = run(command, name);
+            assert_eq!(
+                output.status.code(),
+                Some(lm::REFUSED_EXIT),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(tree(&f.root), before);
+        }
+    }
+    assert_eq!(
+        stdout_json(&run("anchor", Some(origin)))["status"],
+        "published"
+    );
+    assert_eq!(
+        stdout_json(&run("anchor", Some(origin)))["status"],
+        "exists"
+    );
+    let verify = eb(&[
+        "ledger",
+        "verify",
+        "--log",
+        s(&f.log),
+        "--public-key",
+        s(&f.public),
+        "--record",
+        "0",
+        "--head",
+        s(&f.head),
+        "--origin",
+        origin,
+    ]);
+    assert!(
+        verify.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    assert_eq!(f.verify_anchors().unwrap()["anchors"], 1);
+}
+
+#[test]
+fn mcp_maintenance_uses_the_same_registered_origin_as_the_cli() {
+    let f = Fixture::new();
+    let (manifest, digest) = f.write_manifest(
+        "observations.json",
+        json!({"observed_at":"2025-06-01T01:02:03Z"}),
+    );
+    let scope = eb_stack::mcp::ServerScope {
+        workspace: Some(f.root.clone()),
+        read_roots: Vec::new(),
+        target_configs: Vec::new(),
+    };
+    let call = |name: &str, args: Value| {
+        eb_stack::mcp::handle_message_scoped(
+            &scope,
+            &json!({
+                "jsonrpc":"2.0", "id":2, "method":"tools/call",
+                "params":{"name":name, "arguments":args}
+            }),
+        )
+        .unwrap()
+    };
+    let mut args = json!({"log":f.log,"key":f.key,"head":f.head,"public_key":f.public,
+                          "manifest":manifest,"manifest_sha256":digest,"origin":"registered/log"});
+    let reply = call("eb_ledger_backfill", args.clone());
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let before = tree(&f.root);
+    args["origin"] = json!("other");
+    assert_eq!(call("eb_ledger_backfill", args)["result"]["isError"], true);
+    let mut args = json!({"log":f.log,"key":f.key,"public_key":f.public,
+                          "anchors":f.anchors,"origin":"other"});
+    assert_eq!(
+        call("eb_ledger_anchor", args.clone())["result"]["isError"],
+        true
+    );
+    assert_eq!(tree(&f.root), before);
+    args["origin"] = json!("registered/log");
+    let reply = call("eb_ledger_anchor", args);
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let verify = eb(&[
+        "ledger",
+        "verify",
+        "--log",
+        s(&f.log),
+        "--public-key",
+        s(&f.public),
+        "--record",
+        "2",
+        "--head",
+        s(&f.head),
+        "--origin",
+        "registered/log",
+    ]);
+    assert!(
+        verify.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+}
+
+#[test]
 fn backfill_anchor_and_project_from_the_command_line() {
     let mut fixture = Fixture::new();
     let (manifest, digest) = fixture.write_manifest(

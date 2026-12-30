@@ -47,7 +47,7 @@ jobs:
           .venv-docs/bin/python -c 'import sphinxcontrib_rust; print("ok")'
 
       - name: llms.txt matches the Org manual
-        run: python3 scripts/gen-llms-txt.py --check
+        run: python3 scripts/manual_text.py --check
 
       - name: Build documentation
         run: pixi run -e docs docbld
