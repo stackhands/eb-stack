@@ -1,5 +1,8 @@
 //! Version-one command surface for canonical package planning and build campaigns.
 
+#[cfg(unix)]
+mod ledger_evidence;
+
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use eb_stack::campaign::{
@@ -602,6 +605,12 @@ enum ReproCommand {
 
 #[derive(Subcommand, Debug)]
 enum LedgerCommand {
+    /// Sign a build receipt or countersign a complete, authenticated log head with ML-DSA-65.
+    #[cfg(unix)]
+    SignEvidence(ledger_evidence::Sign),
+    /// Check detached ML-DSA-65 evidence against a supplied public key, site and tree.
+    #[cfg(unix)]
+    VerifyEvidence(ledger_evidence::Evidence),
     /// Append one record to the log and its tile log, and sign the new head.
     ///
     /// The record is a JSON object with the ledger fields. It is written as
@@ -3187,6 +3196,10 @@ fn dispatch() -> Result<()> {
 fn run_ledger(command: LedgerCommand) -> Result<()> {
     use eb_stack::ledger;
     match command {
+        #[cfg(unix)]
+        LedgerCommand::SignEvidence(args) => args.evidence.run(Some(&args.key))?,
+        #[cfg(unix)]
+        LedgerCommand::VerifyEvidence(args) => args.run(None)?,
         LedgerCommand::Append {
             record,
             log,
