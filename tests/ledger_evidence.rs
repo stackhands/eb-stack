@@ -1,0 +1,159 @@
+//! Exercise both evidence roles with the installed OpenSSL provider.
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+
+use eb_stack::ledger;
+use serde_json::json;
+
+fn provider() -> &'static str {
+    option_env!("EB_STACK_TEST_OPENSSL").unwrap_or("/usr/bin/openssl")
+}
+
+fn pair(root: &Path, stem: &str, algo: &str) {
+    let key = root.join(format!("{stem}.key"));
+    let public = root.join(format!("{stem}.pub"));
+    assert!(Command::new(provider())
+        .args(["genpkey", "-algorithm", algo, "-out"])
+        .arg(&key)
+        .status()
+        .unwrap()
+        .success());
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(Command::new(provider())
+        .args(["pkey", "-in"])
+        .arg(&key)
+        .args(["-pubout", "-out"])
+        .arg(public)
+        .status()
+        .unwrap()
+        .success());
+}
+
+fn receipt(tree: &str) -> serde_json::Value {
+    json!({
+        "ts":"2026-06-01T10:00:00Z", "actor":"builder", "action":"install", "stack":tree,
+        "target":"cpu", "module":"Example/1", "location":"/opt/Example/1",
+        "build":{"event_id":"ab".repeat(32), "run":"run1"},
+        "sources":{"schema":"eb-sources/1","items":[],"unverified":[],"unresolved":0}
+    })
+}
+
+fn record(root: &Path, tree: &str) {
+    let value = receipt(tree);
+    let line = ledger::canonical(&value).unwrap() + "\n";
+    fs::write(root.join("receipt"), line).unwrap();
+}
+
+fn command(root: &Path, role: &str, sign: bool, tree: &str, origin: &str) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eb-stack"));
+    cmd.current_dir(root).args([
+        "ledger",
+        if sign { "sign-evidence" } else { "verify-evidence" },
+        "--origin", origin, "--tree", tree,
+        "--openssl", provider(), "--public-key", "evidence.pub",
+        "--signature", "envelope.json",
+    ]);
+    if sign {
+        cmd.args(["--key", "evidence.key"]);
+    }
+    if role == "receipt" {
+        cmd.args(["--receipt", "receipt"]);
+    } else {
+        cmd.args(["--head", "head", "--log", "history", "--ledger-key", "publisher.pub"]);
+    }
+    cmd
+}
+
+fn run(mut command: Command, ok: bool) {
+    let out = command.output().unwrap();
+    assert_eq!(out.status.success(), ok, "{command:?}\n{}", String::from_utf8_lossy(&out.stderr));
+    if ok {
+        let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["algorithm"], "ML-DSA-65");
+        assert_eq!(result["tree"], "release1");
+        assert_eq!(result["origin"], "test.example");
+    }
+}
+
+fn cmd(root: &Path, role: &str, sign: bool) -> Command {
+    command(root, role, sign, "release1", "test.example")
+}
+
+#[test]
+fn receipt_requires_the_pinned_signer_scope_and_exact_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    pair(root, "evidence", "ML-DSA-65");
+    record(root, "release1");
+    run(cmd(root, "receipt", true), true);
+    let original = fs::read(root.join("envelope.json")).unwrap();
+    run(cmd(root, "receipt", false), true);
+    run(cmd(root, "receipt", true), false);
+    assert_eq!(fs::read(root.join("envelope.json")).unwrap(), original);
+    run(command(root, "receipt", false, "release1", "other.example"), false);
+    run(command(root, "receipt", false, "release2", "test.example"), false);
+    let mut changed = receipt("release1");
+    changed["module"] = json!("Other/2");
+    fs::write(root.join("receipt"), ledger::canonical(&changed).unwrap() + "\n").unwrap();
+    run(cmd(root, "receipt", false), false);
+    record(root, "release1");
+    let mut altered: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    altered["signature"] = json!("00".repeat(3309));
+    fs::write(root.join("envelope.json"), serde_json::to_vec(&altered).unwrap()).unwrap();
+    run(cmd(root, "receipt", false), false);
+    fs::write(root.join("envelope.json"), original).unwrap();
+    pair(root, "evidence", "ML-DSA-65");
+    run(cmd(root, "receipt", false), false);
+}
+
+#[test]
+fn refuses_unsealed_input_wrong_algorithm_and_broad_key_permissions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    record(root, "release1");
+    pair(root, "evidence", "ML-DSA-44");
+    run(cmd(root, "receipt", true), false);
+    pair(root, "evidence", "ML-DSA-65");
+    pair(root, "other", "ML-DSA-65");
+    fs::copy(root.join("evidence.pub"), root.join("first.pub")).unwrap();
+    fs::copy(root.join("other.pub"), root.join("evidence.pub")).unwrap();
+    run(cmd(root, "receipt", true), false);
+    fs::copy(root.join("first.pub"), root.join("evidence.pub")).unwrap();
+    fs::set_permissions(root.join("evidence.key"), fs::Permissions::from_mode(0o644)).unwrap();
+    run(cmd(root, "receipt", true), false);
+    fs::set_permissions(root.join("evidence.key"), fs::Permissions::from_mode(0o600)).unwrap();
+    record(root, "release2");
+    run(cmd(root, "receipt", true), false);
+    fs::write(root.join("receipt"), b"{\"stack\":\"release1\",\"stack\":\"other\"}\n").unwrap();
+    run(cmd(root, "receipt", true), false);
+    assert!(!root.join("envelope.json").exists());
+}
+
+#[test]
+fn countersign_only_the_whole_authenticated_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    pair(root, "evidence", "ML-DSA-65");
+    pair(root, "publisher", "ED25519");
+    record(root, "release1");
+    let entry = ledger::seal_record(&receipt("release1"), 0, "").unwrap();
+    let private = ledger::read_signing_key(&root.join("publisher.key")).unwrap();
+    let head = ledger::SignedHead::sign(std::slice::from_ref(&entry), &private, "2026-06-01T10:01:00Z");
+    fs::write(root.join("history"), entry.line.clone() + "\n").unwrap();
+    fs::write(root.join("head"), serde_json::to_vec(&head).unwrap()).unwrap();
+    run(cmd(root, "head", true), true);
+    run(cmd(root, "head", false), true);
+    run(cmd(root, "receipt", false), false);
+    fs::write(root.join("history"), "").unwrap();
+    run(cmd(root, "head", false), false);
+    fs::write(root.join("history"), entry.line + "\n").unwrap();
+    pair(root, "publisher", "ED25519");
+    run(cmd(root, "head", false), false);
+    fs::rename(root.join("envelope.json"), root.join("valid.json")).unwrap();
+    run(cmd(root, "head", true), false);
+    assert!(!root.join("envelope.json").exists());
+}
