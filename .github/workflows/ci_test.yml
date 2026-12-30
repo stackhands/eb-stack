@@ -87,6 +87,21 @@ jobs:
           EB_STACK_COMPARATOR_MODE: fallback
         run: cargo test --locked --test comparator -- --nocapture
 
+  ledger-evidence:
+    name: Sign receipts and verify complete ledger heads
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Confirm the provider and run the signature tests
+        run: |
+          openssl version
+          openssl list -signature-algorithms | grep -i ML-DSA-65
+          cargo test --locked --test ledger_evidence
+
   ledger:
     name: ledger proofs and writer exclusion
     runs-on: ubuntu-latest
