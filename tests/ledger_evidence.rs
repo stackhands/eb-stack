@@ -222,3 +222,122 @@ fn countersign_only_the_whole_authenticated_log() {
     run(cmd(root, "head", true), false);
     assert!(!root.join("envelope.json").exists());
 }
+
+fn evidence_call(
+    root: &Path,
+    allowed: bool,
+    name: &str,
+    arguments: &serde_json::Value,
+) -> serde_json::Value {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_eb-stack"));
+    command
+        .current_dir(root)
+        .env_clear()
+        .args(["mcp", "--workspace"])
+        .arg(root)
+        .arg("--read-root")
+        .arg(root.parent().unwrap().join("read"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if allowed {
+        command.env("EB_STACK_MCP_ALLOW_EVIDENCE_SIGNING", "1");
+    }
+    let mut child = command.spawn().unwrap();
+    let request = json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":name, "arguments":arguments}
+    });
+    writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    // A CLI print on the protocol stream would leave a second JSON value.
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["id"], 1, "{reply}");
+    reply["result"].clone()
+}
+
+fn test_arguments() -> serde_json::Value {
+    json!({
+        "origin":"lab", "tree":"release1", "key":"evidence.test.key",
+        "receipt":"receipt", "public_key":"evidence.test.pub",
+        "signature":"envelope.json"
+    })
+}
+
+#[test]
+fn mcp_signs_only_with_opt_in_and_returns_the_same_binding_as_verification() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    let root = workspace.as_path();
+    fs::create_dir(tmp.path().join("read")).unwrap();
+    pair(root, "evidence.test", "ML-DSA-65");
+    record(root, "release1");
+    let mut args = test_arguments();
+    let sign = "eb_ledger_sign_evidence";
+    let verify = "eb_ledger_verify_evidence";
+    let denied = evidence_call(root, false, sign, &args);
+    assert_eq!(denied["isError"], true, "{denied}");
+    assert!(denied
+        .to_string()
+        .contains("EB_STACK_MCP_ALLOW_EVIDENCE_SIGNING"));
+    assert!(!root.join("envelope.json").exists());
+
+    let ok = evidence_call(root, true, sign, &args);
+    assert_eq!(ok["isError"], false, "{ok}");
+    let binding = &ok["structuredContent"]["binding"];
+    assert_eq!(binding["role"], "receipt");
+    let line = ok["structuredContent"]["text"].as_str().unwrap();
+    assert_eq!(
+        &serde_json::from_str::<serde_json::Value>(line).unwrap(),
+        binding
+    );
+    assert_eq!(evidence_call(root, true, sign, &args)["isError"], true);
+    assert_eq!(evidence_call(root, false, verify, &args)["isError"], true);
+    args.as_object_mut().unwrap().remove("key");
+    let checked = evidence_call(root, false, verify, &args);
+    assert_eq!(checked["isError"], false, "{checked}");
+    assert_eq!(checked["structuredContent"], ok["structuredContent"]);
+    args["origin"] = json!("other");
+    assert_eq!(evidence_call(root, false, verify, &args)["isError"], true);
+}
+
+#[test]
+fn mcp_keeps_test_keys_and_signature_writes_inside_the_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    let root = workspace.as_path();
+    fs::create_dir(tmp.path().join("read")).unwrap();
+    pair(root, "evidence.test", "ML-DSA-65");
+    record(root, "release1");
+    let sign = "eb_ledger_sign_evidence";
+    let key = root.join("evidence.test.key");
+    for path in ["../read/evidence.test.key", "another.key"] {
+        fs::rename(&key, root.join(path)).unwrap();
+        let mut args = test_arguments();
+        args["key"] = json!(path);
+        let denied = evidence_call(root, true, sign, &args);
+        assert_eq!(denied["isError"], true, "{denied}");
+        assert!(denied.to_string().contains("argument key"));
+        fs::rename(root.join(path), &key).unwrap();
+    }
+    std::os::unix::fs::symlink(&key, root.join("linked")).unwrap();
+    for (field, value) in [
+        ("key", "linked"),
+        ("openssl", "/bin/false"),
+        ("signature", "../read/envelope.json"),
+        ("log", "history"),
+    ] {
+        let mut args = test_arguments();
+        args[field] = json!(value);
+        let denied = evidence_call(root, true, sign, &args);
+        assert_eq!(denied["isError"], true, "{field}: {denied}");
+    }
+    assert!(!tmp.path().join("read/envelope.json").exists());
+    assert!(!root.join("envelope.json").exists());
+}

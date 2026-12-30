@@ -455,6 +455,8 @@ another one.
   `eb_rebuild_set`, `eb_easyblock_reach`;
 - `eb_repro_summary`;
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`, `eb_ledger_find`,
+  `eb_ledger_sign_evidence` (opt-in, disposable workspace key only),
+  `eb_ledger_verify_evidence`,
   `eb_ledger_show`, `eb_ledger_verify`, `eb_ledger_prove`, `eb_ledger_backfill`,
   `eb_ledger_anchor`, `eb_ledger_verify_anchors`, `eb_ledger_project`,
   `eb_ledger_ingest_bot`, `eb_ledger_ingest_closure`, `eb_ledger_move`.

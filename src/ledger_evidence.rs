@@ -4,8 +4,8 @@
 //! OpenSSL handles the private key and all ML-DSA operations. The receipt or
 //! signed head remains byte-for-byte readable by existing consumers.
 
+use crate::ledger;
 use anyhow::{bail, ensure, Context, Result};
-use eb_stack::ledger;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -29,8 +29,10 @@ const SPKI_PREFIX: &[u8] = &[
     0x12, 0x03, 0x82, 0x07, 0xa1, 0x00,
 ];
 
+/// A request to sign evidence using the owner-only key supplied by the operator.
 #[derive(clap::Args, Debug)]
-pub(crate) struct Sign {
+pub struct Sign {
+    /// Input, expected scope and destination of the detached signature.
     #[command(flatten)]
     pub evidence: Evidence,
     /// Private ML-DSA-65 PEM credential, accessible only to its owner.
@@ -38,35 +40,36 @@ pub(crate) struct Sign {
     pub key: PathBuf,
 }
 
+/// Input and independent trust pins for one receipt or log head.
 #[derive(clap::Args, Debug)]
-pub(crate) struct Evidence {
+pub struct Evidence {
     /// Canonical receipt before the ledger assigns an index and id.
     #[arg(long, required_unless_present = "head", conflicts_with = "head")]
-    receipt: Option<PathBuf>,
+    pub(crate) receipt: Option<PathBuf>,
     /// Signed Ed25519 head to countersign or verify.
     #[arg(long, requires_all = ["log", "ledger_key"])]
-    head: Option<PathBuf>,
+    pub(crate) head: Option<PathBuf>,
     /// Complete JSON Lines log under the head.
     #[arg(long, requires = "head")]
-    log: Option<PathBuf>,
+    pub(crate) log: Option<PathBuf>,
     /// Pinned Ed25519 publisher key, required for a head.
     #[arg(long, requires = "head")]
-    ledger_key: Option<PathBuf>,
+    pub(crate) ledger_key: Option<PathBuf>,
     /// Trusted site name, independent of the supplied document.
     #[arg(long)]
-    origin: String,
+    pub(crate) origin: String,
     /// Release identifier recorded in the stack field.
     #[arg(long)]
-    tree: String,
+    pub(crate) tree: String,
     /// Pinned ML-DSA-65 public key for this site and role, in PEM.
     #[arg(long)]
-    public_key: PathBuf,
+    pub(crate) public_key: PathBuf,
     /// Detached JSON envelope. Signing requires a new file.
     #[arg(long)]
-    signature: PathBuf,
+    pub(crate) signature: PathBuf,
     /// Absolute path to a trusted OpenSSL 3.5 or newer executable.
     #[arg(long, default_value = "/usr/bin/openssl")]
-    openssl: PathBuf,
+    pub(crate) openssl: PathBuf,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
@@ -293,7 +296,11 @@ impl Evidence {
         }
     }
 
-    pub(crate) fn run(self, key: Option<&Path>) -> Result<()> {
+    /// Sign with `key` or verify the existing envelope and return its binding as JSON.
+    ///
+    /// # Errors
+    /// Reject a mismatched document, scope or key and any provider or I/O error.
+    pub fn run(self, key: Option<&Path>) -> Result<String> {
         use std::os::unix::fs::PermissionsExt;
         check_scope(&self.origin)?;
         check_scope(&self.tree)?;
@@ -350,7 +357,6 @@ impl Evidence {
         if key.is_some() {
             write_new(&self.signature, &envelope)?;
         }
-        println!("{}", serde_json::to_string(&envelope.binding)?);
-        Ok(())
+        Ok(serde_json::to_string(&envelope.binding)?)
     }
 }

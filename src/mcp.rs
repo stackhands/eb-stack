@@ -506,6 +506,31 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
         &[("log", W), ("tiles", W), ("public_key", R)],
     ),
     ("eb_ledger_show", &[("log", W)]),
+    #[cfg(unix)]
+    (
+        "eb_ledger_sign_evidence",
+        &[
+            ("receipt", R),
+            ("head", R),
+            ("log", R),
+            ("ledger_key", R),
+            ("public_key", R),
+            ("key", R),
+            ("signature", W),
+        ],
+    ),
+    #[cfg(unix)]
+    (
+        "eb_ledger_verify_evidence",
+        &[
+            ("receipt", R),
+            ("head", R),
+            ("log", R),
+            ("ledger_key", R),
+            ("public_key", R),
+            ("signature", R),
+        ],
+    ),
     (
         "eb_ledger_verify",
         &[
@@ -1615,6 +1640,43 @@ fn tool_catalog() -> Vec<Value> {
                 ("json", "boolean"),
             ],
         ),
+        #[cfg(unix)]
+        tool_with_optional(
+            "eb_ledger_sign_evidence",
+            "Sign a test receipt or a complete signed head with a disposable workspace key. Requires operator opt-in. Same checks as `ledger sign-evidence`.",
+            &[
+                ("origin", "string"),
+                ("tree", "string"),
+                ("public_key", "string"),
+                ("signature", "string"),
+                ("key", "string"),
+            ],
+            &[
+                ("receipt", "string"),
+                ("head", "string"),
+                ("log", "string"),
+                ("ledger_key", "string"),
+                ("openssl", "string"),
+            ],
+        ),
+        #[cfg(unix)]
+        tool_with_optional(
+            "eb_ledger_verify_evidence",
+            "Verify detached ML-DSA-65 evidence for a receipt or a complete signed head against a site, tree and public key. Same checks as `ledger verify-evidence`.",
+            &[
+                ("origin", "string"),
+                ("tree", "string"),
+                ("public_key", "string"),
+                ("signature", "string"),
+            ],
+            &[
+                ("receipt", "string"),
+                ("head", "string"),
+                ("log", "string"),
+                ("ledger_key", "string"),
+                ("openssl", "string"),
+            ],
+        ),
         tool_with_optional(
             "eb_ledger_verify",
             "Check that a ledger record is in a signed head (record and head), or that one signed head extends another (from and to), and that the tile log extends the head with the same lines. With links, fail when a link does not name an earlier record of the same module and target. Same checks as `ledger verify`.",
@@ -1957,6 +2019,10 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_ledger_tiles" => ledger_tiles_tool(arguments),
         "eb_ledger_find" => ledger_find_tool(arguments),
         "eb_ledger_show" => ledger_show_tool(arguments),
+        #[cfg(unix)]
+        "eb_ledger_sign_evidence" => ledger_evidence_tool(arguments, true),
+        #[cfg(unix)]
+        "eb_ledger_verify_evidence" => ledger_evidence_tool(arguments, false),
         "eb_ledger_verify" => ledger_verify_tool(arguments),
         "eb_ledger_prove" => ledger_prove_tool(arguments),
         "eb_ledger_backfill" => ledger_maintenance_tool(name, arguments),
@@ -5295,6 +5361,66 @@ fn ledger_show_tool(arguments: &Value) -> Result<Value, String> {
         "text": report.stdout,
         "records": report.records,
     }))
+}
+
+/// A server can sign examples only with its workspace's disposable key.
+/// A read root never grants signing authority. The CLI runs production jobs.
+#[cfg(unix)]
+fn evidence_test_key(arguments: &Value) -> Result<PathBuf, String> {
+    const OPT_IN: &str = "EB_STACK_MCP_ALLOW_EVIDENCE_SIGNING";
+    if std::env::var(OPT_IN).as_deref() != Ok("1") {
+        return Err(format!(
+            "evidence signing is off on this server ({OPT_IN}=1 is not set)"
+        ));
+    }
+    let key = required_path(arguments, "key")?;
+    confine_write("key", &key)?;
+    let root = configured_workspace_root()?
+        .canonicalize()
+        .map_err(|error| format!("workspace: {error}"))?;
+    let expected = root.join("evidence.test.key");
+    if key.is_symlink() || key.canonicalize().as_ref().ok() != Some(&expected) {
+        return Err("argument key: expected evidence.test.key in the workspace root".into());
+    }
+    Ok(expected)
+}
+
+#[cfg(unix)]
+fn ledger_evidence_tool(arguments: &Value, signing: bool) -> Result<Value, String> {
+    const PROVIDER: &str = "/usr/bin/openssl";
+    if arguments.get("openssl").is_some() && required_string(arguments, "openssl")? != PROVIDER {
+        return Err("argument openssl: the operator fixes the provider at /usr/bin/openssl".into());
+    }
+    let key = if signing {
+        Some(evidence_test_key(arguments)?)
+    } else {
+        if arguments.get("key").is_some() {
+            return Err("verification takes a public key only".into());
+        }
+        None
+    };
+    let input = |name: &str| {
+        arguments
+            .get(name)
+            .map(|_| required_path(arguments, name))
+            .transpose()
+    };
+    let request = crate::ledger_evidence::Evidence {
+        receipt: input("receipt")?,
+        head: input("head")?,
+        log: input("log")?,
+        ledger_key: input("ledger_key")?,
+        origin: required_string(arguments, "origin")?,
+        tree: required_string(arguments, "tree")?,
+        public_key: required_path(arguments, "public_key")?,
+        signature: required_path(arguments, "signature")?,
+        openssl: PROVIDER.into(),
+    };
+    let text = request
+        .run(key.as_deref())
+        .map_err(|error| format!("{error:#}"))?;
+    let binding: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    Ok(json!({"text": format!("{text}\n"), "binding": binding}))
 }
 
 fn ledger_verify_tool(arguments: &Value) -> Result<Value, String> {

@@ -58,6 +58,8 @@ mod install_prefix;
 pub mod jenkins;
 pub mod ledger;
 #[cfg(unix)]
+pub mod ledger_evidence;
+#[cfg(unix)]
 pub mod ledger_maintenance;
 pub mod ledger_provider;
 pub mod ledger_tiles;

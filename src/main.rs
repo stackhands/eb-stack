@@ -1,14 +1,13 @@
 //! Version-one command surface for canonical package planning and build campaigns.
 
-#[cfg(unix)]
-mod ledger_evidence;
-
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use eb_stack::campaign::{
     claim_finding, resolve_finding, run_campaign as execute_campaign, CampaignRequest,
     CampaignStatus, FindingResolution,
 };
+#[cfg(unix)]
+use eb_stack::ledger_evidence;
 use eb_stack::package::{StackPolicy, STACK_POLICY_SCHEMA_VERSION};
 use eb_stack::package_config::PackageConfigLayer;
 use eb_stack::package_sources::{PackageSourceRoots, SourceRootKind};
@@ -3203,9 +3202,9 @@ fn run_ledger(command: LedgerCommand) -> Result<()> {
     use eb_stack::ledger;
     match command {
         #[cfg(unix)]
-        LedgerCommand::SignEvidence(args) => args.evidence.run(Some(&args.key))?,
+        LedgerCommand::SignEvidence(args) => println!("{}", args.evidence.run(Some(&args.key))?),
         #[cfg(unix)]
-        LedgerCommand::VerifyEvidence(args) => args.run(None)?,
+        LedgerCommand::VerifyEvidence(args) => println!("{}", args.run(None)?),
         LedgerCommand::Append {
             record,
             log,
