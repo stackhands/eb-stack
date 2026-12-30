@@ -80,6 +80,8 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~campaign finding resolve~ | Resolve a claimed finding with an action, evidence, and the paths it changed |
 | ~ledger append~ | Append one event record to a per-stack ledger as a canonical JSON line and to its tile log, and sign the new head |
 | ~ledger head~ | Sign a ledger's current head and the tile log's checkpoint, for a published anchor |
+| ~ledger sign-evidence~ | Sign a canonical build receipt or countersign an authenticated head with ML-DSA-65 |
+| ~ledger verify-evidence~ | Check a detached signature against the bytes, role, origin, tree and public key |
 | ~ledger tiles~ | Write the tile log beside a ledger, or bring it up to date |
 | ~ledger find~ | Find records by ~field=value~ keys through the tile log's sidecars, each proven in the checkpoint |
 | ~ledger show~ | List ledger records newest first, for one module or software name, or say what provided a module at a time |
@@ -2599,6 +2601,44 @@ See [[file:campaigns.org][campaign state and typed findings]] for the serialized
 state, claim ladder, class/disposition table, and repair protocol.
 
 * Ledger commands
+
+On Unix, use OpenSSL 3.5 or newer for detached ML-DSA-65 signatures.
+The verifier takes its site, release and public key from trusted configuration.
+Keep each private key in the signing job, away from build commands, the log
+and the source cache. The key must have a single link and owner-only access.
+Use a separate public key for each role. Use ~--openssl~ to name an absolute
+executable path when the provider is installed elsewhere.
+
+The receipt is one canonical JSON object followed by a line feed. It carries
+the build event identifier as 64 lowercase hexadecimal digits. Review the build
+result before signing. Keep the exact receipt alongside its detached signature
+when the ledger assigns an index and a record identifier.
+
+#+begin_src bash
+eb-stack ledger sign-evidence --origin example.org --tree 2026.06 \
+  --receipt receipt.json --key builder.pem --public-key builder.pub \
+  --signature receipt.sig.json
+eb-stack ledger verify-evidence --origin example.org --tree 2026.06 \
+  --receipt receipt.json --public-key builder.pub --signature receipt.sig.json
+#+end_src
+
+The checkpoint command first verifies the Ed25519 signature, the entire log
+and its tree. Keep the log at the same revision as the head being checked.
+A previous trusted checkpoint still supplies the continuity check with
+~ledger verify --from~. Signing refuses to replace an existing envelope.
+
+#+begin_src bash
+eb-stack ledger sign-evidence --origin example.org --tree 2026.06 \
+  --head head.json --log ledger/2026.06.jsonl --ledger-key publisher.pub \
+  --key checkpoint.pem --public-key checkpoint.pub --signature head.sig.json
+eb-stack ledger verify-evidence --origin example.org --tree 2026.06 \
+  --head head.json --log ledger/2026.06.jsonl --ledger-key publisher.pub \
+  --public-key checkpoint.pub --signature head.sig.json
+#+end_src
+
+Before a writer creates a version 3 pack, upgrade every program that reads
+or writes that pack to rfc9162 0.16.0 or newer. Existing version 1 and 2 packs
+remain readable. Detached signatures do not change log entries or their proofs.
 
 #+begin_src bash
 eb-stack ledger append RECORD.json \
