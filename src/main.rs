@@ -607,9 +607,15 @@ enum ReproCommand {
 enum LedgerCommand {
     /// Sign a build receipt or countersign a complete, authenticated log head with ML-DSA-65.
     #[cfg(unix)]
+    #[command(
+        after_long_help = "Examples:\n  eb-stack ledger sign-evidence --receipt receipt.json --origin lab --tree 2026.06 --key builder.pem --public-key builder.pub --signature receipt.sig.json\n  eb-stack ledger sign-evidence --head head.json --log stack.jsonl --ledger-key ledger.pub --origin lab --tree 2026.06 --key publisher.pem --public-key publisher.pub --signature head.sig.json"
+    )]
     SignEvidence(ledger_evidence::Sign),
     /// Check detached ML-DSA-65 evidence against a supplied public key, site and tree.
     #[cfg(unix)]
+    #[command(
+        after_long_help = "Examples:\n  eb-stack ledger verify-evidence --receipt receipt.json --origin lab --tree 2026.06 --public-key builder.pub --signature receipt.sig.json\n  eb-stack ledger verify-evidence --head head.json --log stack.jsonl --ledger-key ledger.pub --origin lab --tree 2026.06 --public-key publisher.pub --signature head.sig.json"
+    )]
     VerifyEvidence(ledger_evidence::Evidence),
     /// Append one record to the log and its tile log, and sign the new head.
     ///
