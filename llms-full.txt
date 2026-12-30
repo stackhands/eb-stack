@@ -10015,7 +10015,7 @@ table. `reverse=0` again, for the same reason as the CMakeMake run.
 
 # The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 75 tools. `tools/list` prints
+The Model Context Protocol (MCP) catalog has 77 tools. `tools/list` prints
 their names:
 
 ```bash
@@ -10091,6 +10091,8 @@ eb_ledger_head
 eb_ledger_tiles
 eb_ledger_find
 eb_ledger_show
+eb_ledger_sign_evidence
+eb_ledger_verify_evidence
 eb_ledger_verify
 eb_ledger_prove
 eb_ledger_backfill
@@ -10102,7 +10104,7 @@ eb_ledger_ingest_closure
 eb_ledger_move
 ```
 
-That is 75 tools.
+That is 77 tools.
 `eb_stack_sbom` writes the CycloneDX file `stack sbom` writes.
 Its `tools/list` description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 `eb_stack_sbom` reads the Cbc lock. The server writes only inside its
@@ -13437,6 +13439,7 @@ plus sandboxed recipe and easyblock tools:
 - `eb_repro_summary`;
 - `eb_ledger_append`, `eb_ledger_head`, `eb_ledger_tiles`,
   `eb_ledger_find`, `eb_ledger_show`, `eb_ledger_verify`,
+  `eb_ledger_sign_evidence`, `eb_ledger_verify_evidence`,
   `eb_ledger_prove`, `eb_ledger_backfill`, `eb_ledger_anchor`,
   `eb_ledger_verify_anchors`, `eb_ledger_project`, `eb_ledger_ingest_bot`,
   `eb_ledger_ingest_closure`, `eb_ledger_move`.
@@ -13858,7 +13861,7 @@ absolute path there.
 
 # Tools
 
-The catalog has 75 tools. `tools/list` returns one tool for each CLI
+The catalog has 77 tools. `tools/list` returns one tool for each CLI
 command in the table, and the recipe and easyblock tools that have no
 command. `mcp` publishes that catalog and has no tool of its own. Each
 command's tool calls the same runner as that command. The `text` field
@@ -13916,6 +13919,8 @@ name in the schema `tools/list` returns. The
 | `ledger tiles` | `eb_ledger_tiles` |
 | `ledger find` | `eb_ledger_find` |
 | `ledger show` | `eb_ledger_show` |
+| `ledger sign-evidence` | `eb_ledger_sign_evidence` |
+| `ledger verify-evidence` | `eb_ledger_verify_evidence` |
 | `ledger verify` | `eb_ledger_verify` |
 | `ledger prove` | `eb_ledger_prove` |
 | `ledger backfill` | `eb_ledger_backfill` |
@@ -13931,6 +13936,19 @@ name in the schema `tools/list` returns. The
 | `component-reach` | `eb_component_reach` |
 | `where` | `eb_where` |
 | `stack inventory` | `eb_stack_inventory` |
+
+On Unix, give `eb_ledger_verify_evidence` the expected `origin`, `tree`,
+`public_key` and `signature`. Supply either `receipt` or all three of
+`head`, `log` and `ledger_key`. The result includes the verified `binding`
+and the CLI output in `text`. Both evidence tools use `/usr/bin/openssl`.
+The optional `openssl` argument must name that exact path.
+
+Use `eb_ledger_sign_evidence` only for rehearsals. It takes the same inputs
+and requires `key`. The server refuses to sign unless the operator sets
+`EB_STACK_MCP_ALLOW_EVIDENCE_SIGNING=1` before starting it. Create an
+owner-only disposable key named `evidence.test.key` directly under the
+workspace root. Keep service credentials outside the workspace and every
+read root. Run the CLI in the isolated signing job for production.
 
 These tools edit files or run EasyBuild. They are not CLI commands.
 
@@ -14095,6 +14113,8 @@ element.
 | `eb_ledger_tiles` | - | `log`, `tiles` |
 | `eb_ledger_find` | `public_key` | `log`, `tiles` |
 | `eb_ledger_show` | - | `log` |
+| `eb_ledger_sign_evidence` | `receipt`, `head`, `log`, `ledger_key`, `public_key`, `key` (workspace only) | `signature` |
+| `eb_ledger_verify_evidence` | `receipt`, `head`, `log`, `ledger_key`, `public_key`, `signature` | - |
 | `eb_ledger_verify` | `public_key`, `head`, `from`, `to` | `log`, `tiles` |
 | `eb_ledger_prove` | `head`, `public_key` | `log`, `out` |
 | `eb_ledger_backfill` | `key`, `public_key`, `manifest` | `log`, `head` |
