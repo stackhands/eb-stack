@@ -295,7 +295,7 @@ jobs:
             --test toolchain_hierarchy_parity \
             --test jenkins_build_list \
             --test lint_fixtures \
-            --test llms_txt \
+            --test manual_index \
             --test mcp_registry \
             --test mcp_stdio \
             --test observed_bindings_cli \

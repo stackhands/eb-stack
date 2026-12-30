@@ -8,14 +8,14 @@ fn repo() -> PathBuf {
 }
 
 #[test]
-fn llms_txt_matches_the_org_manual() {
+fn manual_index_matches_the_org_manual() {
     let root = repo();
     let output = Command::new("python3")
-        .arg(root.join("scripts/gen-llms-txt.py"))
+        .arg(root.join("scripts/manual_text.py"))
         .arg("--check")
         .current_dir(&root)
         .output()
-        .expect("python3 scripts/gen-llms-txt.py --check");
+        .expect("python3 scripts/manual_text.py --check");
     assert!(
         output.status.success(),
         "stdout:\n{}\nstderr:\n{}",
@@ -63,7 +63,7 @@ fn llms_txt_matches_the_org_manual() {
 
     // Org code (~...~) and verbatim (=...=) markers each render as one
     // backtick span, even when they contain or sit next to an equals sign.
-    // A regression in scripts/gen-llms-txt.py once paired the equals inside
+    // A regression in scripts/manual_text.py once paired the equals inside
     // one span with the equals of a following span, splicing a backtick over
     // the equals that belonged in the text.
     for span in [
@@ -84,24 +84,24 @@ fn llms_txt_matches_the_org_manual() {
     }
 
     let pages = Command::new("python3")
-        .arg(root.join("scripts/gen-llms-txt.py"))
+        .arg(root.join("scripts/manual_text.py"))
         .arg("--pages-only")
         .current_dir(&root)
         .output()
-        .expect("python3 scripts/gen-llms-txt.py --pages-only");
+        .expect("python3 scripts/manual_text.py --pages-only");
     assert!(
         pages.status.success(),
         "stdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&pages.stdout),
         String::from_utf8_lossy(&pages.stderr)
     );
-    assert!(root.join("docs/llm/reference/cli.md").is_file());
+    assert!(root.join("docs/markdown/reference/cli.md").is_file());
 }
 
 /// Every link the generated public files carry stays within the public
 /// document manifest, `scripts/leakguard.toml`, which names CONTRIBUTING.md as
-/// the contributor entry; `scripts/llms_leakguard.py` is the pre-check
-/// `gen-llms-txt.py` runs.
+/// the contributor entry; `scripts/manual_links.py` is the pre-check
+/// `manual_text.py` runs.
 #[test]
 fn public_links_stay_within_the_manifest() {
     let root = repo();
@@ -110,10 +110,10 @@ fn public_links_stay_within_the_manifest() {
     assert!(config.contains("\"CONTRIBUTING.md\""), "{config}");
     assert!(config.contains("public_repo_prefixes"), "{config}");
     let output = Command::new("python3")
-        .arg(root.join("scripts/llms_leakguard.py"))
+        .arg(root.join("scripts/manual_links.py"))
         .current_dir(&root)
         .output()
-        .expect("python3 scripts/llms_leakguard.py");
+        .expect("python3 scripts/manual_links.py");
     assert!(
         output.status.success(),
         "stdout:\n{}\nstderr:\n{}",
@@ -124,16 +124,16 @@ fn public_links_stay_within_the_manifest() {
 
 /// The manifest check canonicalizes repository links: traversal out of a
 /// public directory, encoded dot segments, backslashes, other refs and raw
-/// forms all follow the manifest. `scripts/test_llms_leakguard.py` holds the
+/// forms all follow the manifest. `scripts/test_manual_links.py` holds the
 /// cases.
 #[test]
 fn the_manifest_check_rejects_traversal_and_other_refs() {
     let root = repo();
     let output = Command::new("python3")
-        .args(["-m", "unittest", "scripts.test_llms_leakguard"])
+        .args(["-m", "unittest", "scripts.test_manual_links"])
         .current_dir(&root)
         .output()
-        .expect("python3 -m unittest scripts.test_llms_leakguard");
+        .expect("python3 -m unittest scripts.test_manual_links");
     assert!(
         output.status.success(),
         "stdout:\n{}\nstderr:\n{}",
