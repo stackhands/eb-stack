@@ -236,7 +236,9 @@ fn sign(openssl: &Path, message: &Path, key: &Path) -> Result<Vec<u8>> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(key)
         .context("open signing credential")?;
-    let meta = credential.metadata().context("inspect signing credential")?;
+    let meta = credential
+        .metadata()
+        .context("inspect signing credential")?;
     // SAFETY: geteuid has no preconditions and accesses no caller memory.
     let uid = unsafe { libc::geteuid() };
     ensure!(
