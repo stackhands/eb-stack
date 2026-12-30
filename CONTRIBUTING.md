@@ -125,5 +125,5 @@ Verify the binary surface:
 ```bash
 cargo build --release
 ./target/release/eb-stack --version
-# prints eb-stack 0.21.0
+# prints eb-stack 0.22.0
 ```

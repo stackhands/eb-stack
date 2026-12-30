@@ -4,6 +4,51 @@ All notable changes to this project are documented here.
 
 <!-- towncrier release notes start -->
 
+## 0.22.0 - 2026-12-30
+
+### Added
+
+- Bounded fuzz targets cover easyconfig parsing, easystack entries, command-line specs, and domain, version and modulerc parsing.
+  Patch options, OSV, SBOM and manifest documents, Spack, wheel, PyPI, CRAN and Cargo metadata, and easyconfig emission have targets of their own.
+  The test suite replays a committed corpus, and `fuzz/bounded.sh` runs the cargo-fuzz targets.
+  Lean 4, Temporal Logic of Actions and Comparator checks cover the scratch gate, the replay, and the recorded-path, percent-escape, PEP 508, wide-digit, remote-patch, Spack-pin and patch-level fixes.
+  The same checks cover a digit run past `u64` in `numeric_components` and a series ceiling at `u64::MAX`.
+  They cover an open series below the successor of the nearest earlier component that has one.
+  They cover a toolchain-family split on a character boundary.
+  `guess_patch_level` counts a `.` component as one strip level, so a patch from `diff -ru ./pkg.orig ./pkg` keeps the `-p2` level that EasyBuild gives it.
+- Sign build receipts and countersign verified ledger heads with ML-DSA-65 on Unix. Detached signatures bind the site, release, role, public key and exact input bytes. The server verifies evidence and signs examples only when the operator enables a disposable workspace key.
+  A CLI signing job can supply its credential on an owner-only pipe.
+
+### Fixed
+
+- Recorded OSV files and the patch level probe stay inside their directory.
+  A percent escape in a package URL takes only hexadecimal digits.
+  A PEP 508 requirement keeps its pin after an extras list, and only the `extra` marker skips it.
+  A version digit run past `u64` is `u64::MAX`, the number `tokenize` keeps.
+  A caret, tilde, compatible release or star series at `u64::MAX` stays open above the floor.
+  That open series stays below the successor of the nearest earlier component that has one, walking past earlier components that are also `u64::MAX`.
+  A later numeric field of a version inside that series is kept.
+  A toolchain family label is split only on a character boundary.
+  A remote patch name is one file segment, and a Spack `==` pin stays exact.
+  A digit-free Spack star is any version, and the plan stores no constraint for it.
+- The Cargo source package includes `tests/fuzz_corpus`, which `src/fuzz_harness.rs` embeds.
+  The Cargo manifest in that corpus is named `Cargo.toml.seed`, because Cargo leaves a nested `Cargo.toml` out of the package.
+- The `eb-where` helper is run only from the absolute path in `EB_WHERE_BIN` or from beside the `eb-stack` executable, and only when the file and its directory belong to root or to the caller and have no group or other write bit. `PATH` is not searched. `stack inventory --key` and `where --verify` always run in `eb-stack` itself, so the signing key path and the verification verdict stay out of the helper.
+- The evidence commands recognize staged rollback receipts that identify the original completed record, both module hashes and the exchange phase.
+- The ledger uses rfc9162 0.16.0. Upgrade every reader and writer that shares a pack before creating a version 3 pack. Older packs stay readable.
+- `ledger backfill` and `ledger anchor` accept `--origin` and check the registered checkpoint before writing. Their MCP tools accept the same `origin` string.
+- `stack shard` no longer wraps around, or stops with an overflow panic in a debug build, when the weights of a shard, the prelude or a wave add up to more than 64 bits hold. The sum stops at the largest 64-bit value, and the packing compares the exact sums.
+
+### Documentation
+
+- The Rust API documentation builds again after `fuzz_harness` was added.
+
+### Changed
+
+- `pr-overlap --merge-order` orders pull requests through the `wavesched` crate instead of its own copy of the same algorithm. The orders stay the same.
+- `stack shard` plans through the `wavesched` crate instead of its own copy of the same algorithms. The plans stay the same.
+
+
 ## 0.21.0 - 2026-12-25
 
 ### Added
