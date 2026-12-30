@@ -2065,7 +2065,7 @@ which ~eb-stack where~ reads.
 | ~--generated-at RFC3339~ | Overrides the UTC timestamp |
 | ~--producer NAME~ | Producer string; ~eb-stack/VERSION~ when absent |
 | ~--json~ | Print a JSON summary |
-| ~--no-zig~ | Use the built-in Rust emitter even when the ~eb-where~ companion binary is on ~PATH~ or named by ~EB_WHERE_BIN~ |
+| ~--no-zig~ | Use the built-in Rust emitter even when a trusted ~eb-where~ companion binary sits beside ~eb-stack~ or is named by ~EB_WHERE_BIN~; a run with ~--key~ always uses it |
 
 * ~pr-overlap~
 
@@ -2519,7 +2519,7 @@ needs no job on the partition that owns the tree.
 | ~--targets~ | List the known targets with their shard and module counts |
 | ~--json~ | Machine-readable output |
 | ~--tsv~ | Tab-separated rows, in query mode only |
-| ~--no-zig~ | Use the built-in Rust engine even when the ~eb-where~ companion binary is on ~PATH~ or named by ~EB_WHERE_BIN~ |
+| ~--no-zig~ | Use the built-in Rust engine even when a trusted ~eb-where~ companion binary sits beside ~eb-stack~ or is named by ~EB_WHERE_BIN~; ~--verify~ always uses it |
 
 Every inventory file carries the public key of its signer. With a trusted
 key, a file must be signed by that key. Without one, an unsigned file is

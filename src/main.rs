@@ -167,8 +167,8 @@ enum Command {
     /// Reads signed shard inventories written by build shards into a shared
     /// world-readable `noarch` directory (`--inventory-dir` or
     /// `EB_STACK_INVENTORY_DIR`). Automatically accelerates through the static
-    /// Zig `eb-where` companion binary when present on `PATH` or via
-    /// `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback built in.
+    /// Zig `eb-where` companion binary when a trusted one sits beside this
+    /// program or is named by `EB_WHERE_BIN`; otherwise the Rust engine runs.
     #[command(
         after_long_help = "Examples:\n  eb-stack where dask --inventory-dir /sw/noarch/inventory\n  eb-stack where HDF5/1.14.6 --inventory-dir /sw/noarch/inventory --public-key inventory.pub\n  eb-stack where --targets --inventory-dir /sw/noarch/inventory\n  eb-stack where --verify --inventory-dir /sw/noarch/inventory --public-key inventory.pub"
     )]
@@ -2945,7 +2945,7 @@ enum StackCommand {
     /// world-readable (`0644`) shard inventory under `<out-dir>/shards/<target>/<shard>.json`.
     ///
     /// Accelerates via the static Zig `eb-where` companion binary when present
-    /// on `PATH` or via `EB_WHERE_BIN`, with a byte-compatible pure-Rust fallback.
+    /// beside this program or named by `EB_WHERE_BIN`; `--key` uses the Rust engine.
     #[command(
         after_long_help = "Examples:\n  eb-stack stack inventory --target x86_64-zen4 --shard shard-01 --modules-dir /sw/arch/zen4/modules/all --out-dir /sw/noarch/inventory --key /etc/eb-stack/inventory.pem\n  eb-stack stack inventory --target noarch --shard full --modules-dir /sw/noarch/modules/all --out-dir /sw/noarch/inventory"
     )]
@@ -5522,7 +5522,9 @@ fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
     };
     use std::ffi::OsString;
 
-    if !args.no_zig {
+    // A signing run stays in this process: the private key path is not
+    // handed to another program.
+    if !args.no_zig && args.key.is_none() {
         if let Some(bin) = find_eb_where_bin() {
             let mut zargs: Vec<OsString> = vec![
                 OsString::from("emit"),
@@ -5548,10 +5550,6 @@ fn run_stack_inventory(args: InventoryEmitArgs) -> Result<()> {
             if let Some(only) = &args.only_list {
                 zargs.push(OsString::from("--only-list"));
                 zargs.push(only.as_os_str().to_os_string());
-            }
-            if let Some(key) = &args.key {
-                zargs.push(OsString::from("--key"));
-                zargs.push(key.as_os_str().to_os_string());
             }
             if let Some(ts) = &args.generated_at {
                 zargs.push(OsString::from("--generated-at"));
@@ -5681,12 +5679,11 @@ fn run_where(args: WhereArgs) -> Result<()> {
         return Err(require_signature_needs_key());
     }
 
-    if !args.no_zig {
+    // Verify signatures in this process, including queries with a pinned key.
+    if !args.no_zig && !args.verify && public_key.is_none() {
         if let Some(bin) = find_eb_where_bin() {
             let mut zargs: Vec<OsString> = Vec::new();
-            if args.verify {
-                zargs.push(OsString::from("verify"));
-            } else if args.list_targets {
+            if args.list_targets {
                 zargs.push(OsString::from("targets"));
             } else {
                 zargs.push(OsString::from("query"));
@@ -5696,13 +5693,6 @@ fn run_where(args: WhereArgs) -> Result<()> {
             }
             zargs.push(OsString::from("--inventory-dir"));
             zargs.push(inventory_dir.as_os_str().to_os_string());
-            if let Some(pk) = &public_key {
-                zargs.push(OsString::from("--public-key"));
-                zargs.push(pk.as_os_str().to_os_string());
-            }
-            if args.require_signature {
-                zargs.push(OsString::from("--require-signature"));
-            }
             for t in &args.targets_filter {
                 zargs.push(OsString::from("--target"));
                 zargs.push(OsString::from(t));
