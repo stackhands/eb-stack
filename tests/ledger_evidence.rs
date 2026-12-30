@@ -52,10 +52,21 @@ fn command(root: &Path, role: &str, sign: bool, tree: &str, origin: &str) -> Com
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_eb-stack"));
     cmd.current_dir(root).args([
         "ledger",
-        if sign { "sign-evidence" } else { "verify-evidence" },
-        "--origin", origin, "--tree", tree,
-        "--openssl", provider(), "--public-key", "evidence.pub",
-        "--signature", "envelope.json",
+        if sign {
+            "sign-evidence"
+        } else {
+            "verify-evidence"
+        },
+        "--origin",
+        origin,
+        "--tree",
+        tree,
+        "--openssl",
+        provider(),
+        "--public-key",
+        "evidence.pub",
+        "--signature",
+        "envelope.json",
     ]);
     if sign {
         cmd.args(["--key", "evidence.key"]);
@@ -63,14 +74,26 @@ fn command(root: &Path, role: &str, sign: bool, tree: &str, origin: &str) -> Com
     if role == "receipt" {
         cmd.args(["--receipt", "receipt"]);
     } else {
-        cmd.args(["--head", "head", "--log", "history", "--ledger-key", "publisher.pub"]);
+        cmd.args([
+            "--head",
+            "head",
+            "--log",
+            "history",
+            "--ledger-key",
+            "publisher.pub",
+        ]);
     }
     cmd
 }
 
 fn run(mut command: Command, ok: bool) {
     let out = command.output().unwrap();
-    assert_eq!(out.status.success(), ok, "{command:?}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.success(),
+        ok,
+        "{command:?}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     if ok {
         let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(result["algorithm"], "ML-DSA-65");
@@ -94,16 +117,30 @@ fn receipt_requires_the_pinned_signer_scope_and_exact_bytes() {
     run(cmd(root, "receipt", false), true);
     run(cmd(root, "receipt", true), false);
     assert_eq!(fs::read(root.join("envelope.json")).unwrap(), original);
-    run(command(root, "receipt", false, "release1", "other.example"), false);
-    run(command(root, "receipt", false, "release2", "test.example"), false);
+    run(
+        command(root, "receipt", false, "release1", "other.example"),
+        false,
+    );
+    run(
+        command(root, "receipt", false, "release2", "test.example"),
+        false,
+    );
     let mut changed = receipt("release1");
     changed["module"] = json!("Other/2");
-    fs::write(root.join("receipt"), ledger::canonical(&changed).unwrap() + "\n").unwrap();
+    fs::write(
+        root.join("receipt"),
+        ledger::canonical(&changed).unwrap() + "\n",
+    )
+    .unwrap();
     run(cmd(root, "receipt", false), false);
     record(root, "release1");
     let mut altered: serde_json::Value = serde_json::from_slice(&original).unwrap();
     altered["signature"] = json!("00".repeat(3309));
-    fs::write(root.join("envelope.json"), serde_json::to_vec(&altered).unwrap()).unwrap();
+    fs::write(
+        root.join("envelope.json"),
+        serde_json::to_vec(&altered).unwrap(),
+    )
+    .unwrap();
     run(cmd(root, "receipt", false), false);
     fs::write(root.join("envelope.json"), original).unwrap();
     pair(root, "evidence", "ML-DSA-65");
@@ -128,7 +165,11 @@ fn refuses_unsealed_input_wrong_algorithm_and_broad_key_permissions() {
     fs::set_permissions(root.join("evidence.key"), fs::Permissions::from_mode(0o600)).unwrap();
     record(root, "release2");
     run(cmd(root, "receipt", true), false);
-    fs::write(root.join("receipt"), b"{\"stack\":\"release1\",\"stack\":\"other\"}\n").unwrap();
+    fs::write(
+        root.join("receipt"),
+        b"{\"stack\":\"release1\",\"stack\":\"other\"}\n",
+    )
+    .unwrap();
     run(cmd(root, "receipt", true), false);
     assert!(!root.join("envelope.json").exists());
 }
@@ -142,7 +183,11 @@ fn countersign_only_the_whole_authenticated_log() {
     record(root, "release1");
     let entry = ledger::seal_record(&receipt("release1"), 0, "").unwrap();
     let private = ledger::read_signing_key(&root.join("publisher.key")).unwrap();
-    let head = ledger::SignedHead::sign(std::slice::from_ref(&entry), &private, "2026-06-01T10:01:00Z");
+    let head = ledger::SignedHead::sign(
+        std::slice::from_ref(&entry),
+        &private,
+        "2026-06-01T10:01:00Z",
+    );
     fs::write(root.join("history"), entry.line.clone() + "\n").unwrap();
     fs::write(root.join("head"), serde_json::to_vec(&head).unwrap()).unwrap();
     run(cmd(root, "head", true), true);

@@ -25,8 +25,8 @@ const MAX_KEY: u64 = 64 * 1024;
 // RFC 9881, sections 2 and 5. DER SubjectPublicKeyInfo, OID
 // 2.16.840.1.101.3.4.3.18, absent parameters and 1952 public key bytes.
 const SPKI_PREFIX: &[u8] = &[
-    0x30, 0x82, 0x07, 0xb2, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48,
-    0x01, 0x65, 0x03, 0x04, 0x03, 0x12, 0x03, 0x82, 0x07, 0xa1, 0x00,
+    0x30, 0x82, 0x07, 0xb2, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03,
+    0x12, 0x03, 0x82, 0x07, 0xa1, 0x00,
 ];
 
 #[derive(clap::Args, Debug)]
@@ -95,10 +95,16 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
         .open(path)
         .with_context(|| format!("open {}", path.display()))?;
     let metadata = input.metadata()?;
-    ensure!(metadata.is_file() && metadata.len() <= limit, "expected a bounded regular file");
+    ensure!(
+        metadata.is_file() && metadata.len() <= limit,
+        "expected a bounded regular file"
+    );
     let mut bytes = Vec::new();
     input.take(limit + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 == metadata.len(), "input changed size while reading");
+    ensure!(
+        bytes.len() as u64 == metadata.len(),
+        "input changed size while reading"
+    );
     Ok(bytes)
 }
 
@@ -109,36 +115,63 @@ fn receipt(path: &Path, tree: &str) -> Result<Vec<u8>> {
     ledger::check_fields(record)?;
     ensure!(record["stack"] == tree, "receipt belongs to another tree");
     ensure!(
-        ["id", "index", "sig"].iter().all(|key| !record.contains_key(*key)),
+        ["id", "index", "sig"]
+            .iter()
+            .all(|key| !record.contains_key(*key)),
         "expected a receipt before ledger indexing"
     );
     ensure!(
-        matches!(record["action"].as_str(), Some("install" | "rebuild-inplace" | "rebuild-bump")),
+        matches!(
+            record["action"].as_str(),
+            Some("install" | "rebuild-inplace" | "rebuild-bump")
+        ),
         "receipt must describe a build"
     );
-    let id = value.pointer("/build/event_id").and_then(Value::as_str).context("missing build.event_id")?;
-    ensure!(rfc9162::from_hex(id).is_some() && id == id.to_ascii_lowercase(), "invalid build.event_id");
-    ensure!(raw == (ledger::canonical(&value)? + "\n").as_bytes(),
-        "expected one canonical receipt and a final line feed");
+    let id = value
+        .pointer("/build/event_id")
+        .and_then(Value::as_str)
+        .context("missing build.event_id")?;
+    ensure!(
+        rfc9162::from_hex(id).is_some() && id == id.to_ascii_lowercase(),
+        "invalid build.event_id"
+    );
+    ensure!(
+        raw == (ledger::canonical(&value)? + "\n").as_bytes(),
+        "expected one canonical receipt and a final line feed"
+    );
     Ok(raw)
 }
 
 fn head(path: &Path, log: &Path, key: &Path, tree: &str) -> Result<Vec<u8>> {
     let raw = read(path, MAX_KEY)?;
     let signed: ledger::SignedHead = serde_json::from_slice(&raw)?;
-    ensure!(serde_json::to_value(&signed)? == serde_json::from_slice::<Value>(&raw)?,
-        "unexpected head fields");
+    ensure!(
+        serde_json::to_value(&signed)? == serde_json::from_slice::<Value>(&raw)?,
+        "unexpected head fields"
+    );
     signed.check(&ledger::read_public_key(key)?)?;
     let entries = ledger::read_log(log)?;
-    ensure!(signed.size == entries.len() && signed.extends(&entries), "head does not cover this complete log");
-    ensure!(entries.iter().all(|e| e.record["stack"] == tree), "log contains another tree");
+    ensure!(
+        signed.size == entries.len() && signed.extends(&entries),
+        "head does not cover this complete log"
+    );
+    ensure!(
+        entries.iter().all(|e| e.record["stack"] == tree),
+        "log contains another tree"
+    );
     Ok(raw)
 }
 
 fn check_scope(name: &str) -> Result<()> {
-    ensure!(!name.is_empty() && name.len() <= 255 && !name.starts_with('.')
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-        "invalid evidence scope");
+    ensure!(
+        !name.is_empty()
+            && name.len() <= 255
+            && !name.starts_with('.')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+        "invalid evidence scope"
+    );
     Ok(())
 }
 
@@ -147,19 +180,30 @@ fn fingerprint(bytes: &[u8]) -> String {
 }
 
 fn signature_bytes(text: &str) -> Result<Vec<u8>> {
-    ensure!(text.len() == 2 * SIGNATURE_LEN && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "invalid signature encoding");
-    (0..text.len()).step_by(2)
-        .map(|n| u8::from_str_radix(&text[n..n+2], 16).context("invalid signature byte"))
+    ensure!(
+        text.len() == 2 * SIGNATURE_LEN
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "invalid signature encoding"
+    );
+    (0..text.len())
+        .step_by(2)
+        .map(|n| u8::from_str_radix(&text[n..n + 2], 16).context("invalid signature byte"))
         .collect()
 }
 
 fn write_new(path: &Path, envelope: &Envelope) -> Result<()> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     serde_json::to_writer(&mut tmp, envelope)?;
     tmp.write_all(b"\n")?;
     tmp.as_file().sync_all()?;
-    tmp.persist_noclobber(path).context("publish detached signature without replacing a file")?;
+    tmp.persist_noclobber(path)
+        .context("publish detached signature without replacing a file")?;
     File::open(parent)?.sync_all()?;
     Ok(())
 }
@@ -175,9 +219,14 @@ fn public_der(openssl: &Path, pin: &Path) -> Result<Vec<u8>> {
         .args(["pkey", "-pubin", "-in"])
         .arg(pin)
         .args(["-outform", "DER"])
-        .output().context("read public key with OpenSSL")?;
-    ensure!(key.status.success() && key.stdout.len() == SPKI_PREFIX.len() + 1952
-        && key.stdout.starts_with(SPKI_PREFIX), "expected an ML-DSA-65 public key");
+        .output()
+        .context("read public key with OpenSSL")?;
+    ensure!(
+        key.status.success()
+            && key.stdout.len() == SPKI_PREFIX.len() + 1952
+            && key.stdout.starts_with(SPKI_PREFIX),
+        "expected an ML-DSA-65 public key"
+    );
     Ok(key.stdout)
 }
 
@@ -185,17 +234,26 @@ fn sign(openssl: &Path, message: &Path, key: &Path) -> Result<Vec<u8>> {
     let meta = fs::symlink_metadata(key).context("inspect signing credential")?;
     // SAFETY: geteuid has no preconditions and accesses no caller memory.
     let uid = unsafe { libc::geteuid() };
-    ensure!(meta.is_file() && meta.uid() == uid && meta.nlink() == 1 &&
-        meta.mode() & 0o077 == 0 && meta.len() <= MAX_KEY,
-        "expected an owner-only, single-link signing credential");
+    ensure!(
+        meta.is_file()
+            && meta.uid() == uid
+            && meta.nlink() == 1
+            && meta.mode() & 0o077 == 0
+            && meta.len() <= MAX_KEY,
+        "expected an owner-only, single-link signing credential"
+    );
     let output = provider(openssl)
         .args(["pkeyutl", "-sign", "-inkey"])
         .arg(key.canonicalize()?)
-        .arg("-in").arg(message)
+        .arg("-in")
+        .arg(message)
         .args(["-pkeyopt", CONTEXT])
-        .output().context("start OpenSSL for signing")?;
-    ensure!(output.status.success() && output.stdout.len() == SIGNATURE_LEN,
-        "OpenSSL could not sign with ML-DSA-65");
+        .output()
+        .context("start OpenSSL for signing")?;
+    ensure!(
+        output.status.success() && output.stdout.len() == SIGNATURE_LEN,
+        "OpenSSL could not sign with ML-DSA-65"
+    );
     Ok(output.stdout)
 }
 
@@ -203,11 +261,17 @@ fn verify(openssl: &Path, message: &Path, public: &Path, signature: &Path) -> Re
     let result = provider(openssl)
         .args(["pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey"])
         .arg(public)
-        .arg("-in").arg(message)
-        .arg("-sigfile").arg(signature)
+        .arg("-in")
+        .arg(message)
+        .arg("-sigfile")
+        .arg(signature)
         .args(["-pkeyopt", CONTEXT])
-        .output().context("start OpenSSL for verification")?;
-    ensure!(result.status.success(), "ML-DSA-65 signature did not verify");
+        .output()
+        .context("start OpenSSL for verification")?;
+    ensure!(
+        result.status.success(),
+        "ML-DSA-65 signature did not verify"
+    );
     Ok(())
 }
 
@@ -215,7 +279,9 @@ impl Evidence {
     fn input(&self) -> Result<(&'static str, Vec<u8>)> {
         match (&self.receipt, &self.head, &self.log, &self.ledger_key) {
             (Some(path), None, None, None) => Ok(("receipt", receipt(path, &self.tree)?)),
-            (None, Some(path), Some(log), Some(key)) => Ok(("head", head(path, log, key, &self.tree)?)),
+            (None, Some(path), Some(log), Some(key)) => {
+                Ok(("head", head(path, log, key, &self.tree)?))
+            }
             _ => bail!("supply either a receipt or a head with its log and ledger key"),
         }
     }
@@ -224,7 +290,10 @@ impl Evidence {
         use std::os::unix::fs::PermissionsExt;
         check_scope(&self.origin)?;
         check_scope(&self.tree)?;
-        ensure!(self.openssl.is_absolute(), "expected an absolute OpenSSL path");
+        ensure!(
+            self.openssl.is_absolute(),
+            "expected an absolute OpenSSL path"
+        );
         let openssl = self.openssl.canonicalize().context("locate OpenSSL")?;
         let (role, bytes) = self.input()?;
         let tmp = tempfile::tempdir()?;
@@ -246,7 +315,11 @@ impl Evidence {
         };
         let message = root.join("message");
         let mut file = File::create_new(&message)?;
-        writeln!(file, "{}", ledger::canonical(&serde_json::to_value(&binding)?)?)?;
+        writeln!(
+            file,
+            "{}",
+            ledger::canonical(&serde_json::to_value(&binding)?)?
+        )?;
         file.write_all(&bytes)?;
         drop(file);
 
@@ -254,13 +327,19 @@ impl Evidence {
             sign(&openssl, &message, private)?
         } else {
             let envelope: Envelope = serde_json::from_slice(&read(&self.signature, MAX_KEY)?)?;
-            ensure!(binding == envelope.binding, "evidence binding does not match this input and trust pin");
+            ensure!(
+                binding == envelope.binding,
+                "evidence binding does not match this input and trust pin"
+            );
             signature_bytes(&envelope.signature)?
         };
         let detached = root.join("signature");
         fs::write(&detached, &signature)?;
         verify(&openssl, &message, &public, &detached)?;
-        let envelope = Envelope { binding, signature: rfc9162::hex(&signature) };
+        let envelope = Envelope {
+            binding,
+            signature: rfc9162::hex(&signature),
+        };
         if key.is_some() {
             write_new(&self.signature, &envelope)?;
         }
