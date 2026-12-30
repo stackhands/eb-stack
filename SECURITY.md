@@ -7,12 +7,9 @@ a configured local or SSH target, optionally through Slurm, Podman, or Docker.
 
 ## Supported versions
 
-| Version | Supported |
-|---------|-----------|
-| 0.10.x  | Yes       |
-| < 0.10  | No        |
-
-Security fixes apply to the latest `0.10.x` release and to `main`.
+Security fixes are released on the newest `vX.Y.Z` tag of `main` and on
+crates.io. Please upgrade to the newest release before you report a problem
+that `CHANGELOG.md` already lists as fixed.
 
 ## Trust boundaries
 
