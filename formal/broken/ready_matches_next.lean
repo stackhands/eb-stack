@@ -60,7 +60,7 @@ def doneMaps : Maps := ⟨true, false, false⟩
 def runningMaps : Maps := ⟨false, true, false⟩
 def failedMaps : Maps := ⟨false, false, true⟩
 
-theorem ready_matches_next (d r f nd nr nf nb x : Bool) :
-    (status ⟨d, r, f⟩ ⟨nd, nr, nf⟩ nb x == .ready) =
-      (isOpen ⟨d, r, f⟩ && !blockedBy ⟨d, r, f⟩ ⟨nd, nr, nf⟩ nb && nd && !x) := by
-  cases d <;> cases r <;> cases f <;> cases nd <;> cases nr <;> cases nf <;> cases nb <;> cases x <;> decide
+theorem ready_matches_next (d r f needDone nr nf nb x : Bool) :
+    (status ⟨d, r, f⟩ ⟨needDone, nr, nf⟩ nb x == .ready) =
+      (isOpen ⟨d, r, f⟩ && !blockedBy ⟨d, r, f⟩ ⟨needDone, nr, nf⟩ nb && needDone && !x) := by
+  cases d <;> cases r <;> cases f <;> cases needDone <;> cases nr <;> cases nf <;> cases nb <;> cases x <;> decide

@@ -60,7 +60,7 @@ def doneMaps : Maps := ⟨true, false, false⟩
 def runningMaps : Maps := ⟨false, true, false⟩
 def failedMaps : Maps := ⟨false, false, true⟩
 
-theorem counts_sum_to_the_total (d r f nd nr nf x : Bool) :
-    counted (chain ⟨d, r, f⟩ ⟨nd, nr, nf⟩ openMaps x) = 3 ∧
-      counted (chain failedMaps ⟨d, r, f⟩ ⟨nd, nr, nf⟩ x) = 3 := by
-  cases d <;> cases r <;> cases f <;> cases nd <;> cases nr <;> cases nf <;> cases x <;> decide
+theorem counts_sum_to_the_total (d r f otherDone nr nf x : Bool) :
+    counted (chain ⟨d, r, f⟩ ⟨otherDone, nr, nf⟩ openMaps x) = 3 ∧
+      counted (chain failedMaps ⟨d, r, f⟩ ⟨otherDone, nr, nf⟩ x) = 3 := by
+  cases d <;> cases r <;> cases f <;> cases otherDone <;> cases nr <;> cases nf <;> cases x <;> decide

@@ -60,7 +60,7 @@ def doneMaps : Maps := ⟨true, false, false⟩
 def runningMaps : Maps := ⟨false, true, false⟩
 def failedMaps : Maps := ⟨false, false, true⟩
 
-theorem each_task_has_one_status (d r f nd nr nf nb x : Bool) :
-    count (status ⟨d, r, f⟩ ⟨nd, nr, nf⟩ nb x) statuses = 1 ∧
-      (chain ⟨d, r, f⟩ ⟨nd, nr, nf⟩ openMaps x).length = 3 := by
-  cases d <;> cases r <;> cases f <;> cases nd <;> cases nr <;> cases nf <;> cases nb <;> cases x <;> decide
+theorem each_task_has_one_status (d r f needDone nr nf nb x : Bool) :
+    count (status ⟨d, r, f⟩ ⟨needDone, nr, nf⟩ nb x) statuses = 1 ∧
+      (chain ⟨d, r, f⟩ ⟨needDone, nr, nf⟩ openMaps x).length = 3 := by
+  cases d <;> cases r <;> cases f <;> cases needDone <;> cases nr <;> cases nf <;> cases nb <;> cases x <;> decide
