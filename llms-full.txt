@@ -12854,7 +12854,11 @@ state, claim ladder, class/disposition table, and repair protocol.
 On Unix, use OpenSSL 3.5 or newer for detached ML-DSA-65 signatures.
 The verifier takes its site, release and public key from trusted configuration.
 Keep each private key in the signing job, away from build commands, the log
-and the source cache. The key must have a single link and owner-only access.
+and the source cache. A key file must have a single link and owner-only access.
+A signing service can pipe a PEM key directly to `--key -`. Standard input
+must be a private pipe owned by the user who runs the command. The provider
+reads it directly. The command rejects a terminal or a redirected regular file.
+Check both exit statuses before publishing the detached signature.
 Use a separate public key for each role. Use `--openssl` to name an absolute
 executable path when the provider is installed elsewhere.
 

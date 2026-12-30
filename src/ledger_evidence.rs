@@ -11,7 +11,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::fd::AsFd;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -35,7 +36,7 @@ pub struct Sign {
     /// Input, expected scope and destination of the detached signature.
     #[command(flatten)]
     pub evidence: Evidence,
-    /// Private ML-DSA-65 PEM credential, accessible only to its owner.
+    /// Owner-only ML-DSA-65 PEM file, or - for a private pipe on standard input.
     #[arg(long)]
     pub key: PathBuf,
 }
@@ -234,25 +235,32 @@ fn public_der(openssl: &Path, pin: &Path) -> Result<Vec<u8>> {
 }
 
 fn sign(openssl: &Path, message: &Path, key: &Path) -> Result<Vec<u8>> {
-    let credential = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(key)
-        .context("open signing credential")?;
+    let pipe = key == Path::new("-");
+    let credential = if pipe {
+        File::from(std::io::stdin().as_fd().try_clone_to_owned()?)
+    } else {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(key)
+            .context("open signing credential")?
+    };
     let meta = credential
         .metadata()
         .context("inspect signing credential")?;
     // SAFETY: geteuid has no preconditions and accesses no caller memory.
     let uid = unsafe { libc::geteuid() };
+    let valid_input = if pipe {
+        meta.file_type().is_fifo()
+    } else {
+        meta.is_file() && meta.len() <= MAX_KEY
+    };
     ensure!(
-        meta.is_file()
-            && meta.uid() == uid
-            && meta.nlink() == 1
-            && meta.mode() & 0o077 == 0
-            && meta.len() <= MAX_KEY,
+        valid_input && meta.uid() == uid && meta.nlink() == 1 && meta.mode() & 0o077 == 0,
         "expected an owner-only, single-link signing credential"
     );
-    // The provider consumes the file we checked, even if its name changes.
+    // Pass the checked descriptor directly to the provider. A piped key never
+    // needs a temporary file or a buffer in the ledger process.
     let output = provider(openssl)
         .stdin(Stdio::from(credential))
         .args(["pkeyutl", "-sign", "-inkey", "/dev/stdin", "-in"])

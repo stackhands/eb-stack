@@ -107,6 +107,59 @@ fn cmd(root: &Path, role: &str, sign: bool) -> Command {
 }
 
 #[test]
+fn receipt_accepts_a_private_pipe_and_rejects_regular_stdin() {
+    use std::process::Stdio;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    pair(root, "evidence", "ML-DSA-65");
+    record(root, "release1");
+    let pem = root.join("evidence.key");
+    let prepare = || {
+        let mut sign = Command::new(env!("CARGO_BIN_EXE_eb-stack"));
+        sign.current_dir(root).args([
+            "ledger",
+            "sign-evidence",
+            "--origin",
+            "test.example",
+            "--tree",
+            "release1",
+            "--openssl",
+            provider(),
+            "--receipt",
+            "receipt",
+            "--key",
+            "-",
+            "--public-key",
+            "evidence.pub",
+            "--signature",
+            "envelope.json",
+        ]);
+        sign
+    };
+    let mut redirected = prepare();
+    redirected.stdin(fs::File::open(&pem).unwrap());
+    run(redirected, false);
+    run(prepare(), false);
+    assert!(!root.join("envelope.json").exists());
+    let mut child = prepare()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    std::io::copy(&mut fs::File::open(&pem).unwrap(), &mut input).unwrap();
+    drop(input);
+    let signed = child.wait_with_output().unwrap();
+    assert!(signed.status.success());
+    let binding: serde_json::Value = serde_json::from_slice(&signed.stdout).unwrap();
+    assert_eq!(binding["role"], "receipt");
+    assert!(signed.stderr.is_empty());
+    run(cmd(root, "receipt", false), true);
+}
+
+#[test]
 fn receipt_requires_the_pinned_signer_scope_and_exact_bytes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
