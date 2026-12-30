@@ -28,9 +28,10 @@ pub const SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// One fuzz target: its cargo-fuzz binary name, its corpus, and its body.
 pub struct Target {
-    /// The cargo-fuzz binary name and the corpus directory under `tests/fuzz_corpus`.
+    /// The cargo-fuzz binary name and, unless `SOURCE_SEEDED` lists it, the
+    /// corpus directory under `tests/fuzz_corpus`.
     pub name: &'static str,
-    /// The committed corpus entries, in name order.
+    /// The corpus entries, in name order for a corpus directory.
     pub corpus: &'static [&'static [u8]],
     /// The body that feeds one input to the parsers.
     pub run: fn(&[u8]),
@@ -168,7 +169,16 @@ pub const TARGETS: &[Target] = &[
         ),
         run: scratch,
     },
+    Target {
+        name: "progress",
+        corpus: PROGRESS_SEEDS,
+        run: progress,
+    },
 ];
+
+/// Targets whose seeds are literals in this file rather than files under
+/// `tests/fuzz_corpus`.
+pub const SOURCE_SEEDED: &[&str] = &["progress"];
 
 /// A private directory tree that holds every file the harness opens.
 ///
@@ -1087,6 +1097,149 @@ pub fn scratch(data: &[u8]) {
             let _ = crate::eb_parse::resolve_easyconfig_file(&path);
         }
     });
+}
+
+/// Seeds of the `progress` target, kept in source.
+const PROGRESS_SEEDS: &[&[u8]] = &[
+    b"\x06\x00\x00\x01\x01\x02\x01\x00\x02\x00\x04\x00\x01",
+    b"\x04\x08\x00\x09\x00\x00\x01\x00\x02",
+    b"\x05\x02\x00\x00\x01\x00\x02\x00\x04\x00\x08",
+    b"\x03\x07\x00\x05\x01\x00\x02",
+    br#"{"schema_version":1,"graph_sha256":"","running":{"L1":{"worker":"w1","since":"2026-01-01T00:00:00Z"}},"done":{"L0":{"worker":"w1","seconds":9}},"failed":{"L2":{"worker":"w2"}},"retries":{"L2":1}}"#,
+    br#"{"schema_version":1,"graph_sha256":"","running":{"ghost":{"worker":"w1","since":"2026-01-01T00:00:00Z"}},"failed":{"other":{"worker":"w2"}},"retries":{"ghost":3}}"#,
+];
+
+fn progress_task(i: usize, needs: Vec<String>, exclusive: bool) -> crate::schedule::Task {
+    let id = format!("L{i}");
+    crate::schedule::Task {
+        id: id.clone(),
+        kind: crate::schedule::TaskKind::Line,
+        line: None,
+        module: id.clone(),
+        text: String::new(),
+        modules: Vec::new(),
+        weight: 1,
+        inodes: 1,
+        needs,
+        exclusive,
+        cpu: false,
+    }
+}
+
+fn check_progress(graph: &crate::schedule::TaskGraph, state: &crate::schedule::RunState) {
+    use crate::schedule::{Limits, Next, Progress, ProgressStatus};
+    let before = state.clone();
+    let report = state
+        .progress(graph)
+        .expect("an acyclic graph has progress");
+    assert_eq!(*state, before, "progress leaves the state as it was");
+    assert_eq!(report.total, graph.tasks.len());
+    assert_eq!(report.tasks.len(), graph.tasks.len());
+    assert_eq!(report.counts.total(), report.total);
+    let frontier = state.frontier(graph).expect("frontier");
+    let ready: BTreeSet<usize> = frontier.ready.iter().map(|c| c.task).collect();
+    for (i, (task, entry)) in graph.tasks.iter().zip(&report.tasks).enumerate() {
+        let id = &task.id;
+        assert_eq!(&entry.id, id);
+        assert_eq!(entry.status == ProgressStatus::Ready, ready.contains(&i));
+        let open = !state.done.contains_key(id)
+            && !state.running.contains_key(id)
+            && !state.failed.contains_key(id);
+        let mut seen = BTreeSet::new();
+        let mut pending: Vec<&str> = task.needs.iter().map(String::as_str).collect();
+        let mut behind = false;
+        while let Some(need) = pending.pop() {
+            if !seen.insert(need) {
+                continue;
+            }
+            if state.failed.contains_key(need) {
+                behind = true;
+                break;
+            }
+            if !state.done.contains_key(need) {
+                let next = &graph.tasks[frontier.index[need]];
+                pending.extend(next.needs.iter().map(String::as_str));
+            }
+        }
+        assert_eq!(entry.status == ProgressStatus::Blocked, open && behind);
+        assert_eq!(entry.retries, state.retries.get(id).copied().unwrap_or(0));
+    }
+    let mut probe = state.clone();
+    let limits = Limits {
+        workers: graph.tasks.len() + state.running.len() + 1,
+        inode_budget: None,
+    };
+    if !state.running.values().any(|held| held.worker == "probe") {
+        match probe.next(graph, limits, "probe", "2026-01-01T00:00:00Z") {
+            Ok(Next::Start { task, .. }) => assert!(ready.contains(&task)),
+            Ok(_) => assert!(ready.is_empty()),
+            Err(error) => panic!("next refused an acyclic graph: {error}"),
+        }
+    }
+    let encoded = round_trip(serde_json::to_string(&report), "progress encodes");
+    let decoded: Progress = round_trip(serde_json::from_str(&encoded), "progress decodes");
+    assert_eq!(decoded, report);
+    assert_eq!(report.lines().len(), report.total);
+}
+
+/// Build a task graph and a run state from `data` and check the progress report.
+pub fn progress(data: &[u8]) {
+    use crate::schedule::{Ended, Held, RunState, TaskGraph};
+    let data = bounded(data);
+    if let Ok(state) = serde_json::from_slice::<RunState>(data) {
+        let graph = TaskGraph {
+            tasks: (0..6)
+                .map(|i| {
+                    let needs = if i == 0 {
+                        Vec::new()
+                    } else {
+                        vec![format!("L{}", (i - 1) / 2)]
+                    };
+                    progress_task(i, needs, i == 5)
+                })
+                .collect(),
+        };
+        check_progress(&graph, &state);
+        return;
+    }
+    let n = usize::from(data.first().copied().unwrap_or(0) % 12);
+    let byte = |at: usize| data.get(at).copied().unwrap_or(0);
+    let mut tasks = Vec::with_capacity(n);
+    let mut state = RunState::default();
+    for i in 0..n {
+        let flags = byte(1 + 2 * i);
+        let edges = byte(2 + 2 * i);
+        let needs = (0..i)
+            .filter(|&j| edges & (1 << (j % 8)) != 0)
+            .map(|j| format!("L{j}"))
+            .collect();
+        tasks.push(progress_task(i, needs, flags & 0x08 != 0));
+        let id = format!("L{i}");
+        let ended = Ended {
+            worker: "w1".to_string(),
+            seconds: (flags & 0x10 != 0).then_some(u64::from(edges)),
+        };
+        if flags & 0x01 != 0 {
+            state.running.insert(
+                id.clone(),
+                Held {
+                    worker: "w1".to_string(),
+                    since: "2026-01-01T00:00:00Z".to_string(),
+                    ..Held::default()
+                },
+            );
+        }
+        if flags & 0x02 != 0 {
+            state.failed.insert(id.clone(), ended.clone());
+        }
+        if flags & 0x04 != 0 {
+            state.done.insert(id.clone(), ended);
+        }
+        if flags >> 5 != 0 {
+            state.retries.insert(id, u32::from(flags >> 5));
+        }
+    }
+    check_progress(&TaskGraph { tasks }, &state);
 }
 
 /// The mutation count `replay` runs.

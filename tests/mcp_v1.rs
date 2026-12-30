@@ -280,6 +280,7 @@ fn mcp_catalog_matches_the_version_one_workflows() {
         "eb_stack_schedule",
         "eb_stack_next",
         "eb_stack_fill",
+        "eb_stack_progress",
         "eb_stack_admit",
         "eb_stack_arch",
         "eb_stack_files",
@@ -323,7 +324,7 @@ fn mcp_catalog_matches_the_version_one_workflows() {
     ] {
         assert!(names.contains(&expected), "missing {expected}: {names:?}");
     }
-    assert_eq!(names.len(), 77, "unexpected MCP tools: {names:?}");
+    assert_eq!(names.len(), 78, "unexpected MCP tools: {names:?}");
 
     let inspect = response["result"]["tools"]
         .as_array()
@@ -3152,6 +3153,7 @@ fn mcp_schemas_cover_cli_flags() {
         ("eb_stack_schedule", "stack schedule"),
         ("eb_stack_next", "stack next"),
         ("eb_stack_fill", "stack fill"),
+        ("eb_stack_progress", "stack progress"),
         ("eb_stack_admit", "stack admit"),
         ("eb_stack_arch", "stack arch"),
         ("eb_stack_files", "stack files"),
@@ -4581,6 +4583,7 @@ fn every_cli_subcommand_has_an_mcp_tool() {
         ("eb_stack_schedule", &["stack", "schedule"]),
         ("eb_stack_next", &["stack", "next"]),
         ("eb_stack_fill", &["stack", "fill"]),
+        ("eb_stack_progress", &["stack", "progress"]),
         ("eb_stack_admit", &["stack", "admit"]),
         ("eb_stack_arch", &["stack", "arch"]),
         ("eb_stack_files", &["stack", "files"]),

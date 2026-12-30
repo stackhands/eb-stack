@@ -21,7 +21,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 toolchain=${EB_STACK_FUZZ_TOOLCHAIN:-nightly}
 work="$root/target/fuzz-corpus"
-targets="easyconfig easystack cli domain version modulerc patch osv sbom manifest spack wheel pypi cran cargo emit scratch"
+targets="easyconfig easystack cli domain version modulerc patch osv sbom manifest spack wheel pypi cran cargo emit scratch progress"
 if [ "$#" -gt 0 ]; then
     targets="$*"
 fi
@@ -30,7 +30,9 @@ cargo "+$toolchain" fuzz build --fuzz-dir fuzz
 for target in $targets; do
     dir="$work/$target"
     mkdir -p "$dir"
-    cp "tests/fuzz_corpus/$target/"* "$dir/"
+    if [ -d "tests/fuzz_corpus/$target" ]; then
+        cp "tests/fuzz_corpus/$target/"* "$dir/"
+    fi
     cargo "+$toolchain" fuzz run --fuzz-dir fuzz "$target" "$dir" -- \
         -runs="$limit" -max_len=65536 -timeout=10 -rss_limit_mb=2048
 done

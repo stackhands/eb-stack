@@ -1,7 +1,8 @@
 //! The bounded deterministic fuzz harness in the normal test suite.
 
 use eb_stack::fuzz_harness::{
-    fuzz_limit, inputs, replay, stays_inside, Scratch, DEFAULT_LIMIT, MAX_LIMIT, TARGETS,
+    fuzz_limit, inputs, replay, stays_inside, Scratch, DEFAULT_LIMIT, MAX_LIMIT, SOURCE_SEEDED,
+    TARGETS,
 };
 use std::path::PathBuf;
 
@@ -47,11 +48,16 @@ fn the_committed_corpus_is_the_embedded_corpus() {
     dirs.sort();
     let mut names: Vec<String> = TARGETS
         .iter()
+        .filter(|target| !SOURCE_SEEDED.contains(&target.name))
         .map(|target| target.name.to_string())
         .collect();
     names.sort();
     assert_eq!(dirs, names);
     for target in TARGETS {
+        if SOURCE_SEEDED.contains(&target.name) {
+            assert!(!target.corpus.is_empty(), "{}", target.name);
+            continue;
+        }
         let mut files: Vec<PathBuf> = std::fs::read_dir(corpus_dir().join(target.name))
             .expect("target corpus")
             .map(|entry| entry.expect("corpus file").path())

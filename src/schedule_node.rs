@@ -388,7 +388,9 @@ impl RunState {
         now: &str,
         lease_until: Option<&str>,
     ) -> Result<Fill, ScheduleError> {
-        let Frontier { left, ready, index } = self.frontier(graph)?;
+        let Frontier {
+            left, ready, index, ..
+        } = self.frontier(graph)?;
         if left.is_empty() && self.running.is_empty() {
             return Ok(if self.failed.is_empty() {
                 Fill::Complete

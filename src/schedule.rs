@@ -835,6 +835,9 @@ pub(crate) struct Frontier<'a> {
     pub ready: Vec<Candidate>,
     /// Index of each task id.
     pub index: BTreeMap<&'a str, usize>,
+    /// Whether a task that is not done needs a failed task, directly or
+    /// through other tasks.
+    pub blocked: Vec<bool>,
 }
 
 impl RunState {
@@ -897,7 +900,12 @@ impl RunState {
                 inodes: graph.tasks[i].inodes,
             })
             .collect();
-        Ok(Frontier { left, ready, index })
+        Ok(Frontier {
+            left,
+            ready,
+            index,
+            blocked,
+        })
     }
 
     /// Hand back every held task whose lease ended before `now`, so it can
@@ -1021,7 +1029,9 @@ impl RunState {
                 });
             }
         }
-        let Frontier { left, ready, index } = self.frontier(graph)?;
+        let Frontier {
+            left, ready, index, ..
+        } = self.frontier(graph)?;
         if left.is_empty() && self.running.is_empty() {
             return Ok(if self.failed.is_empty() {
                 Next::Complete
@@ -1073,6 +1083,160 @@ impl RunState {
                 blocked: left.iter().map(|&i| graph.tasks[i].id.clone()).collect(),
             }),
         }
+    }
+}
+
+/// Where one task of a run stands, as `stack progress` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgressStatus {
+    /// The task built.
+    Done,
+    /// A worker holds the task.
+    Running,
+    /// The task failed.
+    Failed,
+    /// The task may start now.
+    Ready,
+    /// The task waits for a task it needs or for an exclusive task.
+    Waiting,
+    /// A task the task needs, directly or through others, failed.
+    Blocked,
+}
+
+impl ProgressStatus {
+    /// The status as the report prints it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Running => "running",
+            Self::Failed => "failed",
+            Self::Ready => "ready",
+            Self::Waiting => "waiting",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+/// One task of a progress report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskProgress {
+    /// The task id.
+    pub id: String,
+    /// Where the task stands.
+    pub status: ProgressStatus,
+    /// The worker that holds the task or ended it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// How many times the task was returned from failed to the ready set.
+    pub retries: u32,
+    /// Seconds the worker recorded when it ended the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+}
+
+/// How many tasks have each status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ProgressCounts {
+    /// Tasks that built.
+    pub done: usize,
+    /// Tasks workers hold.
+    pub running: usize,
+    /// Tasks that failed.
+    pub failed: usize,
+    /// Tasks that may start now.
+    pub ready: usize,
+    /// Tasks that wait.
+    pub waiting: usize,
+    /// Tasks behind a failed task.
+    pub blocked: usize,
+}
+
+impl ProgressCounts {
+    /// The sum of every count.
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.done + self.running + self.failed + self.ready + self.waiting + self.blocked
+    }
+
+    fn add(&mut self, status: ProgressStatus) {
+        match status {
+            ProgressStatus::Done => self.done += 1,
+            ProgressStatus::Running => self.running += 1,
+            ProgressStatus::Failed => self.failed += 1,
+            ProgressStatus::Ready => self.ready += 1,
+            ProgressStatus::Waiting => self.waiting += 1,
+            ProgressStatus::Blocked => self.blocked += 1,
+        }
+    }
+}
+
+/// The progress of every task of a graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    /// Tasks in the graph.
+    pub total: usize,
+    /// Tasks of each status.
+    pub counts: ProgressCounts,
+    /// Every task once, in graph order.
+    pub tasks: Vec<TaskProgress>,
+}
+
+impl RunState {
+    /// The status of every task of `graph` in this state.
+    ///
+    /// Ready is the readiness `stack next` uses. A task that more than one
+    /// map names is done before running, and running before failed.
+    pub fn progress(&self, graph: &TaskGraph) -> Result<Progress, ScheduleError> {
+        let frontier = self.frontier(graph)?;
+        let mut ready = vec![false; graph.tasks.len()];
+        for candidate in &frontier.ready {
+            ready[candidate.task] = true;
+        }
+        let mut counts = ProgressCounts::default();
+        let tasks = graph
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(i, task)| {
+                let id = &task.id;
+                let (status, worker, seconds) = if let Some(ended) = self.done.get(id) {
+                    (
+                        ProgressStatus::Done,
+                        Some(ended.worker.clone()),
+                        ended.seconds,
+                    )
+                } else if let Some(held) = self.running.get(id) {
+                    (ProgressStatus::Running, Some(held.worker.clone()), None)
+                } else if let Some(ended) = self.failed.get(id) {
+                    (
+                        ProgressStatus::Failed,
+                        Some(ended.worker.clone()),
+                        ended.seconds,
+                    )
+                } else if frontier.blocked[i] {
+                    (ProgressStatus::Blocked, None, None)
+                } else if ready[i] {
+                    (ProgressStatus::Ready, None, None)
+                } else {
+                    (ProgressStatus::Waiting, None, None)
+                };
+                counts.add(status);
+                TaskProgress {
+                    id: id.clone(),
+                    status,
+                    worker,
+                    retries: self.retries.get(id).copied().unwrap_or(0),
+                    seconds,
+                }
+            })
+            .collect();
+        Ok(Progress {
+            total: graph.tasks.len(),
+            counts,
+            tasks,
+        })
     }
 }
 

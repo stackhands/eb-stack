@@ -54,6 +54,7 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~stack schedule~ | Compare the fixed shards of a plan with workers that pull tasks from its task graph |
 | ~stack next~ | Hand one worker its next task from a plan's task graph, and record the task it ended |
 | ~stack fill~ | Fill one node with tasks from a plan's task graph, each at a core count, and record the tasks it ended |
+| ~stack progress~ | Report where each task of a plan's task graph stands |
 | ~stack admit~ | Admit one build job under the scratch inode quota, counting the reservations of the jobs still running |
 | ~stack easystack~ | Write a lock as the YAML ~eb --easystack~ reads |
 | ~stack sections~ | Regroup a Jenkins build list under a previous list's headers |
@@ -1609,6 +1610,34 @@ A ~--worker~ name outside the form above, ~--cores 0~, a ~--now~ that is not an 
 ~eb_stack_fill~ is the same command over MCP.
 ~done~, ~failed~, and ~retry~ are arrays of strings, and the result carries ~exit_code~ and ~lines~, the task lines, beside the fields above.
 A node agent loop is in [[file:../howto/stack-schedule.org][Run a shard plan with workers that pull tasks]].
+
+** ~stack progress~
+
+#+begin_src bash
+eb-stack stack progress --plan-dir SHARDS [--json]
+#+end_src
+
+~stack progress~ reads ~schedule.json~ and ~schedule-state.json~ from ~--plan-dir~.
+It prints one tab-separated line per task, in graph order: the task id, the status, the worker, the retries and the recorded seconds.
+An absent worker or absent seconds is ~-~.
+
+| Status | Meaning |
+|-
+| ~done~ | The task built. |
+| ~running~ | A worker holds the task. |
+| ~failed~ | The task failed. |
+| ~ready~ | ~stack next~ may hand the task out now. |
+| ~waiting~ | The task waits for a task it needs, or for an exclusive task. |
+| ~blocked~ | A task it needs, directly or through other tasks, failed. |
+
+Standard error carries the counts: ~tasks=~, ~done=~, ~running=~, ~failed=~, ~ready=~, ~waiting=~ and ~blocked=~.
+~--json~ prints the report as one JSON line with ~total~, ~counts~ and ~tasks~.
+Each entry of ~tasks~ has ~id~, ~status~ and ~retries~, and ~worker~ and ~seconds~ when the state records them.
+A plan without ~schedule-state.json~ is reported as a run that has not started.
+A task whose lease ended stays ~running~ until the next ~stack next~ or ~stack fill~ call hands it back.
+A state file whose ~graph_sha256~ is not that of ~schedule.json~ is status 1, as for ~stack next~.
+The command takes no task, takes no lock and writes nothing.
+~eb_stack_progress~ is the same command over MCP.
 
 ** ~stack arch~
 
@@ -3192,7 +3221,7 @@ plus sandboxed recipe and easyblock tools:
   ~eb_stack_easystack~, ~eb_stack_gap~, ~eb_stack_provided~,
   ~eb_stack_buildenv~, ~eb_stack_shadow~, ~eb_stack_batch~,
   ~eb_stack_shard~, ~eb_stack_capacity~, ~eb_stack_footprints~,
-  ~eb_stack_schedule~, ~eb_stack_next~, ~eb_stack_fill~,
+  ~eb_stack_schedule~, ~eb_stack_next~, ~eb_stack_fill~, ~eb_stack_progress~,
   ~eb_stack_admit~, ~eb_stack_arch~, ~eb_stack_files~,
   ~eb_stack_generation~, ~eb_stack_cuda_cc~, ~eb_stack_known_failures~,
   ~eb_stack_oom~, ~eb_stack_bot_classify~, ~eb_stack_sections~,

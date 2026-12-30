@@ -1,0 +1,25 @@
+{
+  "challenge_module": "ComparatorChallenges.ScheduleRetry",
+  "solution_module": "ScheduleRetry",
+  "theorem_names": [
+    "failed_task_returns_to_ready",
+    "done_task_is_refused",
+    "held_task_is_refused",
+    "open_task_is_refused",
+    "unknown_task_is_refused",
+    "retry_counts_the_return",
+    "refused_retry_keeps_the_count",
+    "failed_membership_returns",
+    "unknown_and_failed_is_refused",
+    "done_and_held_stays_done",
+    "held_and_failed_stays_held",
+    "retry_count_saturates"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

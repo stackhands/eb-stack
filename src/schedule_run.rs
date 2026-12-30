@@ -7,6 +7,7 @@
 //! kept in `schedule-state.json` under a lock, so workers on several nodes
 //! can share one plan directory. `stack next --retry` and `stack fill --retry`
 //! return a failed task to the ready set under that same lock.
+//! `stack progress` reads that state and writes nothing.
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -16,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 use crate::inode_budget::LockKind;
 use crate::schedule::{
-    is_worker_name, simulate, static_makespan, Limits, Next, RunState, Task, TaskGraph, LOCK_FILE,
-    SCHEDULE_FILE, STATE_FILE,
+    is_worker_name, simulate, static_makespan, Limits, Next, Progress, RunState, Task, TaskGraph,
+    LOCK_FILE, SCHEDULE_FILE, STATE_FILE,
 };
 use crate::schedule_node::{Fill, Node, Profiles};
 
@@ -805,6 +806,78 @@ pub fn run_stack_fill(args: &FillRequest) -> Result<FillRun> {
         }
     }
     Ok(run)
+}
+
+impl Progress {
+    /// One tab-separated line per task: id, status, worker, retries and
+    /// seconds. An absent worker or seconds is `-`.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        self.tasks
+            .iter()
+            .map(|task| {
+                let worker = task.worker.as_deref().unwrap_or("-");
+                let seconds = task
+                    .seconds
+                    .map_or_else(|| "-".to_string(), |seconds| seconds.to_string());
+                format!(
+                    "{}\t{}\t{worker}\t{}\t{seconds}",
+                    task.id,
+                    task.status.as_str(),
+                    task.retries
+                )
+            })
+            .collect()
+    }
+
+    /// One line of counts for stderr.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let c = &self.counts;
+        format!(
+            "tasks={} done={} running={} failed={} ready={} waiting={} blocked={}",
+            self.total, c.done, c.running, c.failed, c.ready, c.waiting, c.blocked
+        )
+    }
+}
+
+/// Report where each task of a plan directory stands.
+///
+/// Reads `schedule.json` and `schedule-state.json`. A plan without a state
+/// file has not started. The call takes no lock and writes nothing.
+pub fn run_stack_progress(plan_dir: &Path) -> Result<Progress> {
+    let (graph, _, graph_sha256) = load_graph(plan_dir)?;
+    let state_path = plan_dir.join(STATE_FILE);
+    let state = match std::fs::symlink_metadata(&state_path) {
+        Ok(_) => {
+            let state: RunState = serde_json::from_slice(&read_capped(&state_path)?)
+                .with_context(|| format!("parse {}", state_path.display()))?;
+            if state.schema_version != 1 {
+                bail!(
+                    "{} has schema_version {}, and this build reads 1",
+                    state_path.display(),
+                    state.schema_version
+                );
+            }
+            if state.graph_sha256 != graph_sha256 {
+                bail!(
+                    "{} belongs to another {}: the plan changed after the run began. Move the state file away to start the new plan",
+                    state_path.display(),
+                    SCHEDULE_FILE
+                );
+            }
+            state
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => RunState {
+            schema_version: 1,
+            graph_sha256,
+            ..RunState::default()
+        },
+        Err(error) => return Err(error).with_context(|| format!("{}", state_path.display())),
+    };
+    state
+        .progress(&graph)
+        .map_err(|error| anyhow!("{}: {error}", plan_dir.display()))
 }
 
 /// Open the lock file without following a symbolic link at its name.

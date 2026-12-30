@@ -6,16 +6,22 @@
 //! compares them. `auto`, the default, uses Comparator when it is installed.
 
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const CONFIGS: [&str; 4] = [
+const CONFIGS: [&str; 7] = [
     "ComparatorChallenges/Scratch.json",
     "ComparatorChallenges/FuzzStep.json",
     "ComparatorChallenges/Codecs.json",
     "ComparatorChallenges/Paths.json",
+    "ComparatorChallenges/ScheduleRetry.json",
+    "ComparatorChallenges/LockReopen.json",
+    "ComparatorChallenges/StackProgress.json",
 ];
+
+const SOLUTIONS: [&str; 4] = ["FuzzInputs", "ScheduleRetry", "LockReopen", "StackProgress"];
 
 const PERMITTED: [&str; 3] = ["propext", "Quot.sound", "Classical.choice"];
 
@@ -197,10 +203,13 @@ fn comparator(binary: &Path, path: &str) {
 
 #[test]
 fn every_challenge_permits_only_the_standard_axioms() {
-    let mut challenged = Vec::new();
+    let mut challenged: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for path in CONFIGS {
         let config = read_config(path);
-        assert_eq!(config.solution_module, "FuzzInputs", "{path}");
+        assert!(
+            SOLUTIONS.contains(&config.solution_module.as_str()),
+            "{path}"
+        );
         for axiom in &config.permitted_axioms {
             assert!(
                 PERMITTED.contains(&axiom.as_str()),
@@ -215,20 +224,24 @@ fn every_challenge_permits_only_the_standard_axioms() {
                 "{module} has no {name}"
             );
         }
-        challenged.extend(config.theorem_names);
+        challenged
+            .entry(config.solution_module)
+            .or_default()
+            .extend(config.theorem_names);
     }
-    let solution = fs::read_to_string(formal().join("FuzzInputs.lean")).expect("FuzzInputs.lean");
-    let mut proved: Vec<String> = solution
-        .lines()
-        .filter_map(|line| line.strip_prefix("theorem "))
-        .map(|rest| rest.split([' ', ':']).next().unwrap_or(rest).to_string())
-        .collect();
-    proved.sort();
-    challenged.sort();
-    assert_eq!(
-        challenged, proved,
-        "every solution theorem is challenged once"
-    );
+    for module in SOLUTIONS {
+        let solution = fs::read_to_string(formal().join(format!("{module}.lean")))
+            .unwrap_or_else(|error| panic!("read {module}.lean: {error}"));
+        let mut proved: Vec<String> = solution
+            .lines()
+            .filter_map(|line| line.strip_prefix("theorem "))
+            .map(|rest| rest.split([' ', ':']).next().unwrap_or(rest).to_string())
+            .collect();
+        proved.sort();
+        let mut named = challenged.remove(module).unwrap_or_default();
+        named.sort();
+        assert_eq!(named, proved, "every {module} theorem is challenged once");
+    }
 }
 
 #[test]
@@ -255,7 +268,9 @@ fn comparator_checks_every_challenge() {
     }
     checked(
         Command::new(lake())
-            .args(["build", "FuzzInputs", "ComparatorChallenges"])
+            .arg("build")
+            .args(SOLUTIONS)
+            .arg("ComparatorChallenges")
             .current_dir(formal()),
     );
     for (index, path) in CONFIGS.iter().enumerate() {

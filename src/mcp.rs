@@ -347,6 +347,7 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
     ("eb_stack_schedule", &[("plan_dir", R), ("profiles", R)]),
     ("eb_stack_next", &[("plan_dir", W)]),
     ("eb_stack_fill", &[("plan_dir", W), ("profiles", R)]),
+    ("eb_stack_progress", &[("plan_dir", R)]),
     (
         "eb_stack_admit",
         &[("quota_json", R), ("lock", W), ("reservations", W)],
@@ -1279,6 +1280,12 @@ fn tool_catalog() -> Vec<Value> {
             ],
         ),
         tool_with_optional(
+            "eb_stack_progress",
+            "Report where each task of a plan's task graph stands, as `stack progress` does. Reads schedule.json and schedule-state.json from plan_dir, the directory `stack shard` wrote. tasks lists every task in graph order with id, status, worker, retries and seconds. status is done, running, failed, ready, waiting or blocked. ready is the readiness `stack next` uses, and blocked marks a task that needs a failed task, directly or through others. counts holds the number of tasks of each status, and total is the number of tasks. lines are the tab-separated task lines the command prints. text is the count line the command writes to standard error, or the report as one JSON line with json. A state file of another schedule.json is a tool error. Takes no task and writes nothing.",
+            &[("plan_dir", "string")],
+            &[("json", "boolean")],
+        ),
+        tool_with_optional(
             "eb_stack_admit",
             "Decide whether one build job fits under the scratch inode quota, as `stack admit` does. quota_json is required and is a file with inodes_available, or inodes_soft and inodes_used; `-` is not read as standard input. The job is admitted when the available inodes minus the reservations of the jobs in live_jobs cover footprint plus margin (100000); on admit its reservation <job>.json is written under reservations. A reservation of a job not in live_jobs is not counted, and its file is removed only with drop_stale; the job's own earlier reservation is never counted. The reservations directory must belong to the account that runs the tool and be writable by no one else, unless shared_reservations is true; a reservation that is a symbolic link is an error. A lock that stays held for lock_timeout_s seconds (300; 0 waits without limit) refuses the job. A refusal is a result with admitted false, not a tool error. The tool runs no program: quota_gpfs, quota_user, and mmlsquota (the CLI's mmlsquota read), live_jobs_user, live_jobs_skip, and squeue (the CLI's squeue read), and the removed quota_cmd and live_jobs_cmd are each a tool error: pass quota_json and live_jobs.",
             &[
@@ -1995,6 +2002,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_stack_schedule" => stack_schedule_tool(arguments),
         "eb_stack_next" => stack_next_tool(arguments),
         "eb_stack_fill" => stack_fill_tool(arguments),
+        "eb_stack_progress" => stack_progress_tool(arguments),
         "eb_stack_admit" => stack_admit_tool(arguments),
         "eb_stack_arch" => stack_arch_tool(arguments),
         "eb_stack_files" => stack_files_tool(arguments),
@@ -4662,6 +4670,20 @@ fn stack_schedule_tool(arguments: &Value) -> Result<Value, String> {
         report.summary()
     };
     let mut result = serde_json::to_value(&report).map_err(|error| error.to_string())?;
+    result["text"] = Value::String(text);
+    Ok(result)
+}
+
+fn stack_progress_tool(arguments: &Value) -> Result<Value, String> {
+    let report = crate::schedule_run::run_stack_progress(&required_path(arguments, "plan_dir")?)
+        .map_err(workflow_error)?;
+    let text = if optional_bool(arguments, "json") {
+        serde_json::to_string(&report).map_err(|error| error.to_string())?
+    } else {
+        report.summary()
+    };
+    let mut result = serde_json::to_value(&report).map_err(|error| error.to_string())?;
+    result["lines"] = json!(report.lines());
     result["text"] = Value::String(text);
     Ok(result)
 }

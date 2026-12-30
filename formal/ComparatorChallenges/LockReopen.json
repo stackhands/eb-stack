@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.LockReopen",
+  "solution_module": "LockReopen",
+  "theorem_names": [
+    "empty_path_reopen_keeps_inode",
+    "proc_reopen_keeps_inode",
+    "path_reopen_drops_inode",
+    "exclusive_create_keeps_requested_mode",
+    "record_lock_refuses_fifo",
+    "record_lock_keeps_regular"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

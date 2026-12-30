@@ -134,3 +134,10 @@ path = "fuzz_targets/scratch.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "progress"
+path = "fuzz_targets/progress.rs"
+test = false
+doc = false
+bench = false

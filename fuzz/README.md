@@ -20,6 +20,9 @@ The manifest, Spack, PyPI, CRAN and Cargo targets lower a parsed recipe and chec
 A digit-free `*` is any version, the same cut `canonical_version_constraint` uses, so that pin stays unconstrained.
 The PyPI target checks that a pin written after an extras list is kept when the requirement has no marker.
 The emission target parses the easyconfig it writes.
+The progress target builds a task graph and a run state and checks the `stack progress` report.
+It checks one status per task, counts that sum to the total, blocked tasks behind failures, and readiness that matches `stack next`.
+The seeds of the progress target are byte literals in `src/fuzz_harness.rs`.
 
 ## cargo-fuzz
 

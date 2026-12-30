@@ -1785,6 +1785,16 @@ struct ScheduleArgs {
 }
 
 #[derive(clap::Args, Debug)]
+struct ProgressArgs {
+    /// Directory `stack shard` wrote: `schedule.json` and, once a run began, `schedule-state.json`.
+    #[arg(long)]
+    plan_dir: PathBuf,
+    /// Print the report as one JSON line.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args, Debug)]
 struct NextArgs {
     /// Directory `stack shard` wrote, holding `schedule.json`.
     #[arg(long)]
@@ -2527,6 +2537,17 @@ enum StackCommand {
         after_long_help = "Examples:\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --mem-mb 240000 --seconds-left 14000 --lease 600\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --done L12=840 --failed M:zlib/1.3.1 --lease 600\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --profiles profiles.json --stop\n  eb-stack stack fill --plan-dir shards --worker node1 --cores 64 --retry M:zlib/1.3.1"
     )]
     Fill(Box<FillArgs>),
+    /// Report where each task of a plan's task graph stands.
+    ///
+    /// Reads `schedule.json` and `schedule-state.json` in the plan directory.
+    /// Prints one tab-separated line per task: the task id, the status, the
+    /// worker, the retries and the recorded seconds. The status is `done`,
+    /// `running`, `failed`, `ready`, `waiting` or `blocked`. The counts go to
+    /// standard error. The command takes no task and writes nothing.
+    #[command(
+        after_long_help = "Examples:\n  eb-stack stack progress --plan-dir shards\n  eb-stack stack progress --plan-dir shards --json"
+    )]
+    Progress(Box<ProgressArgs>),
     /// Decide whether one build job fits under the scratch inode quota.
     ///
     /// Admits when the inodes the quota still allows, minus the reservations
@@ -5112,6 +5133,18 @@ fn run_stack(command: StackCommand) -> Result<()> {
             if code != 0 {
                 std::process::exit(code);
             }
+            Ok(())
+        }
+        StackCommand::Progress(args) => {
+            let report = eb_stack::schedule_run::run_stack_progress(&args.plan_dir)?;
+            if args.json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                for line in report.lines() {
+                    println!("{line}");
+                }
+            }
+            eprintln!("{}", report.summary());
             Ok(())
         }
         StackCommand::Footprints(args) => {
