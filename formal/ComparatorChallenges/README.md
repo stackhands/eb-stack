@@ -1,9 +1,9 @@
 # Comparator challenges
 
 `formal/ComparatorChallenges/Model.lean` is the shared vocabulary of the fuzz-input challenges.
-`ScheduleRetryModel.lean`, `LockReopenModel.lean`, `StackProgressModel.lean`, `DepWalkModel.lean` and `FileListModel.lean` hold the vocabulary of the model each names.
+`ScheduleRetryModel.lean`, `LockReopenModel.lean`, `StackProgressModel.lean`, `DepWalkModel.lean`, `FileListModel.lean`, `DirFlushModel.lean` and `SolverChoiceModel.lean` hold the vocabulary of the model each names.
 Each challenge module imports its vocabulary and proves each statement independently.
-`formal/FuzzInputs.lean`, `formal/ScheduleRetry.lean`, `formal/LockReopen.lean`, `formal/StackProgress.lean`, `formal/DepWalk.lean` and `formal/FileList.lean` import the same vocabulary and prove those statements.
+`formal/FuzzInputs.lean`, `formal/ScheduleRetry.lean`, `formal/LockReopen.lean`, `formal/StackProgress.lean`, `formal/DepWalk.lean`, `formal/FileList.lean`, `formal/DirFlush.lean` and `formal/SolverChoice.lean` import the same vocabulary and prove those statements.
 [Comparator](https://github.com/leanprover/comparator) checks that both modules state the same theorems and that the solution uses only `propext`, `Quot.sound` and `Classical.choice`.
 
 | Challenge | Theorems |
@@ -17,6 +17,8 @@ Each challenge module imports its vocabulary and proves each statement independe
 | `StackProgress.lean` | `each_task_has_one_status`, `counts_sum_to_the_total`, `blocked_is_the_closure_of_failed`, `ready_matches_next`, `overlapping_maps_take_one_status`, `another_plan_is_refused` |
 | `DepWalk.lean` | `unknown_dir_descends`, `unknown_file_is_kept`, `unknown_symlink_is_skipped`, `unknown_other_is_skipped`, `symlink_is_not_followed`, `known_dir_ignores_stated`, `known_file_ignores_stated`, `unknown_needs_stat`, `known_needs_no_stat`, `visit_admits_last`, `visit_refuses_at_cap` |
 | `FileList.lean` | `unknown_dir_is_descended`, `unknown_file_is_recorded`, `unknown_symlink_dir_inside_is_descended`, `unknown_other_is_recorded`, `unknown_escaping_symlink_is_skipped`, `known_listing_needs_no_lstat`, `symlink_dir_inside_is_descended`, `escaping_symlink_is_skipped`, `symlink_file_inside_is_recorded` |
+| `DirFlush.lean` | `dir_flush_keeps_directory`, `dir_flush_refuses_fifo`, `dir_flush_refuses_regular`, `lock_write_keeps_regular`, `lock_write_refuses_fifo` |
+| `SolverChoice.lean` | `musl_selects_microlp`, `other_selects_highs`, `musl_links_microlp`, `other_links_highs`, `name_is_linked`, `targets_choose_different_solvers` |
 
 Each `.json` file names the challenge module, the solution module, the theorem names and the permitted axioms.
 

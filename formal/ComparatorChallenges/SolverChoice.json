@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.SolverChoice",
+  "solution_module": "SolverChoice",
+  "theorem_names": [
+    "musl_selects_microlp",
+    "other_selects_highs",
+    "musl_links_microlp",
+    "other_links_highs",
+    "name_is_linked",
+    "targets_choose_different_solvers"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

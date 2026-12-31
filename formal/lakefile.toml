@@ -1,6 +1,6 @@
 name = "eb_stack_formal"
 version = "0.1.0"
-defaultTargets = ["FuzzInputs", "ScheduleRetry", "LockReopen", "StackProgress", "DepWalk", "FileList", "ComparatorChallenges"]
+defaultTargets = ["FuzzInputs", "ScheduleRetry", "LockReopen", "StackProgress", "DepWalk", "FileList", "DirFlush", "SolverChoice", "ComparatorChallenges"]
 
 [[lean_lib]]
 name = "FuzzInputs"
@@ -19,6 +19,12 @@ name = "DepWalk"
 
 [[lean_lib]]
 name = "FileList"
+
+[[lean_lib]]
+name = "DirFlush"
+
+[[lean_lib]]
+name = "SolverChoice"
 
 [[lean_lib]]
 name = "ComparatorChallenges"

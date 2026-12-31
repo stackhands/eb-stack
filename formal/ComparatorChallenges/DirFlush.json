@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.DirFlush",
+  "solution_module": "DirFlush",
+  "theorem_names": [
+    "dir_flush_keeps_directory",
+    "dir_flush_refuses_fifo",
+    "dir_flush_refuses_regular",
+    "lock_write_keeps_regular",
+    "lock_write_refuses_fifo"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

@@ -1,34 +1,4 @@
-/-
-  Data invariants for sync_directory in src/ledger.rs, fsync_dir in src/ledger_maintenance.rs, open_lock_file in src/campaign.rs, open_lock in src/inode_budget.rs, and open_lock in src/schedule_run.rs.
--/
-
-inductive Node where
-  | dir
-  | regular
-  | fifo
-  deriving DecidableEq, Repr
-
-inductive Flush where
-  | flushed
-  | refused
-  | blocked
-  | joined
-  deriving DecidableEq, Repr
-
-def dirFlush (nonblock directory : Bool) (n : Node) : Flush :=
-  match n with
-  | Node.dir => Flush.flushed
-  | Node.regular => if directory then Flush.refused else Flush.flushed
-  | Node.fifo => if directory || nonblock then Flush.refused else Flush.blocked
-
-def lockWrite (classify nonblock : Bool) (n : Node) : Flush :=
-  match n with
-  | Node.regular => Flush.flushed
-  | Node.dir => Flush.refused
-  | Node.fifo =>
-      if classify then Flush.refused
-      else if nonblock then Flush.joined
-      else Flush.blocked
+import ComparatorChallenges.DirFlushModel
 
 theorem dir_flush_keeps_directory (nonblock directory : Bool) :
     dirFlush nonblock directory Node.dir = Flush.flushed := by

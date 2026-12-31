@@ -24,7 +24,8 @@ The model checker on that config must violate `ExclusiveAlone`.
 Each file in `formal/broken/` keeps one theorem.
 The broken file changes the definition that theorem talks about.
 `lean` on the broken file must fail.
-`cd formal && lean SolverChoice.lean` must succeed.
+`formal/ComparatorChallenges/SolverChoiceModel.lean` contains the definitions that `formal/SolverChoice.lean` imports, and `formal/ComparatorChallenges/SolverChoice.lean` states the same six theorems with separate proofs as a Comparator challenge.
+`cd formal && lake build SolverChoice` must succeed.
 Run the Temporal Logic of Actions checker from the repository root.
 
 ```sh
@@ -191,7 +192,7 @@ The counterexample descends a symbolic link to a file inside the roots.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that file when the working directory is `formal/`.
 `tests/formal_checks.rs` runs the schedule, solver, dependency-walk, file-list, directory-flush, lock-reopen, retry, fuzz-input and progress checks.
-`tests/comparator.rs` runs the Comparator checks of the fuzz-input, retry, lock-reopen, progress, dependency-walk and file-list theorems.
+`tests/comparator.rs` runs the Comparator checks of the fuzz-input, retry, lock-reopen, progress, dependency-walk, file-list, directory-flush and solver theorems.
 
 ## Directory flush and campaign lock
 
@@ -208,6 +209,8 @@ Only a regular file is taken as a lock, and that check happens before the access
 `formal/DirFlush-broken-regular.cfg` violates `RegularFlushIsRefused`.
 `formal/DirFlush-broken-lock-regular.cfg` violates `RegularLockIsTaken`.
 `formal/DirFlush-broken-lock-fifo.cfg` violates `FifoLockReturns`.
+`formal/ComparatorChallenges/DirFlushModel.lean` contains the definitions that `formal/DirFlush.lean` imports, and `formal/ComparatorChallenges/DirFlush.lean` states the same five theorems with separate proofs as a Comparator challenge.
+`cd formal && lake build DirFlush` must succeed.
 
 ## Lock reopen
 

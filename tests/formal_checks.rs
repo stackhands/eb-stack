@@ -285,7 +285,9 @@ fn solver_name_follows_the_target() {
 
 #[test]
 fn lean_solver_choice_follows_the_target() {
-    let model = read(&repo().join("formal/SolverChoice.lean"));
+    let model = read(&repo().join("formal/ComparatorChallenges/SolverChoiceModel.lean"))
+        + "\n"
+        + &read(&repo().join("formal/SolverChoice.lean"));
     assert!(
         !model.contains("solverHighs") && !model.contains("solverMicrolp"),
         "SolverChoice.lean still models solver features"
@@ -447,7 +449,7 @@ fn lean_accepts_the_solver_choice_and_rejects_each_broken_variant() {
         .arg("--version")
         .current_dir(&formal)));
     assert!(version.contains("version 4.34.1,"), "{version}");
-    let good = run_lean(&formal, "SolverChoice.lean");
+    let good = lake_build(&formal, "SolverChoice");
     assert!(good.status.success(), "{}", text(&good));
     for name in LEAN_BROKEN {
         let file = format!("broken/{name}.lean");
@@ -550,13 +552,6 @@ fn assert_broken_lean_variants(model_file: &str, names: &[&str]) {
         assert!(broken.contains(&format!("theorem {name}")), "{name}");
         assert_ne!(&broken, &model, "{name} repeats {model_file}");
     }
-}
-
-fn assert_lean_model(model_file: &str, names: &[&str]) {
-    let formal = repo().join("formal");
-    let good = run_lean(&formal, model_file);
-    assert!(good.status.success(), "{}", text(&good));
-    assert_broken_lean_rejected(&formal, names);
 }
 
 /// Build a Lake library that imports its `ComparatorChallenges` model.
@@ -847,7 +842,7 @@ fn lean_accepts_the_directory_flush_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    assert_lean_model("DirFlush.lean", &DIRFLUSH_LEAN_BROKEN);
+    assert_lake_model("DirFlush", &DIRFLUSH_LEAN_BROKEN);
 }
 
 #[test]
