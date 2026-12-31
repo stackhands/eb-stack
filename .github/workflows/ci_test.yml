@@ -72,9 +72,14 @@ jobs:
             sudo apt-get update
             sudo apt-get install --no-install-recommends -y default-jre-headless
           fi
+          # tlaplus replaces the v1.8.0 release asset on every master build.
+          # A published Open VSX version of its VS Code extension keeps one jar.
+          vsix="$RUNNER_TEMP/vscode-tlaplus.vsix"
           jar="$RUNNER_TEMP/tla2tools.jar"
-          curl --fail --location --silent --show-error --output "$jar" \
-            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          curl --fail --location --silent --show-error --retry 3 --output "$vsix" \
+            https://open-vsx.org/api/tlaplus/vscode-ide/2026.12.270157/file/tlaplus.vscode-ide-2026.12.270157.vsix
+          echo "3e975d57b546e42b8e83f65a973ba39dd21e7504995bfa831b787cca069abca6  $vsix" | sha256sum --check -
+          unzip -p "$vsix" extension/tools/tla2tools.jar > "$jar"
           echo "660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8  $jar" | sha256sum --check -
           echo "FORMAL_CHECKER_JAR=$jar" >> "$GITHUB_ENV"
       - name: Formal checks
