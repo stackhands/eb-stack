@@ -1,0 +1,1 @@
+Extract deterministic CycloneDX 1.5 SBOM emission and artifact classification into a standalone workspace crate (`sbom-det`) with a `sbom-dedup` binary that produces fail-closed provenance attribution, deduplication plans, and ordered rehydration plans across local binary trees, package databases, Git workspaces, and attested provenance catalogs.
