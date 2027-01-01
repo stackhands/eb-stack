@@ -121,7 +121,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Records, proofs, and POSIX writer locks
-        run: cargo test --locked --test it_ledger -- ledger:: ledger_posix_lock:: ledger_lock_aliases:: ledger_retry:: ledger_durability:: ledger_tile_namespace:: ledger_maintenance:: ledger_forward::
+        run: |
+          cargo test --locked --test it_ledger -- \
+            ledger:: \
+            ledger_posix_lock:: \
+            ledger_lock_aliases:: \
+            ledger_retry:: \
+            ledger_durability:: \
+            ledger_tile_namespace:: \
+            ledger_maintenance:: \
+            ledger_forward::
 
   msrv:
     name: Rust 1.90 minimum
@@ -200,7 +209,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Co-select and report fixtures
-        run: cargo test --locked --test it_workflows -- --nocapture build_list_and_stack_diff::
+        run: |
+          cargo test --locked --test it_workflows -- --nocapture build_list_and_stack_diff::
 
   canonical-workflows:
     name: canonical package + campaign workflows
