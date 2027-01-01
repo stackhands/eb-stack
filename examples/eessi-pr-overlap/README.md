@@ -69,7 +69,7 @@ The branch `gh_action_pr_dependency_overlap` follows the naming of
 | `README.md` | Says the branch is data and is never merged. |
 
 Every generated file starts with a never-merge header. Closed pull requests
-drop out, because each run writes the full open set and deletes stale
+drop out; each run writes the full open set and deletes stale
 records.
 
 Concurrent pull requests can't conflict on this branch. One scheduled job is
@@ -186,7 +186,7 @@ the zen4 software tree on a cvmfs mount of `software.eessi.io` (327 modules).
   target.
 - One robot tree: the newest EasyBuild version named by the stack's
   easystacks. Each entry records its own easystack's EasyBuild version.
-- Accelerator and additional-arch easystacks are excluded, because the
+- Accelerator and additional-arch easystacks are excluded: the
   installed list covers CPU modules only.
 - Dependency choice follows eb-stack's nearest-toolchain rule. The dry-run
   check is there to catch any place where that differs from EasyBuild's own

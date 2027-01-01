@@ -15,7 +15,7 @@ submitted recipe.
 
 ## When to use this image
 
-Only if you need a Debian userspace where EasyBuild’s `libibverbs-dev` /
+Only if you need a Debian userspace where EasyBuild's `libibverbs-dev` /
 `rdma-core-devel` package-name probes succeed via `dpkg`, or you want an
 isolated build root.
 

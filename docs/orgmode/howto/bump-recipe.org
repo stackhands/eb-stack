@@ -121,7 +121,7 @@ With the source downloaded, the bump also tries every patch the tree cannot
 decide against it, as EasyBuild's patch step will. A patch that applies stays,
 one the release already contains or whose files are gone leaves ~patches~ and
 ~checksums~, and one that conflicts stays as an ~undecided~ ~patch-decision~
-residual that names the failed hunks. Such a patch needs a version rebased on
+residual listing the failed hunks. Such a patch needs a version rebased on
 the new release before the recipe builds.
 
 A bump that moves Python also renames any wheel a recipe builds from

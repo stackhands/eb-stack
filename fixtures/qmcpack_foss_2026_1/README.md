@@ -5,7 +5,7 @@
 
 ## Files
 
-- `q/QMCPACK/QMCPACK-4.3.0-foss-2026.1.eb` — CPU real reference (MPI+OpenMP,
+- `q/QMCPACK/QMCPACK-4.3.0-foss-2026.1.eb`: CPU real reference (MPI+OpenMP,
   full double, no GPU); CMakeNinja; explicit `test_cmd = ctest`; Nexus PYTHONPATH.
 
 ## Residuals

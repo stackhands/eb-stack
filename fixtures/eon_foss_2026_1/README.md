@@ -16,7 +16,7 @@ successful build.
 
 ## Files
 
-- `e/eOn/eOn-2.17.10-foss-2026.1.eb` — core + rgpot recipe, identical to the
+- `e/eOn/eOn-2.17.10-foss-2026.1.eb`: core + rgpot recipe, identical to the
   `eon_core_rgpot` copy (drift-guarded by `tests/eon_core_rgpot.rs`)
 - Historical fat-product companions: metatensor 0.2.2, metatensor-torch
   0.10.0, metatomic-torch 0.1.15, quill 11.1.0, CapnProto 1.4.0 on
@@ -26,8 +26,8 @@ successful build.
 - `c/cargo-c/cargo-c-0.10.23-GCCcore-15.2.0.eb` (readcon-core needs
   cargo-c >= 0.10.17)
 - `p/PyTorch/PyTorch-2.9.1-foss-2024a.eb` and
-  `m/Meson/Meson-1.8.2-GCCcore-13.3.0.eb` — cross-generation parsing
-  fixtures for the historical surface; the shipped eOn policy no longer
+  `m/Meson/Meson-1.8.2-GCCcore-13.3.0.eb`: cross-generation parsing
+  fixtures for the historical surface; the current eOn policy no longer
   consumes them
 
 ## Verification status

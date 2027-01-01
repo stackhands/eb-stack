@@ -1,6 +1,6 @@
 ---
 name: eb-stack-tool-repair
-description: Treat eb-stack output as a draft, catch where the emitter is wrong rather than working around it by hand, and close the loop by fixing eb-stack with a regression test, rebuilding on the remote builder, regenerating, and diffing byte-for-byte against the hand-corrected file. Use whenever a generated recipe needs a manual correction, whenever a solve fails on a constraint the package never stated, and before shipping a hand-edited file that the tool was supposed to produce.
+description: Treat eb-stack output as a draft, catch where the emitter is wrong rather than working around it by hand, and close the loop by fixing eb-stack with a regression test, rebuilding on the remote builder, regenerating, and diffing byte-for-byte against the hand-corrected file. Use whenever a generated recipe needs a manual correction, whenever a solve fails on a constraint the package never stated, and before committing a hand-edited file that the tool was supposed to produce.
 ---
 
 # When the emitter is wrong, fix the emitter
@@ -10,7 +10,7 @@ same command reproduces the defect, and nobody knows the tool is wrong. Every
 manual fix to an emitted recipe is a bug report with a reproducer already
 attached.
 
-The rule: hand-correct to unblock, then fix the tool, then regenerate and prove
+The rule: hand-correct to unblock, then fix the tool, then regenerate and verify
 the tool now produces what you wrote by hand.
 
 ## The loop
@@ -40,7 +40,7 @@ scp <builder>:~/tmp/eb-stack-fix/target/release/eb-stack /tmp/eb-stack-fixed
 diff -u /tmp/regen/easyconfigs/<letter>/<Name>/<file>.eb <hand-corrected>.eb
 ```
 
-Identical is the proof. A remaining difference is either a second defect or a
+Identical output confirms the fix. A remaining difference is either a second defect or a
 judgement call the tool cannot make; say which.
 
 6. **Explain any difference that survives.** Regenerating against a tree you
@@ -50,7 +50,7 @@ judgement call the tool cannot make; say which.
 
 ## Where the emitter tends to be wrong
 
-Not a bug list to memorise, a set of places to look before trusting output:
+A set of places to check before trusting output:
 
 - **Nested structures.** A rewrite that walks the top level and stops there:
   `exts_list` entries carry their own `checksums`, `patches` and `source_tmpl`,
@@ -65,7 +65,7 @@ Not a bug list to memorise, a set of places to look before trusting output:
 - **Tolerant parsing.** A parser that skips what it cannot model will produce
   plausible output from a partly-read file. Run the strict mode; then check
   whether a "skipped statement" is a real defect or valid syntax the parser does
-  not cover yet, because both happen.
+  not cover yet; both happen.
 
 ## Report it even when you cannot fix it
 
@@ -77,11 +77,11 @@ at the same cost.
 ## Claims
 
 A tool fix is `builds`-rung evidence for the tool, not for any recipe. Passing
-tests and a byte-identical regeneration establish that the emitter is right;
+tests and an exact matching regeneration establish that the emitter is right;
 they say nothing about whether the recipe compiles.
 
 ## Related
 
-- `skills/verify-recipe/SKILL.md` — the checks that surface these defects
-- `skills/annual-bump/SKILL.md` — the bump path most of them live in
-- `AGENTS.md` — the claim ladder these rungs come from
+- `skills/verify-recipe/SKILL.md`: the checks that surface these defects
+- `skills/annual-bump/SKILL.md`: the bump path most of them live in
+- `README.md`: the claim ladder these rungs come from

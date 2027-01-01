@@ -106,7 +106,7 @@ module and stops following its dependencies. Copy the installed list,
 add ~freetype/2.14.1-GCCcore-15.2.0~, and pass that file as
 ~--installed~. The summary then has ~shared_modules=0~. Pull requests
 11 and 13 have an empty build set. Pull request 12 still builds
-Graphviz and libpng, because it names libpng itself, and lists freetype
+Graphviz and libpng (it names libpng itself), and lists freetype
 as installed.
 
 * Where the dependency walk stops
@@ -117,7 +117,7 @@ every module reached only through it. Omit the flag and the command
 reads ~EASYBUILD_FILTER_DEPS~ when that variable is set. On this
 fixture, ~--filter-deps libpng~ drops libpng from the build set of pull
 request 12. Graphviz and freetype stay, and ~shared_modules~ is 1.
-CMake leaves ~already_installed~, because the dependency walk reached
+CMake leaves ~already_installed~; the dependency walk reached
 it only through libpng.
 
 * An alias counts as the installed module
@@ -192,8 +192,8 @@ Position 3 is pull request 12, which still builds Graphviz, and its
 ~--merged~ numbers are not steps. Their build sets count as installed
 before rule 2. ~--impact N~ treats only N's build set as newly
 installed. ~--impact 11~ shrinks pull requests 12 and 13 by freetype
-and libpng, and the freetype row resolves for 12 only, because 13 asks
-for freetype itself. A number outside the input exits 2 and names it:
+and libpng, and the freetype row resolves for 12 only (13 asks
+for freetype itself). A number outside the input exits 2 and names it:
 ~--merged 999: no pull request with that number~.
 
 An easyconfigs pull request has no easystack entries, so rule 1 reads
@@ -203,7 +203,7 @@ closure needs that module, and B does not add it. In the second, A edits
 or deletes an easyconfig, and B builds a dependent of that module
 without changing it. B builds a dependent when the module is in B's
 closure, or when B's ~to_build~ lists one of A's reverse dependents. The
-edited easyconfig joins A's ~to_build~ because A edits it. The rebuild
+edited easyconfig joins A's ~to_build~ since A edits it. The rebuild
 classes apply to A's reverse dependents. A bundle whose ~exts_list~
 names that package is ~must-rebuild~, and it joins A's ~to_build~ even
 when the bundle is already installed. A runtime dependent is
@@ -235,7 +235,7 @@ request that touches the file builds it again on that architecture.
 Software-layer pull request 1775 added lines to
 ~eessi-2026.06-eb-5.4.0-2026.1.yml~. GDRCopy was already in that file,
 and the riscv64 bot failed on it. The added-lines walk does not reach
-GDRCopy, because 1775 did not add it. x86_64 had GDRCopy installed, so
+GDRCopy: 1775 did not add it. x86_64 had GDRCopy installed, so
 the whole-file walk on x86_64 does not build it either.
 
 ~--arch-installed~ runs the whole-file walk once per architecture and

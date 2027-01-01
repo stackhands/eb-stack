@@ -4,7 +4,7 @@
 A Jenkins build list for one node type is one file of easyconfig lines.
 ~stack shard~ splits that file into shard lists that can build at the
 same time, plus a prelude of the modules those shards share. ~stack
-admit~ is the gate in front of each lane: it exits 0 and writes a
+admit~ is the check in front of each lane: it exits 0 and writes a
 reservation when the scratch inode quota can hold the lane, and exits
 78 when it cannot. The commands are
 [[file:../howto/stack-shard.org][Split a Jenkins build list into shards]]
@@ -155,8 +155,8 @@ Exit 0 writes ~<job>.json~ (~job~, ~footprint~, ~margin~, ~ts~) under
 ~--reservations~. Exit 78 writes nothing, and the JSON ~refusal~ field
 says why: the inodes the job is short, the quota or scheduler read
 that failed, or the lock that stayed held.
-A reservation file that is unreadable exits 1, because a reservation
-that cannot be parsed would hide inodes. A symbolic link in the
+A reservation file that is unreadable exits 1; an unparseable
+reservation would omit inodes from the active sum. A symbolic link in the
 directory is unreadable in that sense: the command follows none, reading
 or writing.
 

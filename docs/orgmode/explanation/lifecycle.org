@@ -15,9 +15,9 @@ digraph C {
   edge  [fontname="Jost", fontsize=11, color="#004D40"];
 
   inspect [label="package inspect\n(no claim)"];
-  plan    [label="package plan / package bump\n→ resolves", fillcolor="#F1DB4B", fontcolor="#004D40"];
-  build   [label="campaign run\n→ builds", fillcolor="#004D40", fontcolor="white"];
-  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="#111113"];
+  plan    [label="package plan / package bump\n-> resolves", fillcolor="#F1DB4B", fontcolor="#004D40"];
+  build   [label="campaign run\n-> builds", fillcolor="#004D40", fontcolor="white"];
+  verify  [label="profile verification commands\n-> binary-verified", fillcolor="#FF655D", fontcolor="#111113"];
 
   inspect -> plan [style=dashed, label="no rung"];
   plan -> build [label="target + EasyBuild"];
@@ -37,7 +37,7 @@ A package resolves when every requested profile has:
 - a deterministic EasyBuild recipe generated from that lock.
 
 ~package plan~ and ~package bump~ can establish this claim. ~package inspect~
-cannot, because it has no lock or recipe.
+cannot; it produces no lock or recipe.
 
 Resolution catches missing candidates, incompatible constraints, locked pin
 violations, known exclusions, hierarchy mistakes, and invalid recipe metadata.
@@ -90,6 +90,6 @@ A campaign with no verification commands may establish *builds* but leaves
   configuration.
 - Empirical failures and repair evidence belong in campaign state.
 
-This structure lets the lead own the build-evaluation loop without turning every
+This structure lets the lead drive the build-evaluation loop without turning every
 failure into unstructured prompt text. Workers can coordinate by finding
 class and ownership while preserving the exact command and evidence.

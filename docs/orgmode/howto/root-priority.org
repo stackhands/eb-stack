@@ -27,7 +27,7 @@ version is co-selected per lock. Feasibility, checked by resolvo's conflict-driv
 happily return *a* consistent assignment, but which one depends on solver
 internals unless the policy says which root matters more. See
 [[file:../explanation/optimization-model.org][the optimization model]] for why plain SAT
-feasibility is not enough here.
+feasibility leaves priority unset.
 
 * Without root_priority: list order decides
 

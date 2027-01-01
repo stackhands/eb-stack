@@ -9,7 +9,7 @@
 
 `eb-stack` parses conda-forge, Spack, PyPI, Comprehensive R Archive Network (CRAN), Cargo, LuaRocks, Raku, and EasyBuild recipes into one canonical package plan. It emits a planned CycloneDX Software Bill of Materials (SBOM), solves each product profile with Resolvo, writes one conventional `.eb` file per installable variant, and drives the recipes through a persisted remote build campaign.
 
-A plan is not a build. `package plan` and `package bump` can establish only **resolves**. `campaign run` owns **builds** and **binary-verified**.
+A plan is not a build. `package plan` and `package bump` can establish only **resolves**. `campaign run` establishes **builds** and **binary-verified**.
 
 The GitHub release and the crates.io package are 0.21.0 and carry every command here except those the changelog lists as unreleased.
 
@@ -75,7 +75,7 @@ Report these claims independently:
 2. **builds**: every emitted recipe completes through EasyBuild on the configured target;
 3. **binary-verified**: every declared profile verification command succeeds.
 
-`package inspect` establishes none of them. `package plan` and `package bump` can establish only `resolves`. `campaign run` owns the other two.
+`package inspect` establishes none of them. `package plan` and `package bump` can establish only `resolves`. `campaign run` establishes the other two.
 
 ## Install
 
@@ -109,7 +109,7 @@ Add `~/.local/bin` to `PATH`. `eb-stack --version` then prints
 
 The ledger commands `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` need a Unix system; on any other they exit with an error.
 
-Build the Rust binary on a suitable build host. EasyBuild installs belong on the target selected by the public target configuration, not necessarily on the machine running the CLI.
+Build the Rust binary on a suitable compilation machine. EasyBuild installs belong on the target selected by the public target configuration, not necessarily on the machine running the CLI.
 
 Documentation: [https://eb-stack.rgoswami.me](https://eb-stack.rgoswami.me)
 
@@ -478,18 +478,18 @@ searches the workspace.
 
 ## Skills
 
-Two produce recipes, three gate them, three carry them somewhere, one repairs the generator.
+Two produce recipes, three check them, three carry them somewhere, one repairs the generator.
 
 Produce:
 
 - [New package](skills/new-package/SKILL.md): conda-forge/Spack to profiles to bundle to lead/worker campaign.
 - [Annual bump](skills/annual-bump/SKILL.md): EasyBuild recipe to SBOM + Resolvo bump bundle to campaign.
 
-Gate, before anything is built or pushed:
+Check, before anything is built or pushed:
 
-- [Verify recipe](skills/verify-recipe/SKILL.md): prove the checksum, the patches, the extension versions, the configure options and the dependency bounds against the real source, without spending a build.
+- [Verify recipe](skills/verify-recipe/SKILL.md): verify the checksum, the patches, the extension versions, the configure options and the dependency bounds against the real source, without spending a build.
 - [EasyBuild dos and don'ts](skills/easybuild-dos-donts/SKILL.md): recipe-shape rules and the pre-PR checklist behind `recipe check`.
-- [Easyblock fix](skills/easyblock-fix/SKILL.md): change an easyblock from an issue report, then prove it with the generated commands (`eb -x`) and a build that runs the test step.
+- [Easyblock fix](skills/easyblock-fix/SKILL.md): change an easyblock from an issue report, then verify it with the generated commands (`eb -x`) and a build that runs the test step.
 
 Carry:
 
@@ -527,7 +527,7 @@ FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal
 
 ## License
 
-[MIT](LICENSE) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[MIT](LICENSE) | [Code of Conduct](CODE_OF_CONDUCT.md) | [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md)
 
 ## Ledger event retries
 

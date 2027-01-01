@@ -3,7 +3,7 @@
 
 ~stack gap~ compares the module names a site provides with the names a
 stack has installed, and names the easyconfig that would close each
-gap. This is separate from ~stack solve~. The files below are in this
+gap. This is separate from ~stack solve~. These fixture files live in this
 checkout, so the command runs before a site listing or an EESSI prefix
 exists. The example in ~stack gap --help~ uses these same files. A
 missing ~--site~ file exits 1 and names the path.

@@ -46,11 +46,11 @@ digraph S {
          fillcolor="white", color="#004D40", fontcolor="#004D40"];
   edge  [fontname="Jost", fontsize=10, color="#004D40"];
 
-  package  [label="package\ninspect · plan · bump", fillcolor="#F1DB4B"];
-  recipe   [label="recipe\neasyblock · templates · hierarchy\ncheck · lint · format"];
-  stack    [label="stack\nsolve · sbom · order\neasystack · sections"];
-  target   [label="target\nlist · doctor"];
-  campaign [label="campaign\nrun · status · finding", fillcolor="#FF655D", fontcolor="#111113"];
+  package  [label="package\ninspect | plan | bump", fillcolor="#F1DB4B"];
+  recipe   [label="recipe\neasyblock | templates | hierarchy\ncheck | lint | format"];
+  stack    [label="stack\nsolve | sbom | order\neasystack | sections"];
+  target   [label="target\nlist | doctor"];
+  campaign [label="campaign\nrun | status | finding", fillcolor="#FF655D", fontcolor="#111113"];
   repro    [label="repro\nsummary"];
   mcp      [label="mcp stdio\neb_* tools", fillcolor="#004D40", fontcolor="white"];
 

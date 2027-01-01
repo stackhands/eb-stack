@@ -53,7 +53,7 @@ under the inode budget. ~bound~ is the time no schedule on four workers
 beats. With ~--weights~ in seconds all three are seconds; with the
 default weight they count modules. ~inodes_peak~ and ~inode_budget~ show
 the largest sum of inodes of tasks running at once and the budget above
-it. Run it with the worker counts you can get and read ~static~ against
+it. Run it across available worker counts and compare ~static~ against
 ~pulled~ for each.
 
 ~--json~ adds ~slots~: every task with its worker, start and end, which

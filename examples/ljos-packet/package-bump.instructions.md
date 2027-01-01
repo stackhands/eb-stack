@@ -32,7 +32,7 @@ store as the bump lessons above. They are not rows in
 or `ljos rule`. A person who wants one of them on every seat promotes it
 with `ljos prefer --user --promote LESSON_ID --why REASON` (leidarljos/ljos
 PR #128). `ljos rule --user PATTERN --verdict deny|ask --why REASON` writes
-an argv law into that same user-rule file. This repository does not ship
+an argv law into that same user-rule file. This repository does not bundle
 that client.
 
 - EasyBuild values stay `%(name)s`, `%(version)s`, and `%(builddir)s`

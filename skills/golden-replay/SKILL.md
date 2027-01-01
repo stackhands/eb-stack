@@ -19,7 +19,7 @@ ljos search bump
 
 Then `eb-stack package bump` the parent. This overlay is a generation
 retarget (`generation_retarget=true`). Each `companion=` line is a full
-`eb-stack package …` command: `eval` the text after `companion=`. Then
+`eb-stack package ...` command: `eval` the text after `companion=`. Then
 `eval` `re_run=`. Stop only when the parent exits 0. Do not write a
 helper script and stop. A `version_only=true` bump is not this overlay;
 see `skills/annual-bump/SKILL.md`.
@@ -33,11 +33,11 @@ Required facts live in `check-overlay.sh`. A missing file, leftover
 ImpalaJIT, stale commit, or default `import pspamm` is a tool defect.
 
 `HOST_ARCH=hsw` is an upstream CMake default in `seissol.toml`. Do not
-retarget it to the build host.
+retarget it to the compilation machine.
 
 ## Standing memory
 
-The pinned set `package-bump` is the operator contract. Atoms:
+The pinned set `package-bump` defines the operating rules. Atoms:
 `examples/ljos-packet/package-bump.jsonl`. Instructions card:
 `examples/ljos-packet/package-bump.instructions.md`.
 

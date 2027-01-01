@@ -152,7 +152,7 @@ The columns are ~name~, ~old_version~, ~eessi_version~, and ~status~.
 
 ~--site~, ~--older~, and ~--installed~ also take a directory. The walk
 reads ~Name/version.lua~ and skips ~.modulerc.lua~ and ~default~, so
-pass the ~modules~ root and not only ~modules/all~. A file may be
+pass the ~modules~ root rather than ~modules/all~ alone. A file may be
 ~module -t avail~ or ~module spider -t~ output. ~--older~ is an EESSI
 version users load beside the site. Repeat ~--installed~ for the CPU
 tree and the accelerator compute-capability tree. ~--eessi-version
