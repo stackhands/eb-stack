@@ -1544,9 +1544,9 @@ call offers at most 64 tasks: of those that are ready and fit, the ones
 with the highest priority. The rest wait for the next call.
 
 An ~exclusive~ task starts when no other task runs, and takes the node:
-all its cores, or ~max_cores~ when the profile sets one. When it does
-not fit the node's memory, time or inodes, the answer is ~stuck~ with
-that task in ~blocked~.
+all its cores, or ~max_cores~ when the profile sets one, or as many as
+the node's memory allows. A node that does not hold it takes the other
+ready tasks.
 
 ~--profiles~ names a JSON object. Every field has a default, and an
 unknown field is an error.

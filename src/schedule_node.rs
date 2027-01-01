@@ -21,7 +21,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::schedule::{Frontier, Held, Method, RunState, ScheduleError, Seen, Task, TaskGraph};
+use crate::schedule::{
+    Candidate, Frontier, Held, Method, RunState, ScheduleError, Seen, Task, TaskGraph,
+};
 
 /// How one piece of software builds on more or fewer cores.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -185,6 +187,24 @@ impl Profiles {
         profile
             .mem_base_mb
             .saturating_add(profile.mem_per_core_mb.saturating_mul(u64::from(cores)))
+    }
+
+    /// The most cores `task` can build on with `cores` cores and `mem_mb`
+    /// memory. `None` when that is fewer than it builds on at all.
+    fn widest(&self, task: &Task, cores: u32, mem_mb: Option<u64>) -> Option<u32> {
+        let profile = self.of(task);
+        let mut most = if profile.max_cores == 0 {
+            cores
+        } else {
+            cores.min(profile.max_cores)
+        };
+        if let Some(total) = mem_mb {
+            let for_cores = total.checked_sub(profile.mem_base_mb)?;
+            if let Some(held) = for_cores.checked_div(profile.mem_per_core_mb) {
+                most = most.min(u32::try_from(held).unwrap_or(u32::MAX));
+            }
+        }
+        (most >= profile.min_cores).then_some(most)
     }
 }
 
@@ -438,41 +458,25 @@ impl RunState {
         let mut sorted = ready.clone();
         sorted.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.task.cmp(&b.task)));
 
-        // A task that runs alone takes the node when nothing runs anywhere.
-        if let Some(first) = sorted.first() {
-            let task = &graph.tasks[first.task];
-            if task.exclusive {
-                let profile = profiles.of(task);
-                let cores = if profile.max_cores == 0 {
-                    node.cores
-                } else {
-                    node.cores.min(profile.max_cores)
-                };
-                let mem_mb = profiles.mem_mb(task, cores);
-                let seconds = profiles.seconds(task, cores);
-                let fits = cores >= profile.min_cores
-                    && node.mem_mb.is_none_or(|total| mem_mb <= total)
-                    && node.seconds_left.is_none_or(|left| seconds <= left)
-                    && inodes_free.is_none_or(|free| task.inodes <= free);
-                if !fits {
-                    return Ok(Fill::Stuck {
-                        blocked: vec![task.id.clone()],
-                    });
-                }
-                let placement = Placement {
-                    task: first.task,
-                    id: task.id.clone(),
-                    cores,
-                    mem_mb,
-                    seconds,
-                };
-                self.hold(&placement, worker, now, lease_until);
-                self.see(worker, 0, lease_until);
-                return Ok(Fill::Start {
-                    placements: vec![placement],
-                    method: Method::Priority,
-                });
-            }
+        // A task that runs alone is ready when nothing runs anywhere, and then
+        // takes the node.
+        let alone = |candidate: &Candidate| -> Option<Placement> {
+            let task = &graph.tasks[candidate.task];
+            let cores = profiles.widest(task, node.cores, node.mem_mb)?;
+            let seconds = profiles.seconds(task, cores);
+            let fits = task.exclusive
+                && node.seconds_left.is_none_or(|left| seconds <= left)
+                && inodes_free.is_none_or(|free| task.inodes <= free);
+            fits.then(|| Placement {
+                task: candidate.task,
+                id: task.id.clone(),
+                cores,
+                mem_mb: profiles.mem_mb(task, cores),
+                seconds,
+            })
+        };
+        if let Some(placement) = sorted.first().and_then(alone) {
+            return Ok(self.start_alone(placement, worker, now, lease_until));
         }
 
         let top_priority = sorted.first().map_or(1, |c| c.priority).max(1) as f64;
@@ -513,6 +517,9 @@ impl RunState {
             }
         }
         if offers.is_empty() {
+            if let Some(placement) = sorted.iter().find_map(alone) {
+                return Ok(self.start_alone(placement, worker, now, lease_until));
+            }
             if !ready.is_empty() {
                 // Nothing that is ready fits this node, so the others do
                 // not wait for it.
@@ -563,6 +570,22 @@ impl RunState {
             placements,
             method: Method::Milp,
         })
+    }
+
+    /// Hand `worker` one task that has the node to itself.
+    fn start_alone(
+        &mut self,
+        placement: Placement,
+        worker: &str,
+        now: &str,
+        lease_until: Option<&str>,
+    ) -> Fill {
+        self.hold(&placement, worker, now, lease_until);
+        self.see(worker, 0, lease_until);
+        Fill::Start {
+            placements: vec![placement],
+            method: Method::Priority,
+        }
     }
 
     fn hold(&mut self, placement: &Placement, worker: &str, now: &str, lease_until: Option<&str>) {
@@ -823,6 +846,55 @@ mod tests {
         };
         assert!(placements.iter().map(|p| p.mem_mb).sum::<u64>() <= 7000);
         assert!(placements.len() <= 2);
+    }
+
+    /// Profiles in which the software `name` needs 60000 MiB at any width.
+    fn large(name: &str) -> Profiles {
+        let profile = Profile {
+            mem_base_mb: 60_000,
+            ..Profile::default()
+        };
+        Profiles {
+            software: BTreeMap::from([(name.to_string(), profile)]),
+            ..Profiles::default()
+        }
+    }
+
+    #[test]
+    fn a_task_that_runs_alone_takes_the_cores_the_memory_allows() {
+        let mut graph = TaskGraph {
+            tasks: vec![task("a", 10, &[])],
+        };
+        graph.tasks[0].exclusive = true;
+        let mut small = node(8);
+        // 2048 MiB and 1024 MiB a core: 8192 MiB hold six cores.
+        small.mem_mb = Some(8192);
+        let fill = state()
+            .fill(&graph, &Profiles::default(), small, "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&fill), [("a".to_string(), 6)]);
+        small.mem_mb = Some(3071);
+        let fill = state()
+            .fill(&graph, &Profiles::default(), small, "n1", "t", None)
+            .unwrap();
+        assert!(matches!(fill, Fill::Stuck { .. }), "{fill:?}");
+    }
+
+    #[test]
+    fn a_node_too_small_for_the_first_task_takes_the_next_that_fits() {
+        let mut small = node(4);
+        small.mem_mb = Some(8192);
+        // The task that runs alone is first in line, then last.
+        for exclusive in [0, 1] {
+            let mut graph = TaskGraph {
+                tasks: vec![task("large", 100, &[]), task("small", 10, &[])],
+            };
+            graph.tasks[exclusive].exclusive = true;
+            let fill = state()
+                .fill(&graph, &large("large"), small, "n1", "t", None)
+                .unwrap();
+            assert_eq!(started(&fill), [("small".to_string(), 4)]);
+        }
     }
 
     #[test]
