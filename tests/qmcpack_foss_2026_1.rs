@@ -6,7 +6,7 @@ use eb_stack::{
 };
 use std::path::PathBuf;
 
-mod common;
+use crate::common;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/qmcpack_foss_2026_1")

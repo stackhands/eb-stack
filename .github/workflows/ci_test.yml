@@ -36,8 +36,7 @@ jobs:
           cargo package --locked -p sbom-det
       - name: Public metadata contract
         run: |
-          cargo test --locked --test no_helper_script
-          cargo test --locked --test public_metadata
+          cargo test --locked --test it_workflows -- no_helper_script:: public_metadata::
       # A site's names and paths belong in its own configuration; release
       # notes may name what a release removed.
       - name: No site names in the tree
@@ -110,7 +109,7 @@ jobs:
         run: |
           openssl version
           openssl list -signature-algorithms | grep -i ML-DSA-65
-          cargo test --locked --test ledger_evidence
+          cargo test --locked --test it_ledger -- ledger_evidence::
 
   ledger:
     name: ledger proofs and writer exclusion
@@ -122,7 +121,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Records, proofs, and POSIX writer locks
-        run: cargo test --locked --test ledger --test ledger_posix_lock --test ledger_lock_aliases --test ledger_retry --test ledger_durability --test ledger_tile_namespace --test ledger_maintenance --test ledger_forward
+        run: cargo test --locked --test it_ledger -- ledger:: ledger_posix_lock:: ledger_lock_aliases:: ledger_retry:: ledger_durability:: ledger_tile_namespace:: ledger_maintenance:: ledger_forward::
 
   msrv:
     name: Rust 1.90 minimum
@@ -167,7 +166,7 @@ jobs:
           # Library + CLI emit path: foss-2023b -> foss-2024a pairs under
           # tests/repro_fixtures/ (GROMACS, ScaFaCoS, MDTraj, Fiona, PuLP, numba)
           # plus hierarchy-aware Resolvo cases in bump_emit.
-          cargo test --locked --test reproduce_real_prs --test bump_emit -- --nocapture
+          cargo test --locked --test it_workflows -- --nocapture reproduce_real_prs:: bump_emit::
 
   packaging-fixtures:
     name: packaging fixtures (eOn + QMCPACK)
@@ -183,14 +182,13 @@ jobs:
           set -euo pipefail
           # Robot-overlay checks skip cleanly when no easyconfigs tree is
           # present; resolve + packaging_gate always run against the fixtures.
-          cargo test --locked \
-            --test eon_core_rgpot \
-            --test eon_foss_2026_1 \
-            --test qmcpack_foss_2026_1 \
-            --test eon_packaging \
-            --test bundle_component_checksums \
-            --test goal_scenario \
-            -- --nocapture
+          cargo test --locked --test it_workflows -- --nocapture \
+            eon_core_rgpot:: \
+            eon_foss_2026_1:: \
+            qmcpack_foss_2026_1:: \
+            eon_packaging:: \
+            bundle_component_checksums:: \
+            goal_scenario::
 
   solve-reports:
     name: solve + build-list + stack-diff
@@ -202,7 +200,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Co-select and report fixtures
-        run: cargo test --locked --test build_list_and_stack_diff -- --nocapture
+        run: cargo test --locked --test it_workflows -- --nocapture build_list_and_stack_diff::
 
   canonical-workflows:
     name: canonical package + campaign workflows
@@ -215,29 +213,30 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Parse, materialize, solve, route, and coordinate campaigns
         run: |
-          cargo test --locked \
-            --test container_contract \
-            --test foreign_conditions \
-            --test foreign_ingest \
-            --test foreign_package_plan \
-            --test manifest_requires_resolvo \
-            --test package_model \
-            --test package_config \
-            --test profile_emission \
-            --test package_workflow \
-            --test bump_workflow \
-            --test bump_source_patches \
-            --test bump_companion \
-            --test bump_build_backend \
-            --test stack_policy \
-            --test canonical_cli \
-            --test source_artifact_class \
-            --test target_config \
-            --test campaign \
-            --test ledger \
-            --test ledger_tiles \
-            --test ledger_tile_namespace \
-            --test mcp_v1
+          cargo test --locked --test it_workflows -- \
+            container_contract:: \
+            foreign_conditions:: \
+            foreign_ingest:: \
+            foreign_package_plan:: \
+            manifest_requires_resolvo:: \
+            package_model:: \
+            package_config:: \
+            profile_emission:: \
+            package_workflow:: \
+            bump_workflow:: \
+            bump_source_patches:: \
+            bump_companion:: \
+            bump_build_backend:: \
+            stack_policy:: \
+            canonical_cli:: \
+            source_artifact_class:: \
+            target_config:: \
+            campaign::
+          cargo test --locked --test it_ledger -- \
+            ledger:: \
+            ledger_tiles:: \
+            ledger_tile_namespace::
+          cargo test --locked --test mcp_v1
 
   package-closure:
     name: package catalog + closure + source discovery
@@ -251,12 +250,11 @@ jobs:
       - name: Catalog providers, recursive closure, and source-root discovery
         run: |
           set -euo pipefail
-          cargo test --locked \
-            --test package_catalog \
-            --test package_closure \
-            --test package_closure_write \
-            --test package_sources_discovery \
-            -- --nocapture
+          cargo test --locked --test it_workflows -- --nocapture \
+            package_catalog:: \
+            package_closure:: \
+            package_closure_write:: \
+            package_sources_discovery::
 
   integration:
     name: remaining integration tests
@@ -273,89 +271,9 @@ jobs:
       - name: Every integration test that is not ignore-only
         run: |
           cargo test --locked \
-            --test arch_known_failures \
-            --test arch_unsupported \
-            --test backport_list \
-            --test baseline_easystack \
-            --test batch_versions \
-            --test bot_classify \
-            --test build_list_and_bare_tuple \
-            --test cli_ergonomics \
-            --test cli_reference \
-            --test cuda_cc \
-            --test cuda_toolchain_templates \
-            --test component_reach \
-            --test doc_walkthrough \
             --test eb_robot_paths \
-            --test easyblock_layers \
-            --test easyblock_owed \
-            --test bump_wheel_tags \
-            --test conda_build_script \
-            --test conda_sanity_paths \
-            --test extension_provides \
-            --test family_site_layer \
-            --test fetch_prs_script \
-            --test fix_cost \
-            --test from_commit \
-            --test fuzz_harness \
-            --test generation_lint \
-            --test stack_gap \
-            --test stack_provided \
-            --test stack_shadow \
-            --test stack_shard \
-            --test stack_shard_parity \
-            --test inode_footprints_snapshot \
-            --test planning_capacity \
-            --test planning_storage \
-            --test stack_shard_destinations \
-            --test stack_admit \
-            --test admission_forecast_lifecycle \
-            --test stack_shard_cpu_prelude \
-            --test stack_shard_sources \
-            --test robot_lookup \
-            --test robot_lookup_versionprefix_field \
-            --test stack_shard_robot_layout \
-            --test stack_shard_robot_versionprefix_field \
-            --test planner_traversal \
-            --test hierarchy_universe \
-            --test toolchain_hierarchy_parity \
-            --test jenkins_build_list \
-            --test lint_fixtures \
-            --test manual_index \
-            --test mcp_registry \
-            --test mcp_stdio \
-            --test observed_bindings_cli \
-            --test module_tree_dump_script \
-            --test oom_profile \
-            --test optimisation_criteria \
-            --test parity_audit_script \
-            --test pr_merge_order \
-            --test pr_merge_order_parity \
-            --test pr_overlap \
-            --test pr_overlap_arch \
-            --test pr_overlap_easyconfigs \
-            --test pr_overlap_easyconfigs_open \
-            --test pypi_cran_extend \
-            --test raw_string_literals \
-            --test dep_matching_and_append \
-            --test rebuild_set \
-            --test recipe_commands \
-            --test recipe_review \
-            --test repro_scoring \
-            --test ring0_ingest_repro \
-            --test sbom_from_lock \
-            --test sbom_page_drift \
-            --test sbom_schema \
-            --test schedule_retry \
-            --test stack_progress \
-            --test skill_easyblock_fix \
-            --test solved_dot \
-            --test solver_completeness \
-            --test stack_files \
-            --test stack_order_filter \
-            --test stack_order_version \
-            --test source_probe \
-            --test where_inventory \
+            --test it_stack_a \
+            --test it_stack_b \
             -- --nocapture
 
   parity-corpus:

@@ -1,5 +1,4 @@
 //! Exercise both evidence roles with the installed OpenSSL provider.
-#![cfg(unix)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

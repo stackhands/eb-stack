@@ -1,7 +1,6 @@
 //! `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and
 //! `ledger project` against real ledgers written by `ledger append` and
 //! `ledger head`, through the library and through the binary.
-#![cfg(unix)]
 
 use eb_stack::ledger::{self, SignedHead, VerifyMode, VerifyRequest};
 use eb_stack::ledger_maintenance::{self as lm, Failure};

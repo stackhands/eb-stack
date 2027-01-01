@@ -1,7 +1,5 @@
 //! Crash, alias and concurrency behavior of the ledger writer and signer.
 
-#![cfg(unix)]
-
 use eb_stack::ledger::{self, SignedHead};
 use ed25519_dalek::pkcs8::spki::der::pem::LineEnding;
 use ed25519_dalek::pkcs8::EncodePrivateKey;
