@@ -25,7 +25,7 @@ Neither translates foreign recipes, solves `exts_list` providers across a stack,
 | Proving what passed | Exit code `0` conflates solving, compiling, and runtime checks | Claim ladder separates `resolves`, `builds`, and `binary-verified` with typed findings |
 | Site lifecycle queries | One-off shell scripts over PRs, Lmod logs, and CVMFS diffs | `pr-overlap`, `stack gap`, `stack arch`, `stack oom`, and `ledger` backed by `rfc9162` |
 
-If one existing `.eb` file already builds cleanly on one host, plain `eb --robot` is enough.
+If one existing `.eb` file already compiles on one host, plain `eb --robot` is enough.
 Read [Why eb-stack over stock EasyBuild and EESSI-bot](https://eb-stack.rgoswami.me/explanation/vs-stock-easybuild.html.md) for the full boundary analysis.
 
 # Choose where to start
@@ -34,7 +34,7 @@ Read [Why eb-stack over stock EasyBuild and EESSI-bot](https://eb-stack.rgoswami
 | --- | --- |
 | Install a prebuilt archive or build from crates.io | [Installation](https://eb-stack.rgoswami.me/install.html.md) |
 | Try bundled fixtures, sharding, and exit `78` in five minutes | [Get started](https://eb-stack.rgoswami.me/get-started.html.md) |
-| Walk through porting conda-forge `eOn` into a verified campaign | [Tutorial](https://eb-stack.rgoswami.me/tutorial.html.md) |
+| Port conda-forge `eOn` into a verified campaign | [Tutorial](https://eb-stack.rgoswami.me/tutorial.html.md) |
 | See an easyconfig as a maintainer's review will, before the pull request | [Recipe review](https://eb-stack.rgoswami.me/howto/recipe-review.html.md) |
 | Run an annual toolchain bump or port a new package | [Annual bump](https://eb-stack.rgoswami.me/howto/run-annual-bump.html.md), [New package](https://eb-stack.rgoswami.me/howto/new-package.html.md) |
 | Split a Jenkins or CI build list without filling scratch inodes | [Split a build list](https://eb-stack.rgoswami.me/howto/stack-shard.html.md), [Run a plan with workers that pull tasks](https://eb-stack.rgoswami.me/howto/stack-schedule.html.md), [Sharding and inode admission](https://eb-stack.rgoswami.me/explanation/sharding-admission.html.md) |
@@ -49,7 +49,7 @@ These pages follow the four Diátaxis quadrants: tutorials for learning, how-to 
 
 A site that rebuilds an EESSI or EasyBuild generation keeps the dependency lock, the EasyBuild run, and the post-install runtime checks as separate records.
 `eb-stack` names those records `resolves`, `builds`, and `binary-verified` (spelled `binary_verified` in campaign JSON).
-`package inspect` establishes none of them; `package plan` and `package bump` establish only `resolves`; `campaign run` owns the other two.
+`package inspect` establishes none of them; `package plan` and `package bump` establish only `resolves`; `campaign run` establishes the other two.
 Shared terms (closure, generation, baseline, toolchain family, reachability) are defined in the [glossary](https://eb-stack.rgoswami.me/reference/glossary.html.md).
 
 # How eb-stack fits in stackhands
@@ -573,14 +573,14 @@ work.
 
 Record:
 
-- the source and target toolchain generations;
-- upstream EasyBuild robot roots and site overlays;
-- the stack-policy TOML file for site/distribution preferences;
-- the public target base plus the site target layer;
-- the maintained recipe list and destination easyconfigs repository.
+- the source and target generations of toolchains;
+- upstream robot roots for EasyBuild and site overlays;
+- the TOML file for stack policy and site preferences;
+- the public base target and the site layer;
+- the list of maintained recipes and the destination repository for easyconfigs.
 
-The site layer owns hostnames, scheduler sizing, module setup, durable build
-paths, container images, and environment. Do not put those values in the
+The site layer stores hostnames, scheduler sizing, module setup, durable paths
+for builds, container images, and environment. Do not put those values in the
 public skill.
 
 # Generate one canonical bundle per recipe
@@ -594,10 +594,9 @@ eb-stack package bump \
 ```
 
 Repeat mechanically for the maintained set. Each successful bundle contains a
-manifest, planned Software Bill of Materials (SBOM), default profile lock, and recipe. The lock records stack
-pin fallbacks and exclusions, making generation policy reviewable.
+manifest, planned Software Bill of Materials (SBOM), default lock for the profile, and recipe. The lock records fallbacks and exclusions on pins, making generation policy reviewable.
 
-Explicit dependency toolchain families are retargeted with the parent
+Explicit toolchain families on dependencies are retargeted with the parent
 generation: a `gfbf-2023b` dependency in a source recipe becomes a
 `gfbf-2024a` solver requirement in this example. Implicit tuples stay implicit
 when Resolvo selects a dependency within the target hierarchy. A locked or
@@ -619,7 +618,7 @@ eb-stack recipe check \
 
 Resolve missing dependencies by adding a real package bundle or authored recipe.
 Checksums are positional: all sources first, then patches. Fix recipe content;
-never bypass the packaging gate.
+never bypass the packaging checks.
 
 # Solve the multi-root stack
 
@@ -637,7 +636,7 @@ eb-stack stack solve \
   --stack-diff-out /tmp/annual-stack.diff.md
 ```
 
-The whole-stack policy and package stack-policy solve related but distinct
+The whole-stack policy and per-package policy solve related but distinct
 problems: JSON chooses a multi-root stack; TOML controls preferred/locked pins
 and exclusions for one generated product profile.
 
@@ -653,8 +652,8 @@ eb-stack target doctor \
   --target local-rocky9
 ```
 
-The doctor must show healthy transport, executor, runtime, and EasyBuild
-workload checks before a campaign claim is trusted.
+The doctor must show healthy transport, executor, runtime, and workload checks
+for EasyBuild before a campaign claim is trusted.
 
 # Drive every build campaign
 
@@ -666,7 +665,7 @@ eb-stack campaign run \
   --state /tmp/eb-stack/bundles/gromacs-2024a.campaign.json
 ```
 
-The lead owns the retry loop. Workers claim findings and repair according to
+The lead drives the retry loop. Workers claim findings and repair according to
 class:
 
 | Class | Repair surface |
@@ -689,8 +688,8 @@ campaign state; successful stages supersede stale open findings.
 - **binary-verified** means every declared verification command succeeds.
 
 An annual bump is not complete while an affected campaign remains failed or a
-required verification command is absent. The human operator owns branch/PR
-publication; the campaign supplies the recipe set and evidence.
+required verification command is absent. The human operator controls branch and
+PR publication; the campaign supplies the recipe set and evidence.
 
 The executable procedure is `skills/annual-bump/SKILL.md`. Flags for one
 recipe are in [bump an existing recipe](https://eb-stack.rgoswami.me/bump-recipe.html.md). The recorded
@@ -742,13 +741,13 @@ variants, conflicts, requirements, and static build flags. Dynamic foreign
 logic becomes a residual rather than an invented fact.
 
 conda-forge compiler macros for C, C++ and Fortran (`{{ compiler('c') }}`,
-`{{ stdlib('c') }}`) are dropped, because the EasyBuild toolchain supplies
+`{{ stdlib('c') }}`) are dropped; the EasyBuild toolchain supplies
 those compilers. `{{ compiler('rust') }}` is kept as a build dependency on
 `Rust`: a Rust core behind CMake, as in metatensor, needs it, and the
 toolchain does not provide it.
 When the easyblock is not a Cargo one, the plan also sets
 `prebuildopts = "RUSTFLAGS='-C linker=gcc' "` (`preinstallopts` for
-`PythonPackage`), because Cargo otherwise links with `cc`, which EasyBuild's
+`PythonPackage`): Cargo otherwise links with `cc`, which EasyBuild's
 RPATH wrappers do not cover, and the RPATH sanity check rejects the libraries.
 
 A conda-forge recipe's own install tests become `sanity_check_paths`. Classic
@@ -790,7 +789,7 @@ that carries the overlay. Planning downloads nothing, so without a local tree
 only the build-script residual reports the gap.
 
 Spack input is parsed as Python syntax but never imported or executed. Literal
-collections and bounded loops are evaluated statically, so data-driven
+collections and bounded loops are evaluated statically, so table-driven
 `variant()` and `depends_on()` declarations behave like direct calls. A call
 with a runtime value is omitted from solver input and reported with its source
 location.
@@ -1033,7 +1032,7 @@ patch=/tmp/eb-stack/bundles/eon/easyconfigs/e/eOn/eOn-2.16.0_safemath-eigen5-cor
 ```
 
 The command must produce a manifest, SBOM, one lock per requested profile,
-one recipe per profile, and, because `--easyconfigs` is a discovery root,
+one recipe per profile, and, when `--easyconfigs` is a discovery root,
 `closure.plan.json`, `closure.sbom.cdx.json`, and `build-order.json`.
 Run `recipe format`, `recipe lint`, and `recipe check`
 against the upstream tree plus the bundle overlay.
@@ -1185,9 +1184,9 @@ eb-stack campaign run \
   --state /tmp/eb-stack/bundles/eon.campaign.json
 ```
 
-The lead owns the campaign loop. Workers claim typed findings, repair the
+The lead drives the campaign loop. Workers claim typed findings, repair the
 manifest/profile/recipe/target layer appropriate to the class, record evidence,
-and rerun the campaign. Build compatibility claims are not proof: configure,
+and rerun the campaign. Build compatibility claims are not build evidence: configure,
 compile, link, test, install, and sanity failures stay empirical findings until
 the target build succeeds.
 
@@ -1328,7 +1327,7 @@ prelude used by Cargo leftovers: drop host rustc wrappers, set
 `LINKER="$CC"` (an empty `CC` becomes `gcc`, and the value is not
 evaluated), put the EESSI compat `ld` on `PATH`, and point
 `RUSTFLAGS -B` at that `ld`. The cargo target triple and compat arch
-come from the build host (`rustc -vV`, `uname -m`), not from a
+come from the compilation machine (`rustc -vV`, `uname -m`), not from a
 plan-time x86_64 literal. Hatchling and `meson-python` already on
 `Python-bundle-PyPI` stay modules; they are not pip extras.
 
@@ -1345,7 +1344,7 @@ eb-stack package plan ... --package-index constraints.txt
 ```
 
 One `name==version` per line; comments and blank lines are ignored, and a line
-that names a range rather than a version supplies nothing, since a range is not
+specifying a range rather than a version supplies nothing, since a range is not
 a version. The same flag takes a Comprehensive R Archive Network (CRAN) `PACKAGES` file for the R side; the
 format is detected from the content.
 
@@ -1385,7 +1384,7 @@ Python. This workflow is for a shared site or project extra.
 
 Turn a Comprehensive R Archive Network (CRAN) DESCRIPTION, CRAN JSON object, or package list into a
 `Bundle` easyconfig with `exts_defaultclass = 'RPackage'`. Base-R
-packages (`methods`, `utils`, ...) are dropped. `R (>= x)` becomes a
+packages (`methods`, `utils`, and similar) are dropped. `R (>= x)` becomes a
 dependency on the EasyBuild `R` module. Packages already listed in
 `R-bundle-CRAN` `exts_list` are satisfied as provides.
 
@@ -1469,7 +1468,7 @@ Project one-offs can keep using `R_LIBS_USER` instead of a site bundle.
 
 A CRAN package routinely imports another by bare name, with no version at all.
 Nothing is wrong with that, but an `exts_list` entry needs one
-concrete version, so planning stops with
+exact version, so planning stops with
 
 ```
 processx is not in the robot, and ">=0" names no version to install as an extension. Give the ecosystem index with --package-index, or pin the dependency
@@ -1527,7 +1526,7 @@ version happens to be current, unrecorded, is worse than stopping.
 Inspect records `RPackage`. Plan emits a `Bundle` with
 `exts_defaultclass = 'RPackage'` and the package, or its leftovers, in
 `exts_list`. A single package whose imports the robot already carries
-still uses that shape, because a lone `RPackage` recipe has nowhere to
+still uses that shape; a lone `RPackage` recipe has nowhere to
 put a later leftover:
 
 ```python
@@ -1709,7 +1708,7 @@ which has four consequences for EasyBuild:
 | EasyBuild refuses to start | it will not run as root | `--allow-use-as-root-and-accept-consequences`; files still belong to the real user |
 | sanity check: fake module unknown | Lmod as uid 0 skips a module directory without read and search for others; EESSI-extend's umask 077 makes it 0700 | `--umask=022` |
 | tar: `Cannot change ownership to uid 1000` | the namespace maps uid 0 alone, so restoring archive owners fails (`cargo-c`, `CapnProto`) | `export TAR_OPTIONS=--no-same-owner` |
-| every run rebuilds everything | a prefix first created under umask 077 hides all later modules from Lmod | once, as the real user: `find $EESSI_USER_INSTALL -type d ! -perm -o=rx -exec chmod o+rx {} +` |
+| every run rebuilds everything | a prefix first created under umask 077 blocks Lmod from reading later modules | once, as the real user: `find $EESSI_USER_INSTALL -type d ! -perm -o=rx -exec chmod o+rx {} +` |
 
 A cancelled `eb` run also leaves its lock under `software/.locks/` in the prefix;
 remove it before the next run.
@@ -2102,7 +2101,7 @@ builds the recipes pin. A name stays twice when EasyBuild installs the
 two builds side by side. That is the same package key `stack solve` uses:
 another toolchain (Perl at GCCcore and at SYSTEM), a system bootstrap
 pair (binutils 2.40 and 2.42), or a build-only tool (CMake 3.31.11 and
-4.2.1, loaded only while the recipe that names it builds).
+4.2.1, loaded only while the requesting recipe compiles).
 
 A runtime dependency has to agree on one version per toolchain. When no
 version satisfies every such requirement, `stack order` exits 1 and names
@@ -2166,7 +2165,7 @@ was filtered, so it is not a leaf the walk stopped at.
 A foss solve only sees the foss hierarchy.
 The LLVM family is `lfoss`, `lompi`, `lfbf`, and `llvm-compilers`.
 OpenMPI under `llvm-compilers-21.1.8` is in that family.
-`data/eessi-generations.toml` lists `llvm-compilers-20.1.8` for generation 2025b and `llvm-compilers-21.1.8` for generation 2026.1, because an LLVM release is not a generation name.
+`data/eessi-generations.toml` lists `llvm-compilers-20.1.8` for generation 2025b and `llvm-compilers-21.1.8` for generation 2026.1: an LLVM release is not a generation name.
 
 An easystack entry such as `GROMACS-2025.0-lfoss-2025b.eb` is absent from a foss baseline.
 The foss solve then selects the foss build of the same name, and the stack diff marks that row added.
@@ -2209,7 +2208,7 @@ See [the policy reference](https://eb-stack.rgoswami.me/../reference/policy.html
 
 `stack gap` compares the module names a site provides with the names a
 stack has installed, and names the easyconfig that would close each
-gap. This is separate from `stack solve`. The files below are in this
+gap. This is separate from `stack solve`. These fixture files live in this
 checkout, so the command runs before a site listing or an EESSI prefix
 exists. The example in `stack gap --help` uses these same files. A
 missing `--site` file exits 1 and names the path.
@@ -2278,7 +2277,7 @@ prints `changed=2 rows=8 must-rebuild=2 review=2 no-rebuild=4 missing=1 easystac
 # Emit a build list and stack diff
 
 Goal: alongside the lock, get an install-ordered build list for a
-build pipeline and a markdown diff you can paste straight into a pull
+build pipeline and a markdown diff ready for a pull
 request. The commands below write those files under `/tmp`. Baseline,
 closure, generation, and reachability are in
 [the glossary](https://eb-stack.rgoswami.me/../reference/glossary.html.md).
@@ -2611,7 +2610,7 @@ With the source downloaded, the bump also tries every patch the tree cannot
 decide against it, as EasyBuild's patch step will. A patch that applies stays,
 one the release already contains or whose files are gone leaves `patches` and
 `checksums`, and one that conflicts stays as an `undecided` `patch-decision`
-residual that names the failed hunks. Such a patch needs a version rebased on
+residual listing the failed hunks. Such a patch needs a version rebased on
 the new release before the recipe builds.
 
 A bump that moves Python also renames any wheel a recipe builds from
@@ -2906,7 +2905,7 @@ version is co-selected per lock. Feasibility, checked by resolvo's conflict-driv
 happily return **a** consistent assignment, but which one depends on solver
 internals unless the policy says which root matters more. See
 [the optimization model](https://eb-stack.rgoswami.me/../explanation/optimization-model.html.md) for why plain SAT
-feasibility is not enough here.
+feasibility leaves priority unset.
 
 # Without root_priority: list order decides
 
@@ -3191,7 +3190,7 @@ reason = "smallest residual build set (18)"
 ```
 
 Merge in `position` order. `after` lists the PRs that must merge
-first. Pull request 1728 must wait for pull request 1585, because
+first. Pull request 1728 must wait for pull request 1585:
 1585 adds SciPy-bundle to the easystack by name, while 1728 only
 reaches it as a dependency of PLUMED. When two or more PRs are free to go
 next, the one with the fewest modules left to build goes first, and
@@ -3726,7 +3725,7 @@ bundle's `exts_list`. When the flag is omitted and `EASYBUILD_FILTER_DEPS`
 is set, the command reads the variable. `--installed-modulerc` is that
 prefix's `modules/all`. `--easyblocks` is the EasyBuild release's
 `easybuild/easyblocks` package. A missing class is recorded. The module
-stays in the set, because it is already installed.
+stays in the set; it is already installed.
 
 # Rank scanner findings by rebuild cost
 
@@ -3869,7 +3868,7 @@ reads defined dynamic symbols, the names `nm -D --defined-only` prints,
 from the installed Executable and Linkable Format (ELF) files. The patched library's names come from its
 shared objects, or from the archive members when the install has no
 shared object. A hit is must-rebuild. No hit is no-rebuild. An empty export set
-stays in review, because there was nothing to look for.
+stays in review; there was nothing to look for.
 
 The symbol scan can go wrong. It sees dynamic symbols only, so a hidden,
 local, or inlined static link is a false no-rebuild. A short name shared
@@ -4015,7 +4014,7 @@ one stack.
   The recipe's own tarball is not that crate;
 - a Python wheel: a `.whl` filename in `sources` or `checksums`, an
   `exts_list` entry whose source is a wheel (`pastel`), or a top-level
-  `source_tmpl` that names a wheel (`cleo`). The role is `wheel`;
+  `source_tmpl` specifying a wheel (`cleo`). The role is `wheel`;
 - a vendored or bundled filename in `sources` or `patches` whose name
   contains the component and a version;
 - a line in `--compat-layer`, `name version` or `name==version`, `#`
@@ -4053,7 +4052,7 @@ the SYSTEM definition of its toolchain. A dependency that no recipe
 resolves is listed in `closure_unresolved` in the JSON and TOML files, as
 the module and the requirement, and the closure has no edge for it.
 Without `--filter-deps`, a stack that takes `zlib` or `binutils` from its
-compatibility layer lists them for every recipe that names them.
+compatibility layer lists them for every recipe requiring them.
 
 # Read the three files
 
@@ -4499,7 +4498,7 @@ parse_failed=0 unsupported=1 flagged=0
 
 `(required by nvtop-3.3.2-GCCcore-15.2.0.eb)` means the plan did not
 name GDRCopy. The closure did. `flagged=0` is the cheap check staying
-quiet, because `--installed` was not passed.
+quiet when `--installed` was omitted.
 
 bwa-mem2 is the aarch64 entry:
 
@@ -4549,11 +4548,11 @@ works for `--additional-arch`. A directory is every easystack under it.
 `stack batch` uses the same list before it writes a plan. A root that
 includes GDRCopy, or depends on it, exits 1 and does not write
 `plan.json`. `--arch` limits that check to one family. With no
-`--arch`, every family in the list is checked, because the batch is a
+`--arch`, every family in the list is checked; the batch is a
 shared easystack.
 
 Software-layer pull request 1623 added waLBerla 7.2. The bot failed on
-aarch64 neoverse_v1, a64fx, and nvidia/grace because `SIMDAlignment()`
+aarch64 neoverse_v1, a64fx, and nvidia/grace when `SIMDAlignment()`
 was not constexpr under SVE. The from-commit pin a69e693 patches that,
 and the bot then succeeded on those targets. waLBerla is not in the
 list. The cheap check is what flags a shared entry before that first
@@ -4564,14 +4563,14 @@ not in that architecture's `additional_arch` easystack.
 
 What it does: `--probe-sources` resolves each planned easyconfig's
 `source_urls` and `sources` on every architecture family the command
-checks, then probes every concrete URL with HEAD and a ranged GET
+checks, then probes every resolved URL with HEAD and a ranged GET
 fallback (`Range: bytes=0-0`). The families are the ones `--arch` names,
 with a target such as `aarch64/neoverse_v1` counted as `aarch64`. With
 no `--arch` they are `x86_64`, `aarch64`, and `riscv64`. A file already
 reported as `parse_failed` on a family is not probed there, and a family
 `--arch` does not name is neither parsed nor probed.
 
-Why you'd use it: software-layer pull request 1670 failed because the
+Why you'd use it: software-layer pull request 1670 failed when the
 Kaleido wheel naming differed by architecture. The plan parsed and
 closed, then the bot burned a full round failing to fetch source files
 on non-x86 targets. The probe catches that before the bot run.
@@ -4595,7 +4594,7 @@ Kaleido-0.2.1-GCCcore-15.2.0.eb source kaleido-0.2.1-manylinux2014-riscv64.whl i
 parse_failed=0 unsupported=0 flagged=0 source_unreachable=0 source_arch_missing=2
 ```
 
-How to read it: each line names the easyconfig, the concrete source file
+How to read it: each line names the easyconfig, the resolved source file
 for that architecture, the URL that was tried, and the HTTP status of
 the HEAD and the ranged GET. `arch-missing` means another probed family
 fetched this source slot and this family did not, so the recipe names
@@ -4668,10 +4667,10 @@ parse_failed=0 unsupported=0 flagged=0 source_unreachable=0 source_arch_missing=
 ```
 
 How to read it: the x86_64 wheel is on the server, so the aarch64
-wheel is `arch-missing`. riscv64 is not named and is not probed. The
+wheel is `arch-missing`. Only x86_64 and aarch64 are probed; riscv64 stays out. The
 same command with `--arch aarch64 --arch riscv64` prints both wheels
 as `unreachable`, with `source_unreachable=2` and
-`source_arch_missing=0`, because neither probed family fetched the
+`source_arch_missing=0`; neither probed family fetched the
 source slot. The x86_64 wheel is not consulted.
 
 See [the command-line reference](https://eb-stack.rgoswami.me/../reference/cli.html.md).
@@ -4757,7 +4756,7 @@ Pull request 1398 worked around it by putting the two patches where
 the component lookup finds them. `--sourcepath` models that: with
 `--sourcepath tests/stack_files_fixtures/pr1398/sourcepath`, which has
 them under `x/xfce4-terminal/`, the same command passes. The bundle on
-the robot path, without a pin, passes too, because without a pin the
+the robot path, without a pin, passes too; without a pin the
 component lookup still includes the easyconfig's own directory.
 
 An easystack line that is an absolute path, like the `/cvmfs` reprod
@@ -4783,7 +4782,7 @@ the entry is `unchecked`, with the reason `is not readable here`.
 
 A `no_url` line is a source with no `source_urls` in the recipe and no
 URL of its own, such as a licensed tarball. It does not fail the
-command, because sources.easybuild.io can still have it. A filename
+command; sources.easybuild.io can still have it. A filename
 that still holds a template eb-stack does not know, such as
 `%(orcaarch)s`, is `unchecked`. Sources of an easyblock that supplies
 its own download URL, the PyPI default of `PythonPackage`, are not
@@ -4834,7 +4833,7 @@ lines a pull request adds are checked. The rest of each changed file
 counts as already in the stack. To check whole easystack files
 instead, pass `--easystack`. The EESSI version is the directory under
 `software.eessi.io/`, or `eessi-<V>-eb-` in the file name. For a path
-that names neither, pass `--eessi-version`.
+omitting both, pass `--eessi-version`.
 
 # Two EESSI versions in one pull request
 
@@ -4850,7 +4849,7 @@ outside=0 mixed=1 versions=0 filename=0
 
 Each entry is in the right generation for its own version, so
 `outside=0`. The `mixed` line lists each version with its easystacks.
-Splitting the pull request clears it. A path that names a version
+Splitting the pull request clears it. A path specifying a version
 other than `--eessi-version` is also a `mixed` finding.
 
 # A second version in one generation
@@ -4906,7 +4905,7 @@ These are warnings, so the batch still exits 0. Pass the same
 A `2025b` easystack name is `eessi-2025.06-eb-5.4.1-2025b.yml`: the
 token after `eb-<X.Y.Z>-` is the generation the file is for. An entry
 on another generation its EESSI version still carries passes the first
-check, because the version does carry it, but it belongs in that
+check (the version does carry it), though it belongs in that
 generation's own file.
 
 ```bash
@@ -5012,7 +5011,7 @@ eb-stack stack provided \
 
 GROMACS drops out of the hits. The counts line is
 `hits=2 unparsed=1 allowed=1 provided=3 toolchain=1 hooks=1 family=0 licensed=0`.
-The process still exits 1, because FFTW, Python, the unparsed line, the
+The process still exits 1; FFTW, Python, the unparsed line, the
 foss-2025b toolchain, and the `--hooks` flag remain. `--allow` does not
 waive those.
 
@@ -5218,7 +5217,7 @@ The columns are `name`, `old_version`, `eessi_version`, and `status`.
 
 `--site`, `--older`, and `--installed` also take a directory. The walk
 reads `Name/version.lua` and skips `.modulerc.lua` and `default`, so
-pass the `modules` root and not only `modules/all`. A file may be
+pass the `modules` root rather than `modules/all` alone. A file may be
 `module -t avail` or `module spider -t` output. `--older` is an EESSI
 version users load beside the site. Repeat `--installed` for the CPU
 tree and the accelerator compute-capability tree. ~--eessi-version
@@ -5362,7 +5361,7 @@ easyconfig has the new checksum of its SVE constexpr patch.
 
 EESSI's `inject_gpu_property` hook moves CUDA from `dependencies` to
 `builddependencies`. EasyBuild 5.4 no longer loads build dependencies for
-the sanity check, so the GROMACS easyblock thinks it built without CUDA
+the sanity check, so the GROMACS easyblock treats the build as non-CUDA
 and looks for `bin/gmx_d`. That failed pull request 1658 on zen5:
 
 ```bash
@@ -5410,7 +5409,7 @@ counts, so the merged 1670 easystack above exits 0 under `--strict`.
 `--arch` repeats and takes a target or a family. `--arch aarch64` meets
 every aarch64 target in the table, and the line names the target, as in
 `aarch64/a64fx`. No `--arch` checks every architecture the table names.
-`--installed` drops modules that are already installed, because the bot
+`--installed` drops modules that are already installed; the bot
 does not rebuild them. `--eessi-version` overrides the `eessi-YYYY.MM`
 in the file name. The haswell rustc segfault entry is for 2025.06 only.
 
@@ -5431,7 +5430,7 @@ memory, it prints a warning with remedies. The remedies are text only.
 The command never edits a recipe or a hook, and it always exits 0.
 
 Why you'd use it: a bot job that runs out of memory fails late and
-quietly. Software-layer pull request 1772 added
+with little notice. Software-layer pull request 1772 added
 `libxc-7.0.0-GCC-15.2.0.eb`. The build was killed for lack of memory on
 zen4 twice at 8 processes on a 32 GiB job, and again at 5 after a hook
 change. The same thing happened to Highway in #1692, to
@@ -5630,7 +5629,7 @@ The maintainers asked for a libxc divider of 2.5 or 3, which is 6 or 5
 cores on the 16-core AWS build nodes. 3 is an integer. 2.5 is not, and
 `eb_hooks.py` would store a float. The fixture
 `resources-divide-2.5.toml` is that factor, not the integer 2 the hooks
-ship:
+include:
 
 ```bash
 eb-stack stack oom \
@@ -5797,7 +5796,7 @@ mib_per_job)` is `max(1, min(parallel, memory_mib // mib_per_job))~.
 process's cgroup path, in MiB. That is the Slurm job's limit when the
 job is the cgroup. `memory.max` is bytes; a value of `max` is unlimited
 and does not count. With no cgroup v2 limit, the figure is `MemTotal`
-from `/proc/meminfo`, kilobytes divided by 1024, which is what EasyBuild's
+from `/proc/meminfo`, kilobytes divided by 1024, matching what EasyBuild's
 `get_total_memory()` returns.
 
 `mib_per_job` is the peak RSS of the worst compile, plus headroom. One
@@ -6015,7 +6014,7 @@ quarter (`--headroom 0.25`), rounded up again. Copy that number into
 came from. The suggestion is arithmetic on the log. It does not name a
 package, and it does not write the table.
 
-The fixture below is not a measurement of libxc, or of any package. It
+This fixture is not a measurement of libxc, or of any package. It
 only shows the summary. 4096 kilobytes is 4 MiB, and one quarter of
 headroom makes 5:
 
@@ -6382,7 +6381,7 @@ in that file. `--weights` is `Name/VersionFull` or the easyconfig
 filename, a tab, then seconds. A module the file does not list weighs
 `--default-weight`, which is 1. Build the prelude, then the shards.
 
-On an EESSI build host, shard with the dependency filter the build
+On an EESSI build node, shard with the dependency filter the build
 uses. EESSI-extend sets `EASYBUILD_FILTER_DEPS` to the packages EESSI
 takes from its compatibility layer, such as binutils, zlib and XZ, and
 `stack shard` reads that variable when `--filter-deps` is absent. When
@@ -6508,7 +6507,7 @@ eb-stack stack shard \
 each commit and `prelude.local.list` and `shard-NN.local.list`, whose
 `--from-commit` lines read that directory instead of downloading the commit
 again. `--build-robot-path` is each robot path `eb --show-config` lists on
-the build host; the written lines pass those paths and then the directory as
+the build node; the written lines pass those paths and then the directory as
 `--robot-paths`. A line that cannot run that way is copied as it stands.
 
 A line whose easyconfig is not on the robot path, and that EasyBuild
@@ -6723,7 +6722,7 @@ under the inode budget. `bound` is the time no schedule on four workers
 beats. With `--weights` in seconds all three are seconds; with the
 default weight they count modules. `inodes_peak` and `inode_budget` show
 the largest sum of inodes of tasks running at once and the budget above
-it. Run it with the worker counts you can get and read `static` against
+it. Run it across available worker counts and compare `static` against
 `pulled` for each.
 
 `--json` adds `slots`: every task with its worker, start and end, which
@@ -7231,7 +7230,7 @@ eb-stack stack easystack \
 # Read the easyblock, templates, and hierarchy
 
 What it does: three recipe commands answer questions EasyBuild decides
-before it builds. `recipe easyblock` prints the class name derived from
+before compilation. `recipe easyblock` prints the class name derived from
 a software name. `recipe templates` prints the template constants, or
 the values `--name` and `--version` resolve. `recipe hierarchy` prints
 the known toolchain hierarchies as JSON.
@@ -7324,7 +7323,7 @@ draft, a pre-release, a yanked release, or a per-package override.
 `--overrides` files apply after it.
 
 Why you'd use it: `package bump --latest` moves a recipe to the version
-this command picks. Run the report first when you want to see what was
+this command picks. Run the report first to see what was
 dropped.
 
 # A directory that lists no version
@@ -7376,7 +7375,7 @@ run when an allowance grows.
 
 # Two cases and a ratchet that holds
 
-The two files below are the shape `repro summary` reads. The GROMACS
+These two files match the shape `repro summary` reads. The GROMACS
 case still forgives one line. ScaFaCoS has an empty allowance and a
 semantic diff, so its residual in this file is 0.
 
@@ -7445,7 +7444,7 @@ name with no recorded version is `unversioned`. A name the base does
 not have is the site layer and is not reported.
 
 Why you'd use it: a site module path searched before the EESSI path
-hides the base module of the same name. The site layer is supposed to
+shadows the base module of the same name. The site layer is supposed to
 be the software EESSI does not install. This check fails when a recipe
 would override one that it does.
 
@@ -7510,7 +7509,7 @@ EasyBuild builds a single easyconfig well.
 The EESSI build-and-deploy bot builds pull requests for EESSI's CernVM-FS repository well.
 Neither solves the planning, porting, sharding, or audit steps that sit before `eb` starts.
 
-This page separates what stock EasyBuild and the EESSI bot already handle from what `eb-stack` adds, with the exact commands and boundaries of each tool.
+This page compares stock EasyBuild and the EESSI bot against `eb-stack`, listing the commands and boundaries of each tool.
 
 # When stock tooling is enough
 
@@ -7521,7 +7520,7 @@ Use `eb` alone when:
 - you do not need a dependency lock, a pre-build Software Bill of Materials (SBOM), inode admission checks, or cross-ecosystem recipe translation.
 
 Use [eessi-bot-software-layer](https://github.com/EESSI/eessi-bot-software-layer) when your target is an upstream pull request against `EESSI/software-layer` on CernVM-FS.
-The bot owns PR dispatch, container build staging, and tarball upload for EESSI's own stack.
+The bot handles PR dispatch, container build staging, and tarball upload for EESSI's own stack.
 
 # Where stock EasyBuild and EESSI-bot stop
 
@@ -7554,15 +7553,15 @@ The runtime layers stay in sibling `stackhands` tools so each tool stays small a
 - [Get started](https://eb-stack.rgoswami.me/../get-started.html.md) to inspect a bundled recipe, shard a build list, and observe exit `78`.
 - [Architecture](https://eb-stack.rgoswami.me/architecture.html.md) for the canonical `PackagePlan`, Resolvo boundary, and layered target model.
 - [Sharding and inode admission](https://eb-stack.rgoswami.me/sharding-admission.html.md) for how `stack shard` and `stack admit` bound scratch usage.
-- [Run an annual bump](https://eb-stack.rgoswami.me/../howto/run-annual-bump.html.md) and [Plan a new package](https://eb-stack.rgoswami.me/../howto/new-package.html.md) for step-by-step recipes.
-- [supersurf.rgoswami.me](https://supersurf.rgoswami.me/) for the end-to-end comparison across every `stackhands` component.
+- [Run an annual bump](https://eb-stack.rgoswami.me/../howto/run-annual-bump.html.md) and [Plan a new package](https://eb-stack.rgoswami.me/../howto/new-package.html.md) for worked recipes.
+- [supersurf.rgoswami.me](https://supersurf.rgoswami.me/) for the full comparison across every `stackhands` component.
 
 # Sharding and inode admission
 
 A Jenkins build list for one node type is one file of easyconfig lines.
 `stack shard` splits that file into shard lists that can build at the
 same time, plus a prelude of the modules those shards share. ~stack
-admit~ is the gate in front of each lane: it exits 0 and writes a
+admit~ is the check in front of each lane: it exits 0 and writes a
 reservation when the scratch inode quota can hold the lane, and exits
 78 when it cannot. The commands are
 [Split a Jenkins build list into shards](https://eb-stack.rgoswami.me/../howto/stack-shard.html.md)
@@ -7712,8 +7711,8 @@ Exit 0 writes `<job>.json` (`job`, `footprint`, `margin`, `ts`) under
 `--reservations`. Exit 78 writes nothing, and the JSON `refusal` field
 says why: the inodes the job is short, the quota or scheduler read
 that failed, or the lock that stayed held.
-A reservation file that is unreadable exits 1, because a reservation
-that cannot be parsed would hide inodes. A symbolic link in the
+A reservation file that is unreadable exits 1; an unparseable
+reservation would omit inodes from the active sum. A symbolic link in the
 directory is unreadable in that sense: the command follows none, reading
 or writing.
 
@@ -7815,9 +7814,9 @@ digraph C {
   edge  [fontname="Jost", fontsize=11, color="#004D40"];
 
   inspect [label="package inspect\n(no claim)"];
-  plan    [label="package plan / package bump\n→ resolves", fillcolor="#F1DB4B", fontcolor="#004D40"];
-  build   [label="campaign run\n→ builds", fillcolor="#004D40", fontcolor="white"];
-  verify  [label="profile verification commands\n→ binary-verified", fillcolor="#FF655D", fontcolor="#111113"];
+  plan    [label="package plan / package bump\n-> resolves", fillcolor="#F1DB4B", fontcolor="#004D40"];
+  build   [label="campaign run\n-> builds", fillcolor="#004D40", fontcolor="white"];
+  verify  [label="profile verification commands\n-> binary-verified", fillcolor="#FF655D", fontcolor="#111113"];
 
   inspect -> plan [style=dashed, label="no rung"];
   plan -> build [label="target + EasyBuild"];
@@ -7836,7 +7835,7 @@ A package resolves when every requested profile has:
 - a deterministic EasyBuild recipe generated from that lock.
 
 `package plan` and `package bump` can establish this claim. `package inspect`
-cannot, because it has no lock or recipe.
+cannot; it produces no lock or recipe.
 
 Resolution catches missing candidates, incompatible constraints, locked pin
 violations, known exclusions, hierarchy mistakes, and invalid recipe metadata.
@@ -7889,7 +7888,7 @@ A campaign with no verification commands may establish **builds** but leaves
   configuration.
 - Empirical failures and repair evidence belong in campaign state.
 
-This structure lets the lead own the build-evaluation loop without turning every
+This structure lets the lead drive the build-evaluation loop without turning every
 failure into unstructured prompt text. Workers can coordinate by finding
 class and ownership while preserving the exact command and evidence.
 
@@ -7939,11 +7938,11 @@ digraph S {
          fillcolor="white", color="#004D40", fontcolor="#004D40"];
   edge  [fontname="Jost", fontsize=10, color="#004D40"];
 
-  package  [label="package\ninspect · plan · bump", fillcolor="#F1DB4B"];
-  recipe   [label="recipe\neasyblock · templates · hierarchy\ncheck · lint · format"];
-  stack    [label="stack\nsolve · sbom · order\neasystack · sections"];
-  target   [label="target\nlist · doctor"];
-  campaign [label="campaign\nrun · status · finding", fillcolor="#FF655D", fontcolor="#111113"];
+  package  [label="package\ninspect | plan | bump", fillcolor="#F1DB4B"];
+  recipe   [label="recipe\neasyblock | templates | hierarchy\ncheck | lint | format"];
+  stack    [label="stack\nsolve | sbom | order\neasystack | sections"];
+  target   [label="target\nlist | doctor"];
+  campaign [label="campaign\nrun | status | finding", fillcolor="#FF655D", fontcolor="#111113"];
   repro    [label="repro\nsummary"];
   mcp      [label="mcp stdio\neb_* tools", fillcolor="#004D40", fontcolor="white"];
 
@@ -8108,7 +8107,7 @@ resolvo's own candidate ordering
 package's candidates newest-first, so the solver's internal search leans
 toward newer versions. That is a per-package heuristic for the SAT search,
 not a joint, policy-aware optimum across every root. With a single root, the
-newest jointly-feasible version and the heuristic's pick coincide, because
+newest jointly-feasible version and the heuristic's pick coincide:
 there is only one root to satisfy. With two or more roots that share a
 dependency and disagree about its version, "which root's newest version
 wins" is not determined by that heuristic: it can depend on incidental input
@@ -8333,13 +8332,13 @@ express.
 # Reproduction fidelity and limitations
 
 `eb-stack` separates deterministic package planning from empirical build
-evidence. This page states what the checked-in regression suites prove and
+evidence. This page states what the checked-in regression suites verify and
 where an operator must rely on residuals or a target campaign instead of a
 compatibility assumption.
 
 # Evidence boundaries
 
-| Evidence | What it proves | What it does not prove |
+| Evidence | What it verifies | What it does not verify |
 | --- | --- | --- |
 | Parser and package fixtures | Input facts survive normalization into the package plan and planned Software Bill of Materials (SBOM) | The selected package compiles |
 | Resolvo profile lock | One dependency selection satisfies the declared constraints, pins, exclusions, and EasyBuild hierarchy | The selected versions are ABI-compatible in a real build |
@@ -8397,7 +8396,7 @@ The conda-forge eOn and Spack QMCPACK fixtures exercise a different boundary:
 - per-profile Resolvo locks;
 - one conventional recipe per independently loadable variant;
 - stack-pin fallback and candidate exclusions;
-- packaging gates against frozen overlays and, when configured, a real robot.
+- packaging checks against frozen overlays and, when configured, a real robot.
 
 Run those deterministic suites:
 
@@ -8489,7 +8488,7 @@ compares each case's allowance with the committed counts and exits
 nonzero on a disagreement. The columns are case, pull request, score,
 allowance (hand-added lines still forgiven), and residual diff lines.
 
-Two rungs used on the scoreboard have no place in this function, because
+Two rungs used on the scoreboard have no place in this function;
 they are decided before any comparison: `ERROR` (no file was produced)
 and `excluded` (the file was never a scoreable bump, such as a toolchain
 meta-recipe or a backfill). An exclusion is recorded with its reason
@@ -8557,7 +8556,7 @@ EB_EASYCONFIGS="$EB_EASYCONFIGS" \
 
 Unresolved dependencies and unsatisfiable locked pins fail the planning
 command. Build-compatible claims that fail configure, compile, link, test,
-install, or sanity become typed campaign findings. The lead owns the full repair
+install, or sanity become typed campaign findings. The lead drives the full repair
 loop; workers claim findings, repair the evidence-supported layer, record
 the resolution, and rerun the campaign.
 
@@ -8679,7 +8678,7 @@ module and stops following its dependencies. Copy the installed list,
 add `freetype/2.14.1-GCCcore-15.2.0`, and pass that file as
 `--installed`. The summary then has `shared_modules=0`. Pull requests
 11 and 13 have an empty build set. Pull request 12 still builds
-Graphviz and libpng, because it names libpng itself, and lists freetype
+Graphviz and libpng (it names libpng itself), and lists freetype
 as installed.
 
 # Where the dependency walk stops
@@ -8690,7 +8689,7 @@ every module reached only through it. Omit the flag and the command
 reads `EASYBUILD_FILTER_DEPS` when that variable is set. On this
 fixture, `--filter-deps libpng` drops libpng from the build set of pull
 request 12. Graphviz and freetype stay, and `shared_modules` is 1.
-CMake leaves `already_installed`, because the dependency walk reached
+CMake leaves `already_installed`; the dependency walk reached
 it only through libpng.
 
 # An alias counts as the installed module
@@ -8765,8 +8764,8 @@ Position 3 is pull request 12, which still builds Graphviz, and its
 `--merged` numbers are not steps. Their build sets count as installed
 before rule 2. `--impact N` treats only N's build set as newly
 installed. `--impact 11` shrinks pull requests 12 and 13 by freetype
-and libpng, and the freetype row resolves for 12 only, because 13 asks
-for freetype itself. A number outside the input exits 2 and names it:
+and libpng, and the freetype row resolves for 12 only (13 asks
+for freetype itself). A number outside the input exits 2 and names it:
 `--merged 999: no pull request with that number`.
 
 An easyconfigs pull request has no easystack entries, so rule 1 reads
@@ -8776,7 +8775,7 @@ closure needs that module, and B does not add it. In the second, A edits
 or deletes an easyconfig, and B builds a dependent of that module
 without changing it. B builds a dependent when the module is in B's
 closure, or when B's `to_build` lists one of A's reverse dependents. The
-edited easyconfig joins A's `to_build` because A edits it. The rebuild
+edited easyconfig joins A's `to_build` since A edits it. The rebuild
 classes apply to A's reverse dependents. A bundle whose `exts_list`
 names that package is `must-rebuild`, and it joins A's `to_build` even
 when the bundle is already installed. A runtime dependent is
@@ -8808,7 +8807,7 @@ request that touches the file builds it again on that architecture.
 Software-layer pull request 1775 added lines to
 `eessi-2026.06-eb-5.4.0-2026.1.yml`. GDRCopy was already in that file,
 and the riscv64 bot failed on it. The added-lines walk does not reach
-GDRCopy, because 1775 did not add it. x86_64 had GDRCopy installed, so
+GDRCopy: 1775 did not add it. x86_64 had GDRCopy installed, so
 the whole-file walk on x86_64 does not build it either.
 
 `--arch-installed` runs the whole-file walk once per architecture and
@@ -8921,7 +8920,7 @@ when that module is not installed.
 the walk. It leaves `exts_list` in place. A filtered package that a bundle
 includes as an extension still marks that bundle must-rebuild.
 
-A missing easyblock class is a note. The module stays in the set, because
+A missing easyblock class is a note. The module stays in the set;
 it is already installed. A `from-commit` whose tree was not passed is a
 note, and the release tree is used for that pin.
 
@@ -8930,10 +8929,10 @@ note, and the release tree is used for that pin.
 `--findings` turns a scanner export into the changed list: every installed
 module it names. The rebuild set is then read twice per module. A
 backported patch that keeps the version replaces files under the same
-module path, so the cost is the must-rebuild and review rows. A new
+module path, so it affects only the must-rebuild and review rows. A new
 version is a new path. EasyBuild writes each dependency version into the
-dependent's module file and run path, so the cost is the module and every
-installed dependent, runtime and builddependency alike. The ratio between
+dependent's module file and run path, so a new version requires rebuilding
+the module and every installed dependent, runtime and builddependency alike. The ratio between
 the two is the case for backports over bumps, per module.
 
 The same run writes `backport.md`. A module is listed there when the
@@ -9597,7 +9596,7 @@ pull requests 1585 and 1728 on `EESSI/software-layer` at
 head text of that easystack for each pull request. The easyconfigs tree
 is the 109 modules the two closures reach, copied from
 develop `981d2123dddccca9ce0b15f9eb2643e872332f5e`. The installed list is a
-comment, because this checkout has no mounted prefix. `--installed` is
+comment; this checkout has no mounted prefix. `--installed` is
 still required for the software-layer kind.
 `prs/<N>.toml` is the build set for pull request N. `overlap.toml` and
 `overlap.md` are the intersection.
@@ -9976,8 +9975,8 @@ None.
 ```
 
 Changing `cmakemake.py` reaches `CMakeMake` and `EB_GROMACS`. The three
-easyconfigs are ADIOS2, GROMACS, and zfp. `make` is absent, because
-`ConfigureMake` was not the change. `reverse=0`: ADIOS2 depends on zfp and
+easyconfigs are ADIOS2, GROMACS, and zfp. `make` is absent;
+`ConfigureMake` was not changed. `reverse=0`: ADIOS2 depends on zfp and
 is itself a `CMakeMake` hit, so it is already in the easyconfig table.
 The rebuild section is empty.
 
@@ -10023,7 +10022,7 @@ None.
 Changing `easybuild/framework/easyblock.py` reaches `EasyBlock`,
 `StopException`, and the subclasses in the recorded easyblocks tree:
 `ConfigureMake`, `CMakeMake`, and `EB_GROMACS`. `make` is now in the
-table. `reverse=0` again, for the same reason as the CMakeMake run.
+table. `reverse=0` again; ADIOS2 is already listed in the easyconfig table.
 
 # The same document over MCP
 
@@ -10247,8 +10246,8 @@ Flags and exit status stay in the [command-line reference](https://eb-stack.rgos
   version strings are not substitutes for one another.
 
 - Lead :: The campaign role that classifies findings, applies repairs,
-  and retries through the requested claim. Not a program that must be
-  installed beside `eb-stack`.
+  and retries through the requested claim. This role requires no extra
+  program installed beside `eb-stack`.
 
 - Worker :: On a campaign, an optional worker that claims one finding and
   records the repair. This is not the OpenMP runtime. OpenMP, written in
@@ -10285,7 +10284,7 @@ reachability, toolchain family, and the claim ladder are defined in
 | 76 | `stack next` and `stack fill`: every task of the plan built. |
 | 77 | `stack next` and `stack fill`: no task runs, and the tasks left cannot start. For `stack next` they all wait for a failed task. |
 
-A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `recipe review` is status 0 unless `--strict` is set and a difference is gratuitous, which is status 1; neither `--easyconfigs-repo` nor `--easyconfigs` is status 2. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when a proof or a head signature does not check, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish. `stack next` is status 0 when it prints a task, 75 when no task can start yet, 76 when every task built, and 77 when the tasks left all wait for a failed task.
+A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails `recipe lint` or `recipe check` is status 1: the files were read and the check failed. `recipe review` is status 0 unless `--strict` is set and a difference is gratuitous, which is status 1; neither `--easyconfigs-repo` nor `--easyconfigs` is status 2. `stack from-commit` is status 1 when any pin is `released`, and status 0 when every pin is `newer` or `unknown` or the files name no pin. A file name with no `eb-X.Y.Z`, and no `--easybuild-version`, is status 2. `stack arch` is status 1 when an entry is unsupported or flagged, or when `--probe-sources` reports `unreachable` or `arch-missing` sources. `stack files` is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are `no_url` or `unchecked`. `stack generation` is status 1 on any finding, and status 2 when an easystack path names no EESSI version and `--eessi-version` is absent. `stack known-failures` is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with `--strict` it is status 1 when a warning remains, and status 0 when every hit is remedied. `stack oom` is status 0 when it warns: the warnings are advice, not a failed check. A `--node` value that is not `CORES:MEMORY_MIB` or `CORES:MEMORY_MIB:TARGET` is status 2, and so is a command with none of `--easystack`, `--node`, and `--hooks`, or a `--parallel` or `--max-parallel` of 0. A `--hooks` file that is not valid Python, has no module-level `PARALLELISM_LIMITS`, or has a row the model cannot follow is status 1, and the message names the line. `stack bot-classify` is status 0 for every class, and status 2 when a path is a directory. `stack batch` is status 1 when the plan includes, or depends on, an entry the architecture cannot build. `stack provided` is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets `--hooks`, or belongs in a `--family-lock`. A group-restricted warning is status 0 unless `--strict`. Status 2 is when neither `--installed` nor `--baseline-lock` is set. `stack shard` is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a `--commit-cache` download fails before an HTTP status, and writes nothing in either case. `--shards 0`, a list with no lines, and a `--commit-tree` or `--pr-tree` that is not `COMMIT=DIR` or `N=DIR` are status 2. `stack shadow` is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. `ledger verify` is status 1 when an inclusion or consistency check or a head signature fails, and status 2 without exactly one of `--record` with `--head` and `--from` with `--to`. `ledger append` is status 1 when the record is outside the format, the log no longer reads, or the log is not at `--expect-head`; it then writes nothing. `ledger backfill`, `ledger anchor`, `ledger verify-anchors` and `ledger project` are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to `--manifest-sha256` or is outside its schema; a verification packet, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. `ledger backfill` and `ledger anchor` are status 75 when an append or a signature did not finish. `stack next` is status 0 when it prints a task, 75 when no task can start yet, 76 when every task built, and 77 when the tasks left all wait for a failed task.
 
 `--help` for every command has an example and a description of every flag. A default that the command applies is printed in that help. A directory that receives several artifacts is `--out-dir`. A single output file is `--out` (`--lock-out` for the lock `stack solve` writes). `--installed`, `--easyconfigs`, `--filter-deps`, and `--generated-at` use those names on every command that takes them.
 
@@ -10350,13 +10349,13 @@ Package commands take the toolchain as `--toolchain name/version`, the spelling 
 | `ledger find` | Find records by `field=value` keys through the tile log's sidecars, each proven in the checkpoint |
 | `ledger show` | List ledger records newest first, for one module or software name, or say what provided a module at a time |
 | `ledger verify` | Check that a record is in a signed head, or that one signed head extends another, and that the tile log agrees; with `--links`, that every link names an earlier record of the same module and target |
-| `ledger prove` | Export a standalone RFC 9162 inclusion proof packet for one record against a signed head (consumed by `eb-local closure verify --ledger-proof`) |
+| `ledger prove` | Export a standalone RFC 9162 inclusion packet for one record against a signed head (consumed by `eb-local closure verify --ledger-proof`) |
 | `ledger backfill` | Append `finding` records for software observed at a stated time, from a manifest pinned by its SHA-256 |
 | `ledger anchor` | Sign today's head and add it to a directory of immutable daily anchors |
-| `ledger verify-anchors` | Prove the chain of daily anchors against the log |
+| `ledger verify-anchors` | Verify the chain of daily anchors against the log |
 | `ledger project` | Write per-package JSON and Markdown history from a log whose signed head covers every record |
 | `ledger ingest-bot` | Ingest an EESSI bot build tarball or directory into canonical `install` records |
-| `ledger ingest-closure` | Record a closure archive from its `eb-local closure export --json` receipt and write its inclusion proof |
+| `ledger ingest-closure` | Record a closure archive from its `eb-local closure export --json` receipt and write its inclusion record |
 | `ledger move` | Record a module migration to a CVMFS repository with verified `moved_from` / `moved_to` links |
 | `mcp [--workspace] [--read-root] [--config]` | Serve each CLI workflow over stdio, including `pr-overlap`, `rebuild-set`, `component-reach`, and `easyblock-reach`, with recipe file tools rooted at `--workspace` |
 | `easyblock-reach` | Report easyconfigs and installed modules reached by an easyblock or framework change |
@@ -10385,7 +10384,7 @@ easyblock is `LuaRocks`. A META6 `ver<0.10+>` is `>=0.10`, and the `ver`,
 `auth`, `api` and `from` adverbs are not part of the module name. A CRAN
 package's sanity dir is `lib/R/library/<name>`. A Spack `depends_on` with
 `type=("build", "link")` is a runtime edge. A PyPI or PEP 518 requirement
-gated by an environment marker is an opaque condition: it is kept out of
+conditioned on an environment marker is an opaque condition: it is kept out of
 the solve and reported as a `pypi-marker` residual. A build backend or
 overlay build tool is named only when the plan's own toolchain hierarchy
 provides it, as a recipe or as a bundle extension.
@@ -10431,7 +10430,7 @@ the count, shape, or completeness is invalid.
 The file is either a CRAN `PACKAGES` index or a `name==version` list, one pin
 per line. A range is not a version and supplies nothing.
 
-Passing `--easyconfigs` always uses the closure writer, because that tree is
+Passing `--easyconfigs` always uses the closure writer; that tree is
 also a discovery root. The bundle then contains `closure.plan.json`,
 `closure.sbom.cdx.json`, and `build-order.json` even when no companion was
 needed. `--emit-easyblock` applies to the root package in that writer:
@@ -10505,7 +10504,7 @@ when that name is not in the robot tree. A name the recipe does not depend on
 stays out of the emitted dependency list, and the lock records the pin outcome.
 Without `--stack-policy`, the solver uses an unconstrained policy for the
 requested toolchain. A changed package version without `--source-checksum`
-clears the old digest and produces a visible residual, because source bytes
+clears the old digest and produces a visible residual: source bytes
 cannot be inferred safely. `--package-config` is repeatable and applies after
 the source recipe is parsed, as it does for `package plan`. `--foreign` names
 a Spack `package.py` or a conda-forge recipe whose dependencies the bump
@@ -10528,7 +10527,7 @@ its checksum stays empty. A download that starts on `https` does not
 follow a redirect to `http`, and one download ends after 600 seconds
 whatever the server sends. The host a URL names is not restricted: a
 recipe can name an address inside the network the command runs in. An archive URL that
-404s under the recipe's tag spelling is tried with the leading `v` added or
+returns HTTP 404 under the recipe's tag spelling is tried with the leading `v` added or
 removed, and the `sources` entry is rewritten to the name that served it. A
 later source whose bytes match the digest the recipe states is confirmed. A
 git checkout, a missing URL, or a failed download stays empty. The attempts
@@ -11221,7 +11220,7 @@ easyconfig path per line; `#` comments are skipped) and fails when a
 line's package name is one `--installed` or `--baseline-lock` already
 provides. Version and toolchain are ignored, so a different build of
 the same software still fails. `--allow NAME` keeps a second version. It does not waive a wrong
-toolchain or a `--hooks` flag. A `.eb` line that names no package fails
+toolchain or a `--hooks` flag. A `.eb` line naming no package fails
 too. A line whose toolchain is not 2026.1 or GCCcore-15.2.0 below it
 (GCCcore-15.2.0, GCC-15.2.0, gfbf-2026.1, gompi-2026.1, foss-2026.1)
 fails, as does a line that sets `--hooks` or `--hook` (that replaces
@@ -11235,7 +11234,7 @@ hit as `provided <file> name=<Name> list=<path> line=<N>` and ends with
 `hits= unparsed= allowed= provided= toolchain= hooks= family= licensed=`.
 `--ledger` names a ledger log: a commented-out line carrying `# moved: <ledger-record-id>` is reported as moved only when that id is in the log, and otherwise as an annotation finding. `--require-route` makes an active line that is not licensed, noarch, or `# keep:` an annotation finding unless it carries `# blocker: <ticket> <reason>`. `--generation` names the target toolchain generation (default `foss-2026.1`; `2026.1` and `foss-2025b` are accepted) whose toolchains the site layer may use; an unknown generation is status 2.
 `--format` is `text` by default, `github` for workflow commands, or
-`json`. `--json` is the same as `--format json`. See [fail a build list that names software the baseline provides](https://eb-stack.rgoswami.me/../howto/build-list-provided.html.md)
+`json`. `--json` is the same as `--format json`. See [fail a build list naming software the baseline provides](https://eb-stack.rgoswami.me/../howto/build-list-provided.html.md)
 and [route the modules a stack does not have](https://eb-stack.rgoswami.me/../howto/module-gap.html.md).
 
 `stack shadow` reads each site-layer easyconfig and the EESSI base
@@ -11259,7 +11258,7 @@ See [report a site recipe that shadows an EESSI module](https://eb-stack.rgoswam
 
 `stack batch` plans software-layer pull requests whose builds do not
 overlap. A root's set is its closure over the robot path minus the
-installed modules, as `pr-overlap` computes it. Roots whose sets meet ship
+installed modules, as `pr-overlap` computes it. Roots whose sets meet deploy
 together; a root whose set meets an open pull request's waits for it.
 Open pull requests come from `--open-prs` (`pr-overlap --pr` JSON) and
 `--open-repo`, which reads the open pull requests of that repository over
@@ -11322,10 +11321,10 @@ absent, drops dependencies the way EasyBuild does.
 
 A line with `--from-commit=SHA` or `--from-pr=N` is resolved the way
 EasyBuild 5.4 resolves it. The easyconfig the line names comes from that
-commit's or pull request's easyconfigs, because EasyBuild replaces a named
+commit's or pull request's easyconfigs; EasyBuild replaces a named
 file with the fetched copy. A dependency comes from the robot path when the
 robot path has a file of that name, and from the fetched easyconfigs
-otherwise, because EasyBuild appends them to the robot path after every
+otherwise; EasyBuild appends them to the robot path after every
 configured path. A fetched easyconfig the robot path also has, with other
 content, therefore loses to the robot path's for a dependency: each such
 module a closure builds is printed as a `warning:` and listed under
@@ -11352,7 +11351,7 @@ renamed into place, so several planners can share one cache. A module the
 closures of two or more shards need goes to the prelude whichever tree it
 comes from; a prelude line for a module only a fetched tree provides
 carries that line's `--from-commit`, `--from-pr` and
-`--include-easyblocks-from-*` options, so it builds the same easyconfig
+`--include-easyblocks-from-*` options, so EasyBuild builds the same easyconfig
 with the same easyblock.
 
 `--lift-cpu-prerequisites` is opt-in. It writes CPU-only prerequisites
@@ -11391,7 +11390,7 @@ lookup finds it first in the commit. In the `.local.list` files such a line
 names that top copy (or keeps its file name when the robot path supplies the
 easyconfig), drops `--from-commit`, keeps every other option, and ends with
 `--robot-paths=` the `--build-robot-path` values and then the directory. Give
-`--build-robot-path` once per robot path EasyBuild uses on the build host, in
+`--build-robot-path` once per robot path EasyBuild uses on the build node, in
 EasyBuild's order, as `eb --show-config` lists `robot-paths`; it is required
 with `--materialize`. An empty element in `--robot-paths` stands for
 EasyBuild's built-in default, not for a value set in `EASYBUILD_ROBOT_PATHS`
@@ -11436,7 +11435,7 @@ followed by `opaque=<o>` when a line is opaque.
 **Inode budget.** A native build job keeps its build tree on the scratch
 file system while it runs, and that file system has an inode quota. Each
 shard in `plan.json` carries `inode_footprint`: the largest footprint of
-a module it builds (`inode_peak_module` names it) plus
+a module the shard builds (`inode_peak_module` names it) plus
 `--inode-line-overhead` inodes per build-list line (1000: the tarballs,
 the EasyBuild tmpdir, and the logs a line leaves on scratch until the job
 ends). Modules in a shard build one after another, so one build tree is
@@ -11470,7 +11469,7 @@ ledger peak. `--generated-at` fixes the time in the file. The command
 prints `packages=<n> ledger=<a> table=<b> class=<c> records=<r>`, where
 `records` counts the ledger records that carried `build.inodes_peak`.
 
-`stack admit` is the controller's gate before it starts one build job.
+`stack admit` is the controller's check before it starts one build job.
 `--quota-json` is a JSON object: `inodes_available`, or `inodes_used`
 with the limits. Which limit governs follows GPFS: `inodes_soft` below the
 soft limit (`inodes_grace` absent or `none`); `inodes_hard` while the grace
@@ -11506,22 +11505,22 @@ from the quota observation to the reservation write, so two controllers
 of one quota cannot both admit; `--lock-kind` is `flock` (default) or
 `posix`, an fcntl record lock over the whole file, the lock a controller
 written with Python's `fcntl.lockf` holds, and it must match the other
-holders because the two are separate lock namespaces on Linux. The lock
+holders: the two are separate lock namespaces on Linux. The lock
 file is created with mode 600 (660 with `--shared-reservations`) and
 opened without following a symbolic link; it must be a regular file that
 belongs to the account running the command, and group or other
-permissions an earlier run left on it are removed, because any account
+permissions an earlier run left on it are removed; any account
 that can open the file can hold the lock. `--shared-reservations` lifts
 the owner check for a lock several accounts take. The command waits
 `--lock-timeout-s` seconds (300) for the lock and then refuses the job
-with status 78 and a `refusal` that names the lock, having run no
+with status 78 and a `refusal` naming the lock, having run no
 program and written nothing; 0 waits without limit. `--quota-gpfs` runs
 mmlsquota inside that window, and `--live-jobs-user` runs squeue there
 too, after the quota (a `+` suffix of an id is dropped). Either program
 failing or not starting, a quota output with no matching record, or a
 non-numeric inode count refuses the job (`refusal` names the argument
 vector and says why) rather than admitting it. No program path is
-assumed: `--mmlsquota` and `--squeue` are required with the flags that
+inferred: `--mmlsquota` and `--squeue` are required with the flags that
 use them, and `PATH` is not searched. eb-stack runs no shell, so the
 removed `--quota-cmd` and `--live-jobs-cmd` are usage errors (status 2)
 that name these flags. The `eb_stack_admit` tool runs no program: it
@@ -11549,7 +11548,7 @@ margin 100000~. The footprint model is
 [Sharding and inode admission](https://eb-stack.rgoswami.me/../explanation/sharding-admission.html.md). A
 reservation file that is not JSON, has no `job` or `footprint`, names
 another job than its file name, or names a `footprint` above 10^12
-inodes exits 1, because a reservation that cannot be read hides inodes.
+inodes exits 1; an unreadable reservation obscures inodes.
 A reservation that is a symbolic link, or anything but a regular file,
 exits 1 too: the command opens a reservation without following a link
 and writes one by renaming a new file into place, so it neither reads
@@ -11628,7 +11627,7 @@ so `filled_s` compares with `pulled`. `--cores 0` is status 2. With
 `inodes_peak`, `inode_budget`, `milp_choices`, `solver`, and `slots`,
 every task with its 0-based `worker`, `start` and `end`. `--workers 0`
 is status 2. A `schedule.json` of another `schema_version`, with a
-dependency cycle, or with a task that names a task the graph does not
+dependency cycle, or with a task referencing a task the graph does not
 have is status 1. The command writes nothing. `eb_stack_schedule` is the
 same command over MCP.
 
@@ -12024,8 +12023,8 @@ plan. `--pr` takes pull-request JSON in the `pr-overlap --pr` shape.
 Only the lines a pull request adds are checked there, and the rest of
 each changed file counts as already in the stack. The EESSI version is
 the directory under `software.eessi.io/`, or `eessi-<V>-eb-` in the
-file name. `--eessi-version` is used for a path that names neither,
-and a path that names another version is a `mixed` finding.
+file name. `--eessi-version` is used for a path naming neither,
+and a path naming another version is a `mixed` finding.
 `--deployed` takes easystacks already in the stack, or a directory of
 them, for the second-version check. `--allow-versions` takes `NAME` or
 `NAME@GENERATION`. `--generations` replaces
@@ -12125,7 +12124,7 @@ closure and for the extension and marker checks; without it, only the
 file names in the easystack are matched. `--installed` lists modules
 that are not rebuilt, so they are not warned about. `--eessi-version`
 and `--easybuild-version` override `eessi-YYYY.MM` and `eb-X.Y.Z` in
-the easystack file name, which gate entries such as the 2025.06 haswell
+the easystack file name, which select entries such as the 2025.06 haswell
 segfault and the EasyBuild 5.4 GROMACS sanity check.
 `--known-failures` replaces `data/arch-known-failures.toml`.
 
@@ -12173,7 +12172,7 @@ commit or the tag is missing. `unknown` does not guess. A `released`
 `from-commit` pin also says `blob=same` or `blob=differs`, comparing the
 easyconfig blob named by the tree at the pin with the blob at the tag. An
 `include-easyblocks-from-commit` pin compares the tree of the pin with the
-tree of the tag, because that pin does not name one easyconfig. `released`
+tree of the tag; that pin does not name one easyconfig. `released`
 and `same` can be removed. `released` and `differs` needs a person: the
 release is not the pinned file. The command exits 1 when `released` is not
 zero, and also when the check itself fails. `--rewrite` drops each
@@ -12282,9 +12281,9 @@ value, as in Python. An op other than `divide_by_factor` or
 `set_maximum`, a `**` unpacking, or a key that is not a string is
 refused with its line: the parallel levels would be wrong without that
 row. The output starts with ~hooks: N PARALLELISM_LIMITS rows from
-FILE`, and a `divide~ that is not an integer is a warning that names the
+FILE`, and a `divide~ that is not an integer is a warning naming the
 file and the line. A statement that adds to a name and drops the sum,
-such as `msg+ "..."` in `post_ready_hook`, is a warning that names the
+such as `msg+ "..."` in `post_ready_hook`, is a warning naming the
 file, the line, and the function; `msg += "..."` is not. Pass
 `--easystack`, `--node`, `--hooks`, or a mix.
 The command exits 0 when it warns. See
@@ -12396,8 +12395,8 @@ For the given `--eessi-version` it keeps
 the easystack entries present at head and absent from base, finds those
 easyconfigs on the robot path, and closes them against `--installed`.
 
-`--bot-build-set` closes every entry at the head of each changed easystack,
-not only the added lines. With `--installed`, that closure minus the
+`--bot-build-set` closes every entry at the head of each changed easystack
+in addition to the added lines. With `--installed`, that closure minus the
 installed list is `to_build`, and `--merge-order` and `--impact` read it.
 `--arch-installed ARCH=FILE` repeats, once per architecture, and implies
 `--bot-build-set`. It replaces `--installed`. The name before `=` is the
@@ -12635,7 +12634,7 @@ installed stack each strategy rebuilds. The count line adds
 `fix_routes=N` and those fractions beside `backport=N`.
 
 Each module with a finding gets two costs. `in_place` is the module, the
-bundles that ship it, and its review dependents: what a backported patch
+bundles that include it, and its review dependents: what a backported patch
 that keeps the version rebuilds. `bump` is the module and every installed
 dependent: what a new version rebuilds, since EasyBuild writes each
 dependency version into the dependent's module file and run path. The
@@ -12646,7 +12645,7 @@ take the union over the modules with a finding at that severity or above.
 `--installed-modulerc`, `--easyblocks`, and `--easyblocks-commit` mean the
 same as for `pr-overlap`. `--filter-deps` drops dependency tuples and does
 not strip `exts_list`. A missing easyblock class is recorded and the
-module stays, because it is already installed.
+module stays; it is already installed.
 
 A runtime dependency is `no-rebuild`. A dependent reached only through
 builddependencies is `review`. The patched easyconfig, and a bundle whose
@@ -12822,7 +12821,7 @@ damage and says nothing about who wrote the file. `--require-signature`
 therefore needs a trusted key: with neither `--public-key` nor
 `EB_STACK_INVENTORY_PUBKEY` it is status 2, in every mode and before the
 companion binary is asked. `--verify` is status 1 when it found no shard
-inventory to check, which is what an empty or mistyped `--inventory-dir`,
+inventory to check, matching what an empty or mistyped `--inventory-dir`,
 or a `--target` that matches nothing, gives. The MCP tool `eb_where` applies
 both rules.
 
@@ -13150,7 +13149,7 @@ finished, are copied to a new `LOG.quarantine.*` file and flushed before
 the next `append` cuts them from the log; `append` then adds
 `; moved N bytes of an interrupted append to PATH` to its line. A complete
 JSON value without its newline is refused and left in place. A head file is
-replaced by renaming a flushed new file over it. A head path that names
+replaced by renaming a flushed new file over it. A head path referencing
 the log, its lock file, a quarantine file, or the signing key, directly or
 through a symbolic or hard link, is refused, and so is a head path that is
 a symbolic link. A signing key with more than one hard link is refused. The
@@ -13250,7 +13249,7 @@ the new line, and `tiles` adds every line the tile log lacks, so an
 existing log gets a tile log with one `ledger tiles --log LOG`. A tile
 log whose entries disagree with the ledger is moved to
 `DIR.stale-<time>` and rebuilt from the ledger; the command prints a
-warning on stderr that names the old directory. The old directory keeps
+warning on stderr naming the old directory. The old directory keeps
 its checkpoint, which a consistency check against a later head or
 checkpoint still fails.
 
@@ -13276,9 +13275,9 @@ signature line is the origin, as the checkpoint specification asks. A
 checkpoint published for a larger size is never replaced. `find` reads
 the checkpoint, checks its signature against `--public-key` under the
 same origin, checks that the tile log's tree extends the checkpoint, and
-checks the inclusion proof of every record it prints against the tree,
+checks the inclusion record of every record it prints against the tree,
 so a record it prints is in the signed checkpoint. `verify` checks that
-the tile log's tree extends the signed head (a consistency proof read
+the tile log's tree extends the signed head (a consistency check read
 from the tiles, each tile checked against the tree), that the tile log's
 entries are the ledger's lines for every record the head covers, and,
 when `DIR/checkpoint` exists, that it is signed by `--public-key` as the
@@ -13294,7 +13293,7 @@ sync seals the unsealed tail into a run once it holds a full bundle of
 256 records, and `head` then signs the index log's own checkpoint under
 `<origin>/index` with the same key and prints it as a third line,
 `index checkpoint ORIGIN/index size N root ROOT to PATH`; an index log
-with no run is not signed and the line is absent. `find` proves the
+with no run is not signed and the line is absent. `find` verifies the
 record in the tile checkpoint and the run manifest that located it in
 the index checkpoint, two roots under one key. `verify` checks the
 index checkpoint's prefix as it checks the tile log's, and a rebuild of
@@ -13335,7 +13334,7 @@ appends nothing. A manifest id already in the log with another
 SHA-256, and an event id in the log with other content, are refused
 before anything is appended. `--key` must not be inside the log's or the
 head's directory. After each append `--head` holds the new signed head,
-and `verify` must prove the record is in it. The summary has
+and `verify` must confirm the record is in it. The summary has
 `manifest_id`, `manifest_sha256`, `appended`, `replayed` and one
 `receipts` entry per record (`index`, `id`, `event_id`, `head_size`,
 `head_root`, `replayed`, `verified`). An interrupted tail of the log is
@@ -13343,9 +13342,9 @@ moved aside as `append` moves it.
 
 **Daily anchors.** `anchor` signs the log's head at the current time and
 publishes it as `ANCHORS/YYYY-MM-DD.head.json` for that day in UTC, mode
-`0444` with one link. It first proves, with `verify`, that the new head
+`0444` with one link. It first confirms, with `verify`, that the new head
 binds to the log and extends the latest anchor. An anchor file is never
-replaced: on a day that has one, `anchor` proves the day's anchor still
+replaced: on a day that has one, `anchor` confirms the day's anchor still
 extends into the log and reports `"status": "exists"` instead of
 `"published"`. The summary has `status`, `day`, `path`, `size` and `root`.
 `ANCHORS` must exist outside the log's directory and `--key` outside both.
@@ -13357,7 +13356,7 @@ and no anchor is added. `anchor` holds `ANCHORS/.lock` (`flock`) and
 `ANCHORS/.lock.posix` (a POSIX record lock) while it runs, waits at most
 60 seconds for another run, and stages the new head in
 `ANCHORS/.anchor-staging-*`, which the next run removes if a run was
-killed. `verify-anchors` proves that each anchor extends the one before
+killed. `verify-anchors` verifies that each anchor extends the one before
 it and that the latest binds to the log, and prints `anchors` and, when
 there is one, `latest`, `size` and `root`.
 
@@ -13610,9 +13609,9 @@ the records; with `provider` (a full module name) it takes `target` and
 as `show --provider --json` prints them. `eb_ledger_verify` requires
 `log` and `public_key`, and either `record` (an integer) with `head`, or
 `from` with `to`, and takes `tiles`, `origin` and `links`; it returns the
-proof nodes, the tile log's `tiles_size` and `tiles_root`, and `links`
+hash-path nodes, the tile log's `tiles_size` and `tiles_root`, and `links`
 (the link problems, each with `index`, `field`, `names` and `problem`).
-A proof or a tile log that does not check is a tool error, and so is a
+A verification packet or a tile log that does not check is a tool error, and so is a
 link problem when `links` is true. `eb_ledger_prove` requires `log`, `record` (an integer) and
 `head`, and takes optional `public_key` and `out`; it returns a standalone
 `eb-stack-ledger-proof` JSON packet suitable for offline verification with
@@ -13808,11 +13807,11 @@ redundant recipe-tree or source extraction. Any remaining mutable path in a
 shared scratch quota domain still requires that domain's admission.
 
 The adapter binds mount/device/backing facts and all mutable-root roles in
-an execution receipt. A guest needs a host backing proof and the existing
-kernel-bound execution identity; a guest filesystem name alone cannot prove
+an execution receipt. A guest needs verified host backing and the existing
+kernel-bound execution identity; a guest filesystem name alone cannot confirm
 NVMe backing. Disk requirements reject RAM-backed execution. Only validated
 observations select domain-scoped available-inode counters, reservations
-and live writers for the ordinary `stack admit` gate. The receipt/domain
+and live writers for the ordinary `stack admit` check. The receipt/domain
 identity is retained in execution records. This interface adds no bypass
 flag and performs no installation relocation.
 
@@ -14022,7 +14021,7 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 | `eb_recipe_write` | Create or overwrite a UTF-8 file inside the workspace root |
 | `eb_recipe_grep` | Search workspace files for a literal, or a regular expression |
 | `eb_dep_versions` | List easyconfig versions of one dependency in a local tree |
-| `eb_module_lint` | Check Python modules that ship with recipes |
+| `eb_module_lint` | Check Python modules that accompany recipes |
 | `eb_easyblock_dry_run` | Run `eb -x` and return the commands the easyblock generates |
 | `eb_build_log` | Read an EasyBuild log by step |
 | `eb_build_test` | Run a build |
@@ -14063,7 +14062,7 @@ and `mmlsquota`, which run mmlsquota on the CLI (`--quota-gpfs`), and
 `live_jobs_user`, `live_jobs_skip` and `squeue`, which run squeue
 (`--live-jobs-user`). It also refuses `quota_cmd` and `live_jobs_cmd`,
 the shell command lines the CLI removed. A call that carries any of them
-is a tool error that names the argument to pass instead, `quota_json` or
+is a tool error naming the argument to pass instead, `quota_json` or
 `live_jobs`, and it runs nothing and writes no reservation. The names
 stay in the tool schema, which lists every flag of `stack admit`.
 
@@ -14086,8 +14085,8 @@ resolved path has to lie
 
 A file an input names is checked the same way when the tool opens it:
 `eb_stack_sbom` reads the recipe at each `easyconfig_path` of the lock,
-and a lock that names a recipe outside the workspace root and the read
-roots is a tool error that names the package, before anything is
+and a lock naming a recipe outside the workspace root and the read
+roots is a tool error naming the package, before anything is
 written. An easystack entry is cut to its file name and looked up only
 under the `easyconfigs` directories of the call, so a path written in an
 easystack is never opened.
@@ -14196,7 +14195,7 @@ Set the optional `origin` string on `eb_ledger_backfill` and
 The default comes from the first record's stack and year. Both tools
 refuse to replace a checkpoint under a different name or signer.
 
-Every ledger tool takes `log` and `tiles` as written paths, because the
+Every ledger tool takes `log` and `tiles` as written paths: the
 tile store and the writer lock sit beside the log. A value of the form
 `KEY=PATH` (`commit_tree`, `pr_tree`, `arch_installed`, `path_map`, and
 `installed` and `additional_arch` of `eb_stack_arch`) is checked on the
@@ -14269,7 +14268,7 @@ Python files a client can write, so it waits for the same switch as a
 build.
 
 `eb_recipe_lint` does not refuse without the switch. It runs its own
-checks and leaves `eb --check-contrib` out, because EasyBuild evaluates
+checks and leaves `eb --check-contrib` out; EasyBuild evaluates
 the recipe to check it; `check_contrib.ran` is false and
 `check_contrib.detail` names the variable.
 
@@ -14301,7 +14300,7 @@ bundle gives it, so a shell or an interpreter on the list runs whatever
 the bundle says. `campaign run` on the command line reads no such list.
 
 `eb_easyblock_dry_run` and `eb_build_test` pass each `try_amend` value
-to `eb --try-amend`. A value that names a parameter EasyBuild runs as a
+to `eb --try-amend`. A value specifying a parameter EasyBuild runs as a
 command, splices into one, or writes into the module file is a tool
 error: `preconfigopts`, `configopts`, `prebuildopts`, `buildopts`,
 `preinstallopts`, `installopts`, `postinstallcmds`, `pretestopts`,
@@ -14371,7 +14370,7 @@ BUNDLE/
 profile. A campaign requires at least one lock and recipe.
 
 `package plan` writes `closure.plan.json`, `closure.sbom.cdx.json`, and
-`build-order.json` whenever `--easyconfigs` is passed, because that tree is a
+`build-order.json` whenever `--easyconfigs` is passed; that tree is a
 discovery root. `--package-catalog` and `--package-sources` add further
 providers. Companions land under `packages/<name>-<version>-<toolchain>/`,
 beside one shared `easyconfigs/` overlay. Companion providers may be
@@ -14399,7 +14398,7 @@ unknown fields are rejected by the Rust model.
 
 Source and dependency provenance records the input span, extractor, original
 text, and one of `exact`, `derived`, or `ambiguous`. The static foreign
-adapters preserve facts they can prove and put dynamic or ambiguous logic in
+adapters preserve verifiable facts and put dynamic or ambiguous logic in
 `residuals` instead of inventing EasyBuild metadata.
 
 Written provenance paths are source identities rather than checkout locations:
@@ -14591,7 +14590,7 @@ the foreign recipe lacks archive hashes. `package inspect` keeps the missing
 checksum as a blocking residual; `package plan` refuses to emit recipes until
 all source and patch checksums are complete and valid.
 
-Run the three recipe gates before a campaign:
+Run the three recipe checks before a campaign:
 
 ```bash
 eb-stack recipe format BUNDLE/easyconfigs/*/*/*.eb
@@ -14606,7 +14605,7 @@ eb-stack recipe check \
 
 Some software cannot be described by an easyconfig alone. SeisSol's
 `HOST_ARCH` sets the vector width of the kernels its code generators emit, so
-it has to be derived from the build host at configure time, and the binary
+it has to be derived from the compilation machine at configure time, and the binary
 name, and with it the sanity check, follows from that value. That logic
 belongs in a software-specific easyblock, `EB_SeisSol`, not in a hardcoded
 configure flag or a site hook.
@@ -14624,7 +14623,7 @@ sha256 = "8c80992232a496096e6687679565509f2637d6cd2b03a0bbf49a3bc3a7488713"
 ```
 
 `source` is relative to the layer file. A layer that sets `build.easyblocks`
-owns the complete list. `build.drop_easyconfig_parameters` names the
+defines the complete list. `build.drop_easyconfig_parameters` names the
 parameters the easyblock derives itself, such as `sanity_check_paths`,
 `test_cmd` or `modextrapaths`; they leave the build level and every
 profile, so the emitted recipe carries none of them. Planning and bumping verify each module against its
@@ -14636,7 +14635,7 @@ derives from the software name when none is named.
 
 `build.sources` names the source artifacts, each a `url` with its `sha256` or a
 `git` remote with a `tag` or `commit`, in place of the ones the foreign recipe
-names. A layer that sets it owns the complete list. It is the release spelling
+names. A layer that sets it defines the complete list. It is the release spelling
 for a version the foreign recipe does not carry, or for an archive where the
 recipe names only a checkout, as Spack recipes that pin a git branch do.
 
@@ -15008,7 +15007,7 @@ confirm that the routed container, scheduler job, or host command is no longer
 active; a remote workload can outlive its controller. Reuse the same state
 path. Package name and version must match, each run increments `attempts`,
 history and findings remain available, and build/binary claims reset until the
-current attempt proves them.
+current attempt establishes them.
 
 Each write of the state goes to a new file with a name of its own in the
 same directory and is renamed over the state path. The `.lock` and
@@ -15184,7 +15183,7 @@ class-to-artifact troubleshooting table. The protocol is:
 8. Rerun the full campaign state until every requested recipe and verification
    command succeeds.
 
-The lead owns this whole loop. Workers use finding ownership to divide
+The lead drives this whole loop. Workers use finding ownership to divide
 residual diagnosis without racing on the state file. The executable procedures
 are [new package](https://github.com/stackhands/eb-stack/blob/main/skills/new-package/SKILL.md)
 and [annual bump](https://github.com/stackhands/eb-stack/blob/main/skills/annual-bump/SKILL.md).
@@ -15218,7 +15217,7 @@ Primary entry points:
 `parse_foreign_path` and `parse_foreign_str` return the syntax-normalized
 foreign model. `package_plan_from_foreign` is the canonical adapter.
 
-`eb_parse` exposes EasyBuild parsing, robot tree merging, package gates, and
+`eb_parse` exposes EasyBuild parsing, robot tree merging, package checks, and
 dependency checks. `resolvo_provider` implements candidate selection, policy
 pins, stack preferences, locked pins, and exclusions. `select` provides the
 whole-stack optimization path.
@@ -15514,7 +15513,7 @@ purpose is SBOM emission.
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:…",
+  "serialNumber": "urn:uuid:...",
   "version": 1,
   "metadata": {
     "timestamp": "2026-01-01T00:00:00Z",
@@ -15787,7 +15786,7 @@ A worked example on a test fixture is in
 ## `overlap.md`
 
 The same `shared` map as a table, then one section per pull request: how
-many modules it builds, which other open pull requests it shares them with,
+many modules that pull request builds, which other open pull requests it shares them with,
 and any unresolved requirements. Pull requests are written as `#N` text when
 `--repo-url` is empty, and as links otherwise. The flag defaults to
 `https://github.com/EESSI/software-layer`. The file links on GitHub without adding
@@ -15975,7 +15974,7 @@ per severity: `critical`, `high`, `medium`, `low`, `negligible`, `other`),
 for the first two. `python_patch_in_place` is true when the module is the
 Python interpreter and every named fix stays on the installed minor.
 `fixed_in` lists the fix versions the export names. The closure has
-`must_rebuild` (the module and bundles that ship it), `review`, `runtime`,
+`must_rebuild` (the module and bundles that include it), `review`, `runtime`,
 `in_place` (`must_rebuild + review`), `bump` (the module plus every
 dependent), `dependents`, and `in_place_dependents`. An id listed twice
 for one module counts once, at its worst severity.
@@ -16170,7 +16169,7 @@ The recorded sentence is: these modules stay off the backport list, and a backpo
 # Contributing
 
 This page mirrors the repository `CONTRIBUTING.md` for the documentation
-site. The source of truth for development gates is the markdown file at the
+site. The source of truth for development checks is the markdown file at the
 repo root; keep them aligned when you change either. Site administrators
 start at [Get started](https://eb-stack.rgoswami.me/get-started.html.md) and
 [Installation](https://eb-stack.rgoswami.me/install.html.md). The shard and inode model is
@@ -16179,7 +16178,7 @@ start at [Get started](https://eb-stack.rgoswami.me/get-started.html.md) and
 # Development environment
 
 Rust 1.90 is the minimum supported toolchain; current stable runs the main test
-and lint gates. Documentation uses [pixi](https://pixi.prefix.dev/latest/getting_started/):
+and lint checks. Documentation uses [pixi](https://pixi.prefix.dev/latest/getting_started/):
 
 ```bash
 cargo test --locked --lib
@@ -16203,7 +16202,7 @@ From the top of the repository, pass that jar to the formal task:
 FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal
 ```
 
-# Code style and gates
+# Code style and checks
 
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings` when you touch Rust
