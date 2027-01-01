@@ -1820,9 +1820,9 @@ struct NextArgs {
     /// Report only and take no new task.
     #[arg(long)]
     stop: bool,
-    /// The lock taken on the state: `flock` or `posix`. Workers on several
-    /// nodes need the kind the shared filesystem carries between nodes.
-    #[arg(long, default_value = "flock")]
+    /// The lock taken on the state: `flock`, `posix`, or `auto` for what
+    /// every node sees on this file system. All workers need the same one.
+    #[arg(long, default_value = "auto")]
     lock_kind: String,
     /// Seconds to wait for the lock; 0 waits without limit.
     #[arg(long, default_value_t = 60)]
@@ -1874,9 +1874,9 @@ struct FillArgs {
     /// handed out again. Each call renews it. Absent is never.
     #[arg(long)]
     lease: Option<u64>,
-    /// The lock taken on the state: `flock` or `posix`. Nodes need the kind
-    /// the shared filesystem carries between them.
-    #[arg(long, default_value = "flock")]
+    /// The lock taken on the state: `flock`, `posix`, or `auto` for what
+    /// every node sees on this file system. All nodes need the same one.
+    #[arg(long, default_value = "auto")]
     lock_kind: String,
     /// Seconds to wait for the lock; 0 waits without limit.
     #[arg(long, default_value_t = 60)]
@@ -2054,9 +2054,10 @@ struct AdmitArgs {
     /// is given.
     #[arg(long)]
     lock: Option<PathBuf>,
-    /// The lock `--lock` takes: `flock`, or `posix` (an fcntl record lock,
-    /// what Python's lockf takes). It must match the other holders.
-    #[arg(long, default_value = "flock", value_parser = ["flock", "posix"])]
+    /// The lock `--lock` takes: `flock`, `posix` (an fcntl record lock, what
+    /// Python's lockf takes), or `auto` for what every node sees on its file
+    /// system. It must match the other holders.
+    #[arg(long, default_value = "flock", value_parser = ["flock", "posix", "auto"])]
     lock_kind: String,
     /// Seconds to wait for `--lock` before the job is refused with status
     /// 78. 0 waits without limit.

@@ -708,7 +708,7 @@ eb-stack stack admit \
   | --quota-gpfs FILESYSTEM --quota-user USER --mmlsquota PATH \
   --footprint 351000 --job 4411 \
   --reservations RESERVATIONS/ [--shared-reservations] [--margin 100000] \
-  [--lock LOCKFILE [--lock-kind flock|posix] [--lock-timeout-s 300]] \
+  [--lock LOCKFILE [--lock-kind flock|posix|auto] [--lock-timeout-s 300]] \
   [--live-jobs 4401,4402 \
    | --live-jobs-user USER [--live-jobs-skip PREFIX]... --squeue PATH] \
   [--unknown-reserve 150000] [--drop-stale] \
@@ -1244,7 +1244,8 @@ from the quota observation to the reservation write, so two controllers
 of one quota cannot both admit; ~--lock-kind~ is ~flock~ (default) or
 ~posix~, an fcntl record lock over the whole file, the lock a controller
 written with Python's ~fcntl.lockf~ holds, and it must match the other
-holders: the two are separate lock namespaces on Linux. The lock
+holders: the two are separate lock namespaces on Linux. ~auto~ takes
+what every node sees, as for ~stack next~. The lock
 file is created with mode 600 (660 with ~--shared-reservations~) and
 opened without following a symbolic link; it must be a regular file that
 belongs to the account running the command, and group or other
@@ -1376,7 +1377,7 @@ same command over MCP.
 eb-stack stack next \
   --plan-dir SHARDS --worker NAME --workers 4 \
   [--done ID [--seconds N] | --failed ID] [--retry ID]... [--stop] \
-  [--lock-kind flock|posix] [--lock-wait 60] \
+  [--lock-kind auto|flock|posix] [--lock-wait 60] \
   [--now 2026-11-03T00:00:00Z] [--json]
 #+end_src
 
@@ -1425,7 +1426,7 @@ other task runs, and nothing starts beside it.
 The state is ~schedule-state.json~ in ~--plan-dir~: ~graph_sha256~ (the SHA-256 of ~schedule.json~), and ~running~, ~done~ and ~failed~, each a map from task id to the worker's name, with ~since~ for a running task and ~seconds~ when reported.
 ~retries~ maps a task id to the number of times ~--retry~ returned that task, and it is absent until a retry is recorded.
 An accepted call reads and replaces ~schedule-state.json~ while it holds ~schedule-state.lock~, so workers on several nodes can share one plan directory.
-~--lock-kind~ is ~flock~ (default) or ~posix~, an fcntl record lock; workers on several nodes need the kind the shared file system carries between nodes, and every worker of one plan uses the same kind.
+~--lock-kind~ is ~auto~ (default), ~flock~ or ~posix~, an fcntl record lock. ~auto~ takes the record lock on GPFS, where a ~flock~ can stay on its own node, and a ~flock~ on any other file system. Every worker of one plan uses the same kind.
 ~--lock-wait~ is the seconds to wait for the lock (60; 0 waits without limit); a lock still held after that is status 1 and the state is unchanged.
 ~--now~ is the RFC 3339 time written as ~since~; absent, the clock is read.
 
@@ -1450,7 +1451,7 @@ eb-stack stack fill \
   --plan-dir SHARDS --worker NAME --cores 64 \
   [--mem-mb 240000] [--seconds-left 14000] [--profiles profiles.json] \
   [--done ID[=SECONDS]]... [--failed ID]... [--retry ID]... [--stop] [--lease 600] \
-  [--lock-kind flock|posix] [--lock-wait 60] \
+  [--lock-kind auto|flock|posix] [--lock-wait 60] \
   [--now 2026-11-03T00:00:00Z] [--json]
 #+end_src
 
@@ -1473,7 +1474,7 @@ takes the tasks that fit what is free.
 | ~--retry~ | A failed task to return to the ready set, as for ~stack next~. Repeatable |
 | ~--stop~ | Record the reports, renew the lease and take no task |
 | ~--lease~ | Seconds from the call after which this node's tasks count as lost and are handed out again. Each call renews it. Absent is never |
-| ~--lock-kind~ | ~flock~ (default) or ~posix~, as for ~stack next~ |
+| ~--lock-kind~ | ~auto~ (default), ~flock~ or ~posix~, as for ~stack next~ |
 | ~--lock-wait~ | Seconds to wait for the lock (60; 0 waits without limit) |
 | ~--now~ | RFC 3339 time of the call. Absent, the clock is read |
 | ~--json~ | Print the answer as one JSON line in place of the task lines |

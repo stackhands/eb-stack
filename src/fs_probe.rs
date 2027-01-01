@@ -621,6 +621,31 @@ pub fn probe_path(path: &Path) -> io::Result<FsProfile> {
     }
 }
 
+/// The kind of file system an open file is on, by its magic number alone.
+#[must_use]
+pub fn probe_file(file: &std::fs::File) -> FsKind {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+
+        // SAFETY: `statfs` is plain old data, and the descriptor and the buffer
+        // are valid for the call.
+        let magic = unsafe {
+            let mut sfs: libc::statfs = std::mem::zeroed();
+            if libc::fstatfs(file.as_raw_fd(), &mut sfs) != 0 {
+                return FsKind::Unknown;
+            }
+            sfs.f_type as u64
+        };
+        classify_magic(magic)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = file;
+        FsKind::Unknown
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn getxattr_trimmed(cpath: &std::ffi::CStr, attr: &std::ffi::CStr) -> Option<String> {
     let mut buf = [0u8; 4096];

@@ -1022,6 +1022,9 @@ pub enum LockKind {
     /// POSIX record lock over the whole file (`fcntl` `F_SETLKW`), the lock
     /// Python's `fcntl.lockf` takes; held per process.
     Posix,
+    /// What every node sees: a record lock on GPFS, where a `flock` can stay on
+    /// its own node, and a `flock` on any other file system.
+    Auto,
 }
 
 impl LockKind {
@@ -1031,6 +1034,16 @@ impl LockKind {
         match self {
             Self::Flock => "flock",
             Self::Posix => "posix",
+            Self::Auto => "auto",
+        }
+    }
+
+    /// Whether this is a record lock on a file system of the kind `fs`.
+    fn is_record(self, fs: crate::fs_probe::FsKind) -> bool {
+        match self {
+            Self::Flock => false,
+            Self::Posix => true,
+            Self::Auto => fs == crate::fs_probe::FsKind::Gpfs,
         }
     }
 
@@ -1038,13 +1051,14 @@ impl LockKind {
     ///
     /// # Errors
     ///
-    /// A name that is neither `flock` nor `posix`.
+    /// A name that is not `flock`, `posix` or `auto`.
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "flock" => Ok(Self::Flock),
             "posix" => Ok(Self::Posix),
+            "auto" => Ok(Self::Auto),
             other => Err(crate::cli_parse::usage(format!(
-                "lock kind {other:?} is neither flock nor posix"
+                "lock kind {other:?} is not flock, posix or auto"
             ))),
         }
     }
@@ -1086,20 +1100,22 @@ fn posix_record_lock(_file: &std::fs::File, _wait: bool) -> Result<bool> {
     bail!("POSIX record locks need a Unix platform")
 }
 
-/// Take the lock when no one holds it: `Ok(false)` when another holder has it.
-fn try_lock(file: &std::fs::File, kind: LockKind) -> Result<bool> {
-    match kind {
-        LockKind::Flock => match fs2::FileExt::try_lock_exclusive(file) {
-            Ok(()) => Ok(true),
-            Err(error)
-                if error.kind() == std::io::ErrorKind::WouldBlock
-                    || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
-            {
-                Ok(false)
-            }
-            Err(error) => Err(error).context("flock"),
-        },
-        LockKind::Posix => posix_record_lock(file, false),
+/// Take a `flock`. With `wait` the call blocks until the holder releases it;
+/// without, a held lock is `Ok(false)`.
+fn flock(file: &std::fs::File, wait: bool) -> Result<bool> {
+    if wait {
+        fs2::FileExt::lock_exclusive(file).context("flock")?;
+        return Ok(true);
+    }
+    match fs2::FileExt::try_lock_exclusive(file) {
+        Ok(()) => Ok(true),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::WouldBlock
+                || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error).context("flock"),
     }
 }
 
@@ -1109,20 +1125,19 @@ fn try_lock(file: &std::fs::File, kind: LockKind) -> Result<bool> {
 /// one such process stall every admission.
 pub(crate) fn wait_for_lock(file: &std::fs::File, kind: LockKind, timeout_s: u64) -> Result<bool> {
     use std::time::{Duration, Instant};
+    let take = if kind.is_record(crate::fs_probe::probe_file(file)) {
+        posix_record_lock
+    } else {
+        flock
+    };
     if timeout_s == 0 {
-        return match kind {
-            LockKind::Flock => {
-                fs2::FileExt::lock_exclusive(file).context("flock")?;
-                Ok(true)
-            }
-            LockKind::Posix => posix_record_lock(file, true),
-        };
+        return take(file, true);
     }
     let start = Instant::now();
     let limit = Duration::from_secs(timeout_s);
     let mut pause = Duration::from_millis(10);
     loop {
-        if try_lock(file, kind)? {
+        if take(file, false)? {
             return Ok(true);
         }
         let waited = start.elapsed();
@@ -2876,5 +2891,18 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("open_lock returns on a FIFO");
         assert!(message.contains("not a regular file"), "{message}");
+    }
+
+    #[test]
+    fn auto_is_a_record_lock_on_gpfs_only() {
+        use crate::fs_probe::FsKind;
+
+        let auto = LockKind::parse("auto").unwrap();
+        assert!(auto.is_record(FsKind::Gpfs));
+        for fs in [FsKind::Nfs, FsKind::Lustre, FsKind::Ext4, FsKind::Unknown] {
+            assert!(!auto.is_record(fs));
+        }
+        assert!(LockKind::Posix.is_record(FsKind::Ext4));
+        assert!(!LockKind::Flock.is_record(FsKind::Gpfs));
     }
 }
