@@ -1494,6 +1494,9 @@ The node starts each build with that many cores. Stderr carries
 ~status=<answer> start=<s> done=<d> failed=<f> running=<r> tasks=<n>~,
 followed by ~expired=<id>,<id>...~ when leases ended and
 ~blocked=<id>,<id>...~ when ~stuck~ names the tasks that cannot start.
+When the node is too small for every ready task, the line ends with
+~required=<cores>:<MiB>:<seconds>,<cores>:<MiB>:<seconds>~, the two sizes
+of ~required~ below.
 
 ~--json~ prints the answer as one JSON line. The exit status is the
 same with ~--json~.
@@ -1504,14 +1507,25 @@ same with ~--json~.
 | ~start~ | The tasks to start, on ~start~, highest priority first |
 | ~method~ | How the tasks were chosen, on ~start~: ~milp~, or ~priority~ for a task that runs alone |
 | ~blocked~ | Ids of the tasks that cannot start, on ~stuck~ |
+| ~required~ | On ~stuck~, when the node is too small for every ready task: the allocation that would do, as ~least~ and ~most~ |
 | ~expired~ | Ids of the tasks whose lease ended and that are handed out again |
 | ~done~ | Tasks that built so far |
 | ~failed~ | Tasks that failed so far |
 | ~running~ | Tasks held by nodes after this call |
 | ~tasks~ | Tasks in the graph |
 
-~start~, ~method~, ~blocked~ and ~expired~ are left out when empty. Each
-entry of ~start~ has these fields:
+~start~, ~method~, ~blocked~, ~required~ and ~expired~ are left out when
+empty.
+
+~least~ and ~most~ of ~required~ have ~cores~, ~mem_mb~ and ~seconds~. A
+node of the size of ~least~ starts the task that ~least~ names under
+~id~: the ready one this node comes closest to holding. A node of the
+size of ~most~ builds every task left that waits for no failed one. Each
+task counts at the core count at which this node has to grow the least,
+so a node short of memory is asked for narrow builds and a node short of
+time for wide ones.
+
+Each entry of ~start~ has these fields:
 
 | Field | Value |
 |-
