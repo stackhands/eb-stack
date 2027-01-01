@@ -1129,14 +1129,18 @@ fn progress_task(i: usize, needs: Vec<String>, exclusive: bool) -> crate::schedu
 fn check_progress(graph: &crate::schedule::TaskGraph, state: &crate::schedule::RunState) {
     use crate::schedule::{Limits, Next, Progress, ProgressStatus};
     let before = state.clone();
-    let report = state
-        .progress(graph)
-        .expect("an acyclic graph has progress");
+    let report = match state.progress(graph) {
+        Ok(report) => report,
+        Err(error) => panic!("progress refused an acyclic graph: {error}"),
+    };
     assert_eq!(*state, before, "progress leaves the state as it was");
     assert_eq!(report.total, graph.tasks.len());
     assert_eq!(report.tasks.len(), graph.tasks.len());
     assert_eq!(report.counts.total(), report.total);
-    let frontier = state.frontier(graph).expect("frontier");
+    let frontier = match state.frontier(graph) {
+        Ok(frontier) => frontier,
+        Err(error) => panic!("frontier refused an acyclic graph: {error}"),
+    };
     let ready: BTreeSet<usize> = frontier.ready.iter().map(|c| c.task).collect();
     for (i, (task, entry)) in graph.tasks.iter().zip(&report.tasks).enumerate() {
         let id = &task.id;
