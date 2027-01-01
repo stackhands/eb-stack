@@ -13,7 +13,7 @@ dev tasks:
 
 ```bash
 cargo test --locked --lib
-cargo test --locked --test reproduce_real_prs --test bump_emit
+cargo test --locked --test it_workflows -- reproduce_real_prs:: bump_emit::
 prek run -a                   # or: pixi run -e dev prek
 pixi run -e dev check         # fmt + clippy + lib tests
 pixi run -e docs docbld       # orgmode to rst to Sphinx (Shibuya)

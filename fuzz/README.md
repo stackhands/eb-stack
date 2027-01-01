@@ -7,7 +7,7 @@ The scratch gate refuses a NUL byte, an absolute path, a climb that leaves the s
 
 ## Replay in the test suite
 
-`cargo test --locked --test fuzz_harness` replays the committed corpus in `tests/fuzz_corpus/`, the empty input, and a fixed sequence of mutations.
+`cargo test --locked --test it_stack_a -- fuzz_harness::` replays the committed corpus in `tests/fuzz_corpus/`, the empty input, and a fixed sequence of mutations.
 `EB_STACK_FUZZ_LIMIT` sets the number of mutations per target.
 An unset value, or a value outside 1 to 1000000, uses 256.
 

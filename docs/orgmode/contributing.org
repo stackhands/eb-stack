@@ -15,7 +15,7 @@ and lint gates. Documentation uses [[https://pixi.prefix.dev/latest/getting_star
 
 #+begin_src bash
 cargo test --locked --lib
-cargo test --locked --test reproduce_real_prs --test bump_emit
+cargo test --locked --test it_workflows -- reproduce_real_prs:: bump_emit::
 pixi run -e docs docbld
 #+end_src
 
