@@ -11,7 +11,7 @@
 use eb_stack::{normalize_for_scoring, resolve_easyconfig_str, score_reproduction, ReproScore};
 use std::path::{Path, PathBuf};
 
-mod common;
+use crate::common;
 
 /// Every `.eb` file under `root`, in a stable order.
 fn easyconfigs_under(root: &Path) -> Vec<PathBuf> {

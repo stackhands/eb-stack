@@ -1,8 +1,6 @@
 //! `stack shard` over robot and module trees that symlinks loop back into or
 //! alias: the plan finishes, with the closures of the plain tree.
 
-#![cfg(unix)]
-
 use serde_json::Value;
 use std::os::unix::fs::symlink;
 use std::path::Path;

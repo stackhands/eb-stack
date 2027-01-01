@@ -10,7 +10,7 @@ use eb_stack::{
 };
 use std::path::PathBuf;
 
-mod common;
+use crate::common;
 
 /// Minimum Meson version required by eOn 2.16.0 (from project meson_version).
 const EON_MESON_FLOOR: (u64, u64, u64) = (1, 8, 0);

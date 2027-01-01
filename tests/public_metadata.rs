@@ -175,13 +175,13 @@ fn ci_enforces_the_declared_msrv_and_quality_gates() {
         assert!(ci.contains(command), "test workflow must run {command}");
     }
     for suite in [
-        "--test package_catalog",
-        "--test package_closure",
-        "--test package_closure_write",
-        "--test package_sources_discovery",
+        "package_catalog::",
+        "package_closure::",
+        "package_closure_write::",
+        "package_sources_discovery::",
         "--test mcp_v1",
-        "--test campaign",
-        "--test reproduce_real_prs",
+        "campaign::",
+        "reproduce_real_prs::",
     ] {
         assert!(
             ci.contains(suite),
@@ -403,11 +403,13 @@ fn the_eessi_reach_test_stays_off_the_network_and_the_source_tree() {
     assert!(script.contains("b2c10c7278f8b741f4053ddb2907dc4d062063d1"));
 }
 
-/// Every `tests/*.rs` binary is either named by the default CI workflow,
-/// or it is ignore-only and named by the upstream-trees workflow.
-/// `real_tree_scale` needs a local robot tree and stays off GitHub runners.
+/// Every `tests/*.rs` suite is mounted in a declared `[[test]]` harness, and
+/// either run by the default CI workflow or ignore-only and named by the
+/// upstream-trees workflow. `real_tree_scale` needs a local robot tree and
+/// stays off GitHub runners.
 #[test]
 fn ci_runs_every_integration_test_file() {
+    let cargo = std::fs::read_to_string(repo().join("Cargo.toml")).expect("read Cargo.toml");
     let ci = std::fs::read_to_string(repo().join(".github/workflows/ci_test.yml"))
         .expect("read ci_test.yml");
     let upstream = std::fs::read_to_string(repo().join(".github/workflows/ci_upstream_trees.yml"))
@@ -416,6 +418,15 @@ fn ci_runs_every_integration_test_file() {
         upstream.contains("--include-ignored"),
         "upstream workflow must pass --include-ignored"
     );
+    let harness_names = ["it_ledger", "it_workflows", "it_stack_a", "it_stack_b"];
+    let harnesses: Vec<(&str, String)> = harness_names
+        .iter()
+        .map(|h| {
+            let text = std::fs::read_to_string(repo().join(format!("tests/{h}.rs")))
+                .unwrap_or_else(|e| panic!("read tests/{h}.rs: {e}"));
+            (*h, text)
+        })
+        .collect();
     for entry in std::fs::read_dir(repo().join("tests")).expect("read tests") {
         let path = entry.expect("tests entry").path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
@@ -425,6 +436,22 @@ fn ci_runs_every_integration_test_file() {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .expect("stem");
+        if harness_names.contains(&name) {
+            assert!(
+                cargo.contains(&format!("path = \"tests/{name}.rs\"")),
+                "Cargo.toml must declare harness {name}"
+            );
+            continue;
+        }
+        let standalone = cargo.contains(&format!("path = \"tests/{name}.rs\""));
+        let mounted_in = harnesses
+            .iter()
+            .find(|(_, src)| src.contains(&format!("#[path = \"{name}.rs\"]")))
+            .map(|(h, _)| *h);
+        assert!(
+            standalone || mounted_in.is_some(),
+            "tests/{name}.rs is not declared in Cargo.toml or mounted in an it_*.rs harness"
+        );
         if name == "real_tree_scale" {
             continue;
         }
@@ -437,11 +464,22 @@ fn ci_runs_every_integration_test_file() {
                 upstream.contains(name),
                 "{name} is ignore-only and is not named by ci_upstream_trees.yml"
             );
-        } else {
+        } else if standalone {
             assert!(
                 ci.contains(&format!("--test {name}")),
                 "ci_test.yml does not run --test {name}"
             );
+        } else if let Some(harness) = mounted_in {
+            assert!(
+                ci.contains(&format!("--test {harness}")),
+                "ci_test.yml does not run harness --test {harness}"
+            );
+            if matches!(harness, "it_ledger" | "it_workflows") {
+                assert!(
+                    ci.contains(&format!("{name}::")),
+                    "ci_test.yml does not run module filter {name}:: in --test {harness}"
+                );
+            }
         }
     }
 }
