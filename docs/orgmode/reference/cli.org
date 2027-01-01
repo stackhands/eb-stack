@@ -1540,8 +1540,8 @@ task's priority, the heaviest chain of work behind it. The speed-up
 follows Amdahl's law, so each further core adds less. Many ready tasks
 get narrow builds, few get wide ones, and a task on the longest chain
 is widened before a leaf without keeping the leaf from starting. One
-call offers the 64 ready tasks with the highest priority; the rest wait
-for the next call.
+call offers at most 64 tasks: of those that are ready and fit, the ones
+with the highest priority. The rest wait for the next call.
 
 An ~exclusive~ task starts when no other task runs, and takes the node:
 all its cores, or ~max_cores~ when the profile sets one. When it does

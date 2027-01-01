@@ -240,8 +240,9 @@ pub enum Fill {
     },
 }
 
-/// The most ready tasks one request offers to the solver, highest priority
-/// first. The rest wait for the next request.
+/// The most ready tasks one request offers to the solver: of those that fit
+/// the node, the ones with the highest priority. The rest wait for the next
+/// request.
 pub const MAX_OFFERED: usize = 64;
 
 /// One task at one core count.
@@ -477,11 +478,10 @@ impl RunState {
         let top_priority = sorted.first().map_or(1, |c| c.priority).max(1) as f64;
         let mut offers: Vec<Offer> = Vec::new();
         let mut slots = 0usize;
-        for candidate in sorted
-            .iter()
-            .filter(|c| !graph.tasks[c.task].exclusive)
-            .take(MAX_OFFERED)
-        {
+        for candidate in sorted.iter().filter(|c| !graph.tasks[c.task].exclusive) {
+            if slots == MAX_OFFERED {
+                break;
+            }
             let task = &graph.tasks[candidate.task];
             let profile = profiles.of(task);
             let before = offers.len();
@@ -835,6 +835,28 @@ mod tests {
         closing.seconds_left = Some(100);
         let fill = run
             .fill(&graph, &Profiles::default(), closing, "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&fill), [("short".to_string(), 4)]);
+    }
+
+    #[test]
+    fn a_short_task_behind_many_long_ones_starts_near_the_end() {
+        let mut tasks: Vec<Task> = (0..=MAX_OFFERED)
+            .map(|i| task(&format!("long{i}"), 1000, &[]))
+            .collect();
+        tasks.push(task("short", 10, &[]));
+        let mut run = state();
+        let mut closing = node(4);
+        closing.seconds_left = Some(100);
+        let fill = run
+            .fill(
+                &TaskGraph { tasks },
+                &Profiles::default(),
+                closing,
+                "n1",
+                "t",
+                None,
+            )
             .unwrap();
         assert_eq!(started(&fill), [("short".to_string(), 4)]);
     }

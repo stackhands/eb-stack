@@ -1,0 +1,1 @@
+`stack fill` looks for the 64 heaviest tasks among those that fit the node. It took the 64 heaviest ready tasks and then dropped those that did not fit, so a node near the end of its time started nothing while shorter tasks were ready.
