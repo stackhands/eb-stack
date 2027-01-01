@@ -104,7 +104,7 @@ petgraph = "0.8"
 regex = "1"
 rustpython-parser = { version = "0.4", default-features = false, features = ["location", "num-bigint"] }
 rustpython-ast = { version = "0.4", default-features = false, features = ["visitor"] }
-resolvo = { version = "0.12", features = ["version-ranges"] }
+resolvo = { version = "0.13", features = ["version-ranges"] }
 version-ranges = "0.1"
 serde_yaml = "0.9"
 toml = "1.2"
@@ -132,7 +132,7 @@ tempfile = "3"
 libc = "0.2"
 
 [dev-dependencies]
-jsonschema = { version = "0.64", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
 
 # HiGHS is built from source by `highs-sys` (CMake and a C++ compiler).
 # A static musl build has no C++ toolchain, so it links a solver written in Rust.
