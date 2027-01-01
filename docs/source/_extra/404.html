@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex,follow">
+  <title>Page not found - eb-stack</title>
+  <link rel="icon" href="https://eb-stack.rgoswami.me/_static/favicon.svg" type="image/svg+xml">
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 2rem 1.25rem;
+      font-family: "Atkinson Hyperlegible Next", system-ui, -apple-system, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0b1120; color: #e2e8f0; }
+      .card { background: linear-gradient(145deg, #0d2b2b 0%, #0f172a 100%); border-color: #0f766e; }
+      h1 { color: #99f6e4; }
+      .lead { color: #5eead4; }
+      a { color: #5eead4; }
+      .pill { background: #115e59; color: #ccfbf1; }
+    }
+    .card {
+      max-width: 38rem;
+      width: 100%;
+      padding: 2rem 1.75rem;
+      border-radius: 16px;
+      background: linear-gradient(145deg, #f0fdfa 0%, #ccfbf1 45%, #f8fafc 100%);
+      border: 1px solid #99f6e4;
+    }
+    h1 { margin: 0 0 0.75rem; font-size: 1.7rem; color: #115e59; letter-spacing: -0.02em; }
+    .lead { margin: 0.25rem 0 1.25rem; line-height: 1.55; color: #0f766e; }
+    ul { list-style: none; padding: 0; margin: 0 0 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+    .pill {
+      display: inline-block;
+      padding: 0.45rem 0.85rem;
+      border-radius: 999px;
+      background: #ccfbf1;
+      color: #115e59;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.92rem;
+    }
+    .pill:hover { text-decoration: underline; }
+    .meta { font-size: 0.88rem; opacity: 0.85; margin: 0; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Page not found (404)</h1>
+    <p class="lead">This path has no page in the <strong>eb-stack</strong> manual. Jump back to a guide or browse the machine-readable index.</p>
+    <ul>
+      <li><a class="pill" href="https://eb-stack.rgoswami.me/">Manual home</a></li>
+      <li><a class="pill" href="https://eb-stack.rgoswami.me/get-started.html">Get started</a></li>
+      <li><a class="pill" href="https://eb-stack.rgoswami.me/install.html">Install</a></li>
+      <li><a class="pill" href="https://eb-stack.rgoswami.me/reference/cli.html">CLI reference</a></li>
+      <li><a class="pill" href="https://eb-stack.rgoswami.me/reference/rust-api.html">Rust API</a></li>
+    </ul>
+    <p class="meta">Machine-readable index: <a href="https://eb-stack.rgoswami.me/llms.txt">llms.txt</a> &middot; <a href="https://eb-stack.rgoswami.me/sitemap.xml">sitemap.xml</a></p>
+  </main>
+</body>
+</html>

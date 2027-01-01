@@ -96,6 +96,17 @@ jobs:
           test -f docs/build/llms-full.txt
           test -f docs/build/tutorial.html.md
           test -f docs/build/reference/mcp.html.md
+          test -f docs/build/404.html
+          test -f docs/build/_headers
+          test -f docs/build/_routes.json
+          test -f docs/build/.well-known/security.txt
+          test -f docs/build/.well-known/agent-skills/index.json
+          test -f docs/build/.well-known/agent-skills/eb-stack/SKILL.md
+          test -f docs/build/.well-known/api-catalog
+          grep -q 'Content-Signal:' docs/build/robots.txt
+          grep -q 'name="color-scheme"' docs/build/index.html
+          grep -q 'webmcp.js' docs/build/index.html
+          ! grep -q 'fonts.googleapis.com' docs/build/index.html
 
       - name: Install lychee
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
@@ -112,6 +123,7 @@ jobs:
         with:
           name: sphinx-docs
           path: docs/build
+          include-hidden-files: true
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.repository == 'stackhands/eb-stack'
@@ -120,6 +132,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: functions
+          persist-credentials: false
+
       - name: Download docs artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

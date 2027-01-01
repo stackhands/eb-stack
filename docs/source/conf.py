@@ -261,12 +261,17 @@ def _generate_markdown_pages(app):
 
 
 def _publish_markdown_pages(app, exception):
-    """Copy the llms.txt index and per-page markdown into the HTML tree."""
+    """Copy the llms.txt index, per-page markdown, and .well-known into the HTML tree."""
     if exception is not None:
         return
     out = app.outdir
     for name in ("llms.txt", "llms-full.txt"):
         shutil.copyfile(os.path.join(_repo, name), os.path.join(out, name))
+    well_known_src = os.path.join(_here, "_well_known")
+    if os.path.isdir(well_known_src):
+        shutil.copytree(
+            well_known_src, os.path.join(out, ".well-known"), dirs_exist_ok=True
+        )
     markdown_pages = os.path.join(_repo, "docs", "markdown")
     for dirpath, _dirnames, filenames in os.walk(markdown_pages):
         for filename in filenames:

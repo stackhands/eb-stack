@@ -1,0 +1,31 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://eb-stack.rgoswami.me/",
+      "service-doc": [
+        {
+          "href": "https://eb-stack.rgoswami.me/llms.txt",
+          "type": "text/markdown"
+        },
+        {
+          "href": "https://eb-stack.rgoswami.me/llms-full.txt",
+          "type": "text/markdown"
+        },
+        {
+          "href": "https://eb-stack.rgoswami.me/.well-known/agent-skills/eb-stack/SKILL.md",
+          "type": "text/markdown"
+        }
+      ],
+      "describedby": [
+        {
+          "href": "https://eb-stack.rgoswami.me/.well-known/agent-skills/index.json",
+          "type": "application/json"
+        },
+        {
+          "href": "https://eb-stack.rgoswami.me/sitemap.xml",
+          "type": "application/xml"
+        }
+      ]
+    }
+  ]
+}
