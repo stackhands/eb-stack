@@ -194,7 +194,7 @@ These tools edit files or run EasyBuild. They are not CLI commands.
 | ~eb_recipe_write~ | Create or overwrite a UTF-8 file inside the workspace root |
 | ~eb_recipe_grep~ | Search workspace files for a literal, or a regular expression |
 | ~eb_dep_versions~ | List easyconfig versions of one dependency in a local tree |
-| ~eb_module_lint~ | Check Python modules that ship with recipes |
+| ~eb_module_lint~ | Check Python modules that accompany recipes |
 | ~eb_easyblock_dry_run~ | Run ~eb -x~ and return the commands the easyblock generates |
 | ~eb_build_log~ | Read an EasyBuild log by step |
 | ~eb_build_test~ | Run a build |
@@ -235,7 +235,7 @@ and ~mmlsquota~, which run mmlsquota on the CLI (~--quota-gpfs~), and
 ~live_jobs_user~, ~live_jobs_skip~ and ~squeue~, which run squeue
 (~--live-jobs-user~). It also refuses ~quota_cmd~ and ~live_jobs_cmd~,
 the shell command lines the CLI removed. A call that carries any of them
-is a tool error that names the argument to pass instead, ~quota_json~ or
+is a tool error naming the argument to pass instead, ~quota_json~ or
 ~live_jobs~, and it runs nothing and writes no reservation. The names
 stay in the tool schema, which lists every flag of ~stack admit~.
 
@@ -258,8 +258,8 @@ resolved path has to lie
 
 A file an input names is checked the same way when the tool opens it:
 ~eb_stack_sbom~ reads the recipe at each ~easyconfig_path~ of the lock,
-and a lock that names a recipe outside the workspace root and the read
-roots is a tool error that names the package, before anything is
+and a lock naming a recipe outside the workspace root and the read
+roots is a tool error naming the package, before anything is
 written. An easystack entry is cut to its file name and looked up only
 under the ~easyconfigs~ directories of the call, so a path written in an
 easystack is never opened.
@@ -368,7 +368,7 @@ Set the optional ~origin~ string on ~eb_ledger_backfill~ and
 The default comes from the first record's stack and year. Both tools
 refuse to replace a checkpoint under a different name or signer.
 
-Every ledger tool takes ~log~ and ~tiles~ as written paths, because the
+Every ledger tool takes ~log~ and ~tiles~ as written paths: the
 tile store and the writer lock sit beside the log. A value of the form
 ~KEY=PATH~ (~commit_tree~, ~pr_tree~, ~arch_installed~, ~path_map~, and
 ~installed~ and ~additional_arch~ of ~eb_stack_arch~) is checked on the
@@ -441,7 +441,7 @@ Python files a client can write, so it waits for the same switch as a
 build.
 
 ~eb_recipe_lint~ does not refuse without the switch. It runs its own
-checks and leaves ~eb --check-contrib~ out, because EasyBuild evaluates
+checks and leaves ~eb --check-contrib~ out; EasyBuild evaluates
 the recipe to check it; ~check_contrib.ran~ is false and
 ~check_contrib.detail~ names the variable.
 
@@ -473,7 +473,7 @@ bundle gives it, so a shell or an interpreter on the list runs whatever
 the bundle says. ~campaign run~ on the command line reads no such list.
 
 ~eb_easyblock_dry_run~ and ~eb_build_test~ pass each ~try_amend~ value
-to ~eb --try-amend~. A value that names a parameter EasyBuild runs as a
+to ~eb --try-amend~. A value specifying a parameter EasyBuild runs as a
 command, splices into one, or writes into the module file is a tool
 error: ~preconfigopts~, ~configopts~, ~prebuildopts~, ~buildopts~,
 ~preinstallopts~, ~installopts~, ~postinstallcmds~, ~pretestopts~,

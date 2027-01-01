@@ -8,7 +8,7 @@ win.
 ## Development environment
 
 Rust 1.90 is the minimum supported toolchain; current stable is used for the
-main test and lint gates. [pixi](https://pixi.prefix.dev/latest/getting_started/) provides docs and optional
+main test and lint checks. [pixi](https://pixi.prefix.dev/latest/getting_started/) provides docs and optional
 dev tasks:
 
 ```bash
@@ -37,7 +37,7 @@ From the top of the repository, pass that jar to the formal task:
 FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal
 ```
 
-## Code style and gates
+## Code style and checks
 
 - `prek run -a` (trailing whitespace, YAML/TOML, codespell, large files)
 - `cargo fmt --check`
@@ -105,7 +105,7 @@ The [release guide](https://github.com/stackhands/.github/blob/main/RELEASING.md
 These workflows run on the tag:
 
 - `release.yml` comes from cargo-dist and has edits by hand, which `dist-workspace.toml` lists.
-  It builds the installers and archives, and drafts the release.
+  The workflow compiles the installers and archives, and drafts the release.
   The addresses of the installers work once the draft is published.
 - `publish.yml` uploads `eb_stack` to crates.io with Trusted Publishing, and skips a version that crates.io has already.
   Then it registers the server with `mcp_registry.yml`.

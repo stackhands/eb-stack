@@ -133,7 +133,7 @@ one stack.
   The recipe's own tarball is not that crate;
 - a Python wheel: a ~.whl~ filename in ~sources~ or ~checksums~, an
   ~exts_list~ entry whose source is a wheel (~pastel~), or a top-level
-  ~source_tmpl~ that names a wheel (~cleo~). The role is ~wheel~;
+  ~source_tmpl~ specifying a wheel (~cleo~). The role is ~wheel~;
 - a vendored or bundled filename in ~sources~ or ~patches~ whose name
   contains the component and a version;
 - a line in ~--compat-layer~, ~name version~ or ~name==version~, ~#~
@@ -171,7 +171,7 @@ the SYSTEM definition of its toolchain. A dependency that no recipe
 resolves is listed in ~closure_unresolved~ in the JSON and TOML files, as
 the module and the requirement, and the closure has no edge for it.
 Without ~--filter-deps~, a stack that takes ~zlib~ or ~binutils~ from its
-compatibility layer lists them for every recipe that names them.
+compatibility layer lists them for every recipe requiring them.
 
 * Read the three files
 

@@ -109,7 +109,7 @@ reason = "smallest residual build set (18)"
 #+end_src
 
 Merge in ~position~ order. ~after~ lists the PRs that must merge
-first. Pull request 1728 must wait for pull request 1585, because
+first. Pull request 1728 must wait for pull request 1585:
 1585 adds SciPy-bundle to the easystack by name, while 1728 only
 reaches it as a dependency of PLUMED. When two or more PRs are free to go
 next, the one with the fewest modules left to build goes first, and

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="420" height="120" viewBox="0 0 420 120" fill="none" aria-labelledby="eb-stack-logo-title-dark" role="img">
-  <title id="eb-stack-logo-title-dark">eb-stack — EasyBuild stack lock and toolchain bump</title>
+  <title id="eb-stack-logo-title-dark">eb-stack: EasyBuild stack lock and toolchain bump</title>
   <desc>Dark-theme logo for eb-stack: three stacked recipe cards with a lock pin, wordmark eb-stack.</desc>
   <g id="eb-stack-mark" transform="translate(8,14)">
     <rect x="18" y="8" width="72" height="48" rx="6" fill="#134E4A" stroke="#2DD4BF" stroke-width="2.5"/>

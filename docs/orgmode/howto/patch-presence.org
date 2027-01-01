@@ -80,7 +80,7 @@ Pull request 1398 worked around it by putting the two patches where
 the component lookup finds them. ~--sourcepath~ models that: with
 ~--sourcepath tests/stack_files_fixtures/pr1398/sourcepath~, which has
 them under ~x/xfce4-terminal/~, the same command passes. The bundle on
-the robot path, without a pin, passes too, because without a pin the
+the robot path, without a pin, passes too; without a pin the
 component lookup still includes the easyconfig's own directory.
 
 An easystack line that is an absolute path, like the ~/cvmfs~ reprod
@@ -106,7 +106,7 @@ the entry is ~unchecked~, with the reason ~is not readable here~.
 
 A ~no_url~ line is a source with no ~source_urls~ in the recipe and no
 URL of its own, such as a licensed tarball. It does not fail the
-command, because sources.easybuild.io can still have it. A filename
+command; sources.easybuild.io can still have it. A filename
 that still holds a template eb-stack does not know, such as
 ~%(orcaarch)s~, is ~unchecked~. Sources of an easyblock that supplies
 its own download URL, the PyPI default of ~PythonPackage~, are not

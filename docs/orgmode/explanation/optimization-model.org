@@ -16,7 +16,7 @@ resolvo's own candidate ordering
 package's candidates newest-first, so the solver's internal search leans
 toward newer versions. That is a per-package heuristic for the SAT search,
 not a joint, policy-aware optimum across every root. With a single root, the
-newest jointly-feasible version and the heuristic's pick coincide, because
+newest jointly-feasible version and the heuristic's pick coincide:
 there is only one root to satisfy. With two or more roots that share a
 dependency and disagree about its version, "which root's newest version
 wins" is not determined by that heuristic: it can depend on incidental input

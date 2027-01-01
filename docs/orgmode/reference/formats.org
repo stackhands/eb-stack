@@ -155,7 +155,7 @@ purpose is SBOM emission.
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:…",
+  "serialNumber": "urn:uuid:...",
   "version": 1,
   "metadata": {
     "timestamp": "2026-01-01T00:00:00Z",
@@ -428,7 +428,7 @@ A worked example on a test fixture is in
 ** ~overlap.md~
 
 The same ~shared~ map as a table, then one section per pull request: how
-many modules it builds, which other open pull requests it shares them with,
+many modules that pull request builds, which other open pull requests it shares them with,
 and any unresolved requirements. Pull requests are written as ~#N~ text when
 ~--repo-url~ is empty, and as links otherwise. The flag defaults to
 ~https://github.com/EESSI/software-layer~. The file links on GitHub without adding
@@ -616,7 +616,7 @@ per severity: ~critical~, ~high~, ~medium~, ~low~, ~negligible~, ~other~),
 for the first two. ~python_patch_in_place~ is true when the module is the
 Python interpreter and every named fix stays on the installed minor.
 ~fixed_in~ lists the fix versions the export names. The closure has
-~must_rebuild~ (the module and bundles that ship it), ~review~, ~runtime~,
+~must_rebuild~ (the module and bundles that include it), ~review~, ~runtime~,
 ~in_place~ (~must_rebuild + review~), ~bump~ (the module plus every
 dependent), ~dependents~, and ~in_place_dependents~. An id listed twice
 for one module counts once, at its worst severity.

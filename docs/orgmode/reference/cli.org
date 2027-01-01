@@ -22,7 +22,7 @@ reachability, toolchain family, and the claim ladder are defined in
 | 76 | ~stack next~ and ~stack fill~: every task of the plan built. |
 | 77 | ~stack next~ and ~stack fill~: no task runs, and the tasks left cannot start. For ~stack next~ they all wait for a failed task. |
 
-A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails ~recipe lint~ or ~recipe check~ is status 1: the files were read and the check failed. ~recipe review~ is status 0 unless ~--strict~ is set and a difference is gratuitous, which is status 1; neither ~--easyconfigs-repo~ nor ~--easyconfigs~ is status 2. ~stack from-commit~ is status 1 when any pin is ~released~, and status 0 when every pin is ~newer~ or ~unknown~ or the files name no pin. A file name with no ~eb-X.Y.Z~, and no ~--easybuild-version~, is status 2. ~stack arch~ is status 1 when an entry is unsupported or flagged, or when ~--probe-sources~ reports ~unreachable~ or ~arch-missing~ sources. ~stack files~ is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are ~no_url~ or ~unchecked~. ~stack generation~ is status 1 on any finding, and status 2 when an easystack path names no EESSI version and ~--eessi-version~ is absent. ~stack known-failures~ is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with ~--strict~ it is status 1 when a warning remains, and status 0 when every hit is remedied. ~stack oom~ is status 0 when it warns: the warnings are advice, not a failed check. A ~--node~ value that is not ~CORES:MEMORY_MIB~ or ~CORES:MEMORY_MIB:TARGET~ is status 2, and so is a command with none of ~--easystack~, ~--node~, and ~--hooks~, or a ~--parallel~ or ~--max-parallel~ of 0. A ~--hooks~ file that is not valid Python, has no module-level ~PARALLELISM_LIMITS~, or has a row the model cannot follow is status 1, and the message names the line. ~stack bot-classify~ is status 0 for every class, and status 2 when a path is a directory. ~stack batch~ is status 1 when the plan includes, or depends on, an entry the architecture cannot build. ~stack provided~ is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets ~--hooks~, or belongs in a ~--family-lock~. A group-restricted warning is status 0 unless ~--strict~. Status 2 is when neither ~--installed~ nor ~--baseline-lock~ is set. ~stack shard~ is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a ~--commit-cache~ download fails before an HTTP status, and writes nothing in either case. ~--shards 0~, a list with no lines, and a ~--commit-tree~ or ~--pr-tree~ that is not ~COMMIT=DIR~ or ~N=DIR~ are status 2. ~stack shadow~ is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. ~ledger verify~ is status 1 when a proof or a head signature does not check, and status 2 without exactly one of ~--record~ with ~--head~ and ~--from~ with ~--to~. ~ledger append~ is status 1 when the record is outside the format, the log no longer reads, or the log is not at ~--expect-head~; it then writes nothing. ~ledger backfill~, ~ledger anchor~, ~ledger verify-anchors~ and ~ledger project~ are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to ~--manifest-sha256~ or is outside its schema; a proof, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. ~ledger backfill~ and ~ledger anchor~ are status 75 when an append or a signature did not finish. ~stack next~ is status 0 when it prints a task, 75 when no task can start yet, 76 when every task built, and 77 when the tasks left all wait for a failed task.
+A rejected value names the flag and the value. A missing file names the flag and the path. Status 2 is the same status clap already uses. A recipe that fails ~recipe lint~ or ~recipe check~ is status 1: the files were read and the check failed. ~recipe review~ is status 0 unless ~--strict~ is set and a difference is gratuitous, which is status 1; neither ~--easyconfigs-repo~ nor ~--easyconfigs~ is status 2. ~stack from-commit~ is status 1 when any pin is ~released~, and status 0 when every pin is ~newer~ or ~unknown~ or the files name no pin. A file name with no ~eb-X.Y.Z~, and no ~--easybuild-version~, is status 2. ~stack arch~ is status 1 when an entry is unsupported or flagged, or when ~--probe-sources~ reports ~unreachable~ or ~arch-missing~ sources. ~stack files~ is status 1 when a patch or an easyconfig is missing, and status 0 when the only lines are ~no_url~ or ~unchecked~. ~stack generation~ is status 1 on any finding, and status 2 when an easystack path names no EESSI version and ~--eessi-version~ is absent. ~stack known-failures~ is status 0 when it prints warnings: they are advice for the pull request, not a refusal; with ~--strict~ it is status 1 when a warning remains, and status 0 when every hit is remedied. ~stack oom~ is status 0 when it warns: the warnings are advice, not a failed check. A ~--node~ value that is not ~CORES:MEMORY_MIB~ or ~CORES:MEMORY_MIB:TARGET~ is status 2, and so is a command with none of ~--easystack~, ~--node~, and ~--hooks~, or a ~--parallel~ or ~--max-parallel~ of 0. A ~--hooks~ file that is not valid Python, has no module-level ~PARALLELISM_LIMITS~, or has a row the model cannot follow is status 1, and the message names the line. ~stack bot-classify~ is status 0 for every class, and status 2 when a path is a directory. ~stack batch~ is status 1 when the plan includes, or depends on, an entry the architecture cannot build. ~stack provided~ is status 1 when a build-list line names software the baseline already provides, names no package, uses a toolchain other than 2026.1 or GCCcore-15.2.0 below it, sets ~--hooks~, or belongs in a ~--family-lock~. A group-restricted warning is status 0 unless ~--strict~. Status 2 is when neither ~--installed~ nor ~--baseline-lock~ is set. ~stack shard~ is status 1 when a build-list line cannot be resolved and is not fetched by EasyBuild, or when a ~--commit-cache~ download fails before an HTTP status, and writes nothing in either case. ~--shards 0~, a list with no lines, and a ~--commit-tree~ or ~--pr-tree~ that is not ~COMMIT=DIR~ or ~N=DIR~ are status 2. ~stack shadow~ is status 1 when a site-layer recipe shadows a base-stack module, or when a recipe does not parse, and status 0 when every recipe names software the base does not provide. ~ledger verify~ is status 1 when an inclusion or consistency check or a head signature fails, and status 2 without exactly one of ~--record~ with ~--head~ and ~--from~ with ~--to~. ~ledger append~ is status 1 when the record is outside the format, the log no longer reads, or the log is not at ~--expect-head~; it then writes nothing. ~ledger backfill~, ~ledger anchor~, ~ledger verify-anchors~ and ~ledger project~ are status 2 for every refusal: a path that is relative, not normalised, a symbolic link or a second hard link; a manifest that does not hash to ~--manifest-sha256~ or is outside its schema; a verification packet, a signature or a head that does not check; a stale head; or anchors that disagree. They write nothing when refused. ~ledger backfill~ and ~ledger anchor~ are status 75 when an append or a signature did not finish. ~stack next~ is status 0 when it prints a task, 75 when no task can start yet, 76 when every task built, and 77 when the tasks left all wait for a failed task.
 
 ~--help~ for every command has an example and a description of every flag. A default that the command applies is printed in that help. A directory that receives several artifacts is ~--out-dir~. A single output file is ~--out~ (~--lock-out~ for the lock ~stack solve~ writes). ~--installed~, ~--easyconfigs~, ~--filter-deps~, and ~--generated-at~ use those names on every command that takes them.
 
@@ -87,13 +87,13 @@ Package commands take the toolchain as ~--toolchain name/version~, the spelling 
 | ~ledger find~ | Find records by ~field=value~ keys through the tile log's sidecars, each proven in the checkpoint |
 | ~ledger show~ | List ledger records newest first, for one module or software name, or say what provided a module at a time |
 | ~ledger verify~ | Check that a record is in a signed head, or that one signed head extends another, and that the tile log agrees; with ~--links~, that every link names an earlier record of the same module and target |
-| ~ledger prove~ | Export a standalone RFC 9162 inclusion proof packet for one record against a signed head (consumed by ~eb-local closure verify --ledger-proof~) |
+| ~ledger prove~ | Export a standalone RFC 9162 inclusion packet for one record against a signed head (consumed by ~eb-local closure verify --ledger-proof~) |
 | ~ledger backfill~ | Append ~finding~ records for software observed at a stated time, from a manifest pinned by its SHA-256 |
 | ~ledger anchor~ | Sign today's head and add it to a directory of immutable daily anchors |
-| ~ledger verify-anchors~ | Prove the chain of daily anchors against the log |
+| ~ledger verify-anchors~ | Verify the chain of daily anchors against the log |
 | ~ledger project~ | Write per-package JSON and Markdown history from a log whose signed head covers every record |
 | ~ledger ingest-bot~ | Ingest an EESSI bot build tarball or directory into canonical ~install~ records |
-| ~ledger ingest-closure~ | Record a closure archive from its ~eb-local closure export --json~ receipt and write its inclusion proof |
+| ~ledger ingest-closure~ | Record a closure archive from its ~eb-local closure export --json~ receipt and write its inclusion record |
 | ~ledger move~ | Record a module migration to a CVMFS repository with verified ~moved_from~ / ~moved_to~ links |
 | ~mcp [--workspace] [--read-root] [--config]~ | Serve each CLI workflow over stdio, including ~pr-overlap~, ~rebuild-set~, ~component-reach~, and ~easyblock-reach~, with recipe file tools rooted at ~--workspace~ |
 | ~easyblock-reach~ | Report easyconfigs and installed modules reached by an easyblock or framework change |
@@ -122,7 +122,7 @@ easyblock is ~LuaRocks~. A META6 ~ver<0.10+>~ is ~>=0.10~, and the ~ver~,
 ~auth~, ~api~ and ~from~ adverbs are not part of the module name. A CRAN
 package's sanity dir is ~lib/R/library/<name>~. A Spack ~depends_on~ with
 ~type=("build", "link")~ is a runtime edge. A PyPI or PEP 518 requirement
-gated by an environment marker is an opaque condition: it is kept out of
+conditioned on an environment marker is an opaque condition: it is kept out of
 the solve and reported as a ~pypi-marker~ residual. A build backend or
 overlay build tool is named only when the plan's own toolchain hierarchy
 provides it, as a recipe or as a bundle extension.
@@ -168,7 +168,7 @@ the count, shape, or completeness is invalid.
 The file is either a CRAN ~PACKAGES~ index or a ~name==version~ list, one pin
 per line. A range is not a version and supplies nothing.
 
-Passing ~--easyconfigs~ always uses the closure writer, because that tree is
+Passing ~--easyconfigs~ always uses the closure writer; that tree is
 also a discovery root. The bundle then contains ~closure.plan.json~,
 ~closure.sbom.cdx.json~, and ~build-order.json~ even when no companion was
 needed. ~--emit-easyblock~ applies to the root package in that writer:
@@ -242,7 +242,7 @@ when that name is not in the robot tree. A name the recipe does not depend on
 stays out of the emitted dependency list, and the lock records the pin outcome.
 Without ~--stack-policy~, the solver uses an unconstrained policy for the
 requested toolchain. A changed package version without ~--source-checksum~
-clears the old digest and produces a visible residual, because source bytes
+clears the old digest and produces a visible residual: source bytes
 cannot be inferred safely. ~--package-config~ is repeatable and applies after
 the source recipe is parsed, as it does for ~package plan~. ~--foreign~ names
 a Spack ~package.py~ or a conda-forge recipe whose dependencies the bump
@@ -265,7 +265,7 @@ its checksum stays empty. A download that starts on ~https~ does not
 follow a redirect to ~http~, and one download ends after 600 seconds
 whatever the server sends. The host a URL names is not restricted: a
 recipe can name an address inside the network the command runs in. An archive URL that
-404s under the recipe's tag spelling is tried with the leading ~v~ added or
+returns HTTP 404 under the recipe's tag spelling is tried with the leading ~v~ added or
 removed, and the ~sources~ entry is rewritten to the name that served it. A
 later source whose bytes match the digest the recipe states is confirmed. A
 git checkout, a missing URL, or a failed download stays empty. The attempts
@@ -959,7 +959,7 @@ easyconfig path per line; ~#~ comments are skipped) and fails when a
 line's package name is one ~--installed~ or ~--baseline-lock~ already
 provides. Version and toolchain are ignored, so a different build of
 the same software still fails. ~--allow NAME~ keeps a second version. It does not waive a wrong
-toolchain or a ~--hooks~ flag. A ~.eb~ line that names no package fails
+toolchain or a ~--hooks~ flag. A ~.eb~ line naming no package fails
 too. A line whose toolchain is not 2026.1 or GCCcore-15.2.0 below it
 (GCCcore-15.2.0, GCC-15.2.0, gfbf-2026.1, gompi-2026.1, foss-2026.1)
 fails, as does a line that sets ~--hooks~ or ~--hook~ (that replaces
@@ -973,7 +973,7 @@ hit as ~provided <file> name=<Name> list=<path> line=<N>~ and ends with
 ~hits= unparsed= allowed= provided= toolchain= hooks= family= licensed=~.
 ~--ledger~ names a ledger log: a commented-out line carrying ~# moved: <ledger-record-id>~ is reported as moved only when that id is in the log, and otherwise as an annotation finding. ~--require-route~ makes an active line that is not licensed, noarch, or ~# keep:~ an annotation finding unless it carries ~# blocker: <ticket> <reason>~. ~--generation~ names the target toolchain generation (default ~foss-2026.1~; ~2026.1~ and ~foss-2025b~ are accepted) whose toolchains the site layer may use; an unknown generation is status 2.
 ~--format~ is ~text~ by default, ~github~ for workflow commands, or
-~json~. ~--json~ is the same as ~--format json~. See [[file:../howto/build-list-provided.org][fail a build list that names software the baseline provides]]
+~json~. ~--json~ is the same as ~--format json~. See [[file:../howto/build-list-provided.org][fail a build list naming software the baseline provides]]
 and [[file:../howto/module-gap.org][route the modules a stack does not have]].
 
 ~stack shadow~ reads each site-layer easyconfig and the EESSI base
@@ -997,7 +997,7 @@ See [[file:../howto/site-layer-shadow.org][report a site recipe that shadows an 
 
 ~stack batch~ plans software-layer pull requests whose builds do not
 overlap. A root's set is its closure over the robot path minus the
-installed modules, as ~pr-overlap~ computes it. Roots whose sets meet ship
+installed modules, as ~pr-overlap~ computes it. Roots whose sets meet deploy
 together; a root whose set meets an open pull request's waits for it.
 Open pull requests come from ~--open-prs~ (~pr-overlap --pr~ JSON) and
 ~--open-repo~, which reads the open pull requests of that repository over
@@ -1060,10 +1060,10 @@ absent, drops dependencies the way EasyBuild does.
 
 A line with ~--from-commit=SHA~ or ~--from-pr=N~ is resolved the way
 EasyBuild 5.4 resolves it. The easyconfig the line names comes from that
-commit's or pull request's easyconfigs, because EasyBuild replaces a named
+commit's or pull request's easyconfigs; EasyBuild replaces a named
 file with the fetched copy. A dependency comes from the robot path when the
 robot path has a file of that name, and from the fetched easyconfigs
-otherwise, because EasyBuild appends them to the robot path after every
+otherwise; EasyBuild appends them to the robot path after every
 configured path. A fetched easyconfig the robot path also has, with other
 content, therefore loses to the robot path's for a dependency: each such
 module a closure builds is printed as a ~warning:~ and listed under
@@ -1090,7 +1090,7 @@ renamed into place, so several planners can share one cache. A module the
 closures of two or more shards need goes to the prelude whichever tree it
 comes from; a prelude line for a module only a fetched tree provides
 carries that line's ~--from-commit~, ~--from-pr~ and
-~--include-easyblocks-from-*~ options, so it builds the same easyconfig
+~--include-easyblocks-from-*~ options, so EasyBuild builds the same easyconfig
 with the same easyblock.
 
 ~--lift-cpu-prerequisites~ is opt-in. It writes CPU-only prerequisites
@@ -1129,7 +1129,7 @@ lookup finds it first in the commit. In the ~.local.list~ files such a line
 names that top copy (or keeps its file name when the robot path supplies the
 easyconfig), drops ~--from-commit~, keeps every other option, and ends with
 ~--robot-paths=~ the ~--build-robot-path~ values and then the directory. Give
-~--build-robot-path~ once per robot path EasyBuild uses on the build host, in
+~--build-robot-path~ once per robot path EasyBuild uses on the build node, in
 EasyBuild's order, as ~eb --show-config~ lists ~robot-paths~; it is required
 with ~--materialize~. An empty element in ~--robot-paths~ stands for
 EasyBuild's built-in default, not for a value set in ~EASYBUILD_ROBOT_PATHS~
@@ -1174,7 +1174,7 @@ followed by ~opaque=<o>~ when a line is opaque.
 *Inode budget.* A native build job keeps its build tree on the scratch
 file system while it runs, and that file system has an inode quota. Each
 shard in ~plan.json~ carries ~inode_footprint~: the largest footprint of
-a module it builds (~inode_peak_module~ names it) plus
+a module the shard builds (~inode_peak_module~ names it) plus
 ~--inode-line-overhead~ inodes per build-list line (1000: the tarballs,
 the EasyBuild tmpdir, and the logs a line leaves on scratch until the job
 ends). Modules in a shard build one after another, so one build tree is
@@ -1208,7 +1208,7 @@ ledger peak. ~--generated-at~ fixes the time in the file. The command
 prints ~packages=<n> ledger=<a> table=<b> class=<c> records=<r>~, where
 ~records~ counts the ledger records that carried ~build.inodes_peak~.
 
-~stack admit~ is the controller's gate before it starts one build job.
+~stack admit~ is the controller's check before it starts one build job.
 ~--quota-json~ is a JSON object: ~inodes_available~, or ~inodes_used~
 with the limits. Which limit governs follows GPFS: ~inodes_soft~ below the
 soft limit (~inodes_grace~ absent or ~none~); ~inodes_hard~ while the grace
@@ -1244,22 +1244,22 @@ from the quota observation to the reservation write, so two controllers
 of one quota cannot both admit; ~--lock-kind~ is ~flock~ (default) or
 ~posix~, an fcntl record lock over the whole file, the lock a controller
 written with Python's ~fcntl.lockf~ holds, and it must match the other
-holders because the two are separate lock namespaces on Linux. The lock
+holders: the two are separate lock namespaces on Linux. The lock
 file is created with mode 600 (660 with ~--shared-reservations~) and
 opened without following a symbolic link; it must be a regular file that
 belongs to the account running the command, and group or other
-permissions an earlier run left on it are removed, because any account
+permissions an earlier run left on it are removed; any account
 that can open the file can hold the lock. ~--shared-reservations~ lifts
 the owner check for a lock several accounts take. The command waits
 ~--lock-timeout-s~ seconds (300) for the lock and then refuses the job
-with status 78 and a ~refusal~ that names the lock, having run no
+with status 78 and a ~refusal~ naming the lock, having run no
 program and written nothing; 0 waits without limit. ~--quota-gpfs~ runs
 mmlsquota inside that window, and ~--live-jobs-user~ runs squeue there
 too, after the quota (a ~+~ suffix of an id is dropped). Either program
 failing or not starting, a quota output with no matching record, or a
 non-numeric inode count refuses the job (~refusal~ names the argument
 vector and says why) rather than admitting it. No program path is
-assumed: ~--mmlsquota~ and ~--squeue~ are required with the flags that
+inferred: ~--mmlsquota~ and ~--squeue~ are required with the flags that
 use them, and ~PATH~ is not searched. eb-stack runs no shell, so the
 removed ~--quota-cmd~ and ~--live-jobs-cmd~ are usage errors (status 2)
 that name these flags. The ~eb_stack_admit~ tool runs no program: it
@@ -1287,7 +1287,7 @@ margin 100000~. The footprint model is
 [[file:../explanation/sharding-admission.org][Sharding and inode admission]]. A
 reservation file that is not JSON, has no ~job~ or ~footprint~, names
 another job than its file name, or names a ~footprint~ above 10^12
-inodes exits 1, because a reservation that cannot be read hides inodes.
+inodes exits 1; an unreadable reservation obscures inodes.
 A reservation that is a symbolic link, or anything but a regular file,
 exits 1 too: the command opens a reservation without following a link
 and writes one by renaming a new file into place, so it neither reads
@@ -1366,7 +1366,7 @@ so ~filled_s~ compares with ~pulled~. ~--cores 0~ is status 2. With
 ~inodes_peak~, ~inode_budget~, ~milp_choices~, ~solver~, and ~slots~,
 every task with its 0-based ~worker~, ~start~ and ~end~. ~--workers 0~
 is status 2. A ~schedule.json~ of another ~schema_version~, with a
-dependency cycle, or with a task that names a task the graph does not
+dependency cycle, or with a task referencing a task the graph does not
 have is status 1. The command writes nothing. ~eb_stack_schedule~ is the
 same command over MCP.
 
@@ -1762,8 +1762,8 @@ plan. ~--pr~ takes pull-request JSON in the ~pr-overlap --pr~ shape.
 Only the lines a pull request adds are checked there, and the rest of
 each changed file counts as already in the stack. The EESSI version is
 the directory under ~software.eessi.io/~, or ~eessi-<V>-eb-~ in the
-file name. ~--eessi-version~ is used for a path that names neither,
-and a path that names another version is a ~mixed~ finding.
+file name. ~--eessi-version~ is used for a path naming neither,
+and a path naming another version is a ~mixed~ finding.
 ~--deployed~ takes easystacks already in the stack, or a directory of
 them, for the second-version check. ~--allow-versions~ takes ~NAME~ or
 ~NAME@GENERATION~. ~--generations~ replaces
@@ -1863,7 +1863,7 @@ closure and for the extension and marker checks; without it, only the
 file names in the easystack are matched. ~--installed~ lists modules
 that are not rebuilt, so they are not warned about. ~--eessi-version~
 and ~--easybuild-version~ override ~eessi-YYYY.MM~ and ~eb-X.Y.Z~ in
-the easystack file name, which gate entries such as the 2025.06 haswell
+the easystack file name, which select entries such as the 2025.06 haswell
 segfault and the EasyBuild 5.4 GROMACS sanity check.
 ~--known-failures~ replaces ~data/arch-known-failures.toml~.
 
@@ -1911,7 +1911,7 @@ commit or the tag is missing. ~unknown~ does not guess. A ~released~
 ~from-commit~ pin also says ~blob=same~ or ~blob=differs~, comparing the
 easyconfig blob named by the tree at the pin with the blob at the tag. An
 ~include-easyblocks-from-commit~ pin compares the tree of the pin with the
-tree of the tag, because that pin does not name one easyconfig. ~released~
+tree of the tag; that pin does not name one easyconfig. ~released~
 and ~same~ can be removed. ~released~ and ~differs~ needs a person: the
 release is not the pinned file. The command exits 1 when ~released~ is not
 zero, and also when the check itself fails. ~--rewrite~ drops each
@@ -2020,9 +2020,9 @@ value, as in Python. An op other than ~divide_by_factor~ or
 ~set_maximum~, a ~**~ unpacking, or a key that is not a string is
 refused with its line: the parallel levels would be wrong without that
 row. The output starts with ~hooks: N PARALLELISM_LIMITS rows from
-FILE~, and a ~divide~ that is not an integer is a warning that names the
+FILE~, and a ~divide~ that is not an integer is a warning naming the
 file and the line. A statement that adds to a name and drops the sum,
-such as ~msg+ "..."~ in ~post_ready_hook~, is a warning that names the
+such as ~msg+ "..."~ in ~post_ready_hook~, is a warning naming the
 file, the line, and the function; ~msg += "..."~ is not. Pass
 ~--easystack~, ~--node~, ~--hooks~, or a mix.
 The command exits 0 when it warns. See
@@ -2134,8 +2134,8 @@ For the given ~--eessi-version~ it keeps
 the easystack entries present at head and absent from base, finds those
 easyconfigs on the robot path, and closes them against ~--installed~.
 
-~--bot-build-set~ closes every entry at the head of each changed easystack,
-not only the added lines. With ~--installed~, that closure minus the
+~--bot-build-set~ closes every entry at the head of each changed easystack
+in addition to the added lines. With ~--installed~, that closure minus the
 installed list is ~to_build~, and ~--merge-order~ and ~--impact~ read it.
 ~--arch-installed ARCH=FILE~ repeats, once per architecture, and implies
 ~--bot-build-set~. It replaces ~--installed~. The name before ~=~ is the
@@ -2373,7 +2373,7 @@ installed stack each strategy rebuilds. The count line adds
 ~fix_routes=N~ and those fractions beside ~backport=N~.
 
 Each module with a finding gets two costs. ~in_place~ is the module, the
-bundles that ship it, and its review dependents: what a backported patch
+bundles that include it, and its review dependents: what a backported patch
 that keeps the version rebuilds. ~bump~ is the module and every installed
 dependent: what a new version rebuilds, since EasyBuild writes each
 dependency version into the dependent's module file and run path. The
@@ -2384,7 +2384,7 @@ take the union over the modules with a finding at that severity or above.
 ~--installed-modulerc~, ~--easyblocks~, and ~--easyblocks-commit~ mean the
 same as for ~pr-overlap~. ~--filter-deps~ drops dependency tuples and does
 not strip ~exts_list~. A missing easyblock class is recorded and the
-module stays, because it is already installed.
+module stays; it is already installed.
 
 A runtime dependency is ~no-rebuild~. A dependent reached only through
 builddependencies is ~review~. The patched easyconfig, and a bundle whose
@@ -2560,7 +2560,7 @@ damage and says nothing about who wrote the file. ~--require-signature~
 therefore needs a trusted key: with neither ~--public-key~ nor
 ~EB_STACK_INVENTORY_PUBKEY~ it is status 2, in every mode and before the
 companion binary is asked. ~--verify~ is status 1 when it found no shard
-inventory to check, which is what an empty or mistyped ~--inventory-dir~,
+inventory to check, matching what an empty or mistyped ~--inventory-dir~,
 or a ~--target~ that matches nothing, gives. The MCP tool ~eb_where~ applies
 both rules.
 
@@ -2888,7 +2888,7 @@ finished, are copied to a new ~LOG.quarantine.*~ file and flushed before
 the next ~append~ cuts them from the log; ~append~ then adds
 ~; moved N bytes of an interrupted append to PATH~ to its line. A complete
 JSON value without its newline is refused and left in place. A head file is
-replaced by renaming a flushed new file over it. A head path that names
+replaced by renaming a flushed new file over it. A head path referencing
 the log, its lock file, a quarantine file, or the signing key, directly or
 through a symbolic or hard link, is refused, and so is a head path that is
 a symbolic link. A signing key with more than one hard link is refused. The
@@ -2988,7 +2988,7 @@ the new line, and ~tiles~ adds every line the tile log lacks, so an
 existing log gets a tile log with one ~ledger tiles --log LOG~. A tile
 log whose entries disagree with the ledger is moved to
 ~DIR.stale-<time>~ and rebuilt from the ledger; the command prints a
-warning on stderr that names the old directory. The old directory keeps
+warning on stderr naming the old directory. The old directory keeps
 its checkpoint, which a consistency check against a later head or
 checkpoint still fails.
 
@@ -3014,9 +3014,9 @@ signature line is the origin, as the checkpoint specification asks. A
 checkpoint published for a larger size is never replaced. ~find~ reads
 the checkpoint, checks its signature against ~--public-key~ under the
 same origin, checks that the tile log's tree extends the checkpoint, and
-checks the inclusion proof of every record it prints against the tree,
+checks the inclusion record of every record it prints against the tree,
 so a record it prints is in the signed checkpoint. ~verify~ checks that
-the tile log's tree extends the signed head (a consistency proof read
+the tile log's tree extends the signed head (a consistency check read
 from the tiles, each tile checked against the tree), that the tile log's
 entries are the ledger's lines for every record the head covers, and,
 when ~DIR/checkpoint~ exists, that it is signed by ~--public-key~ as the
@@ -3032,7 +3032,7 @@ sync seals the unsealed tail into a run once it holds a full bundle of
 256 records, and ~head~ then signs the index log's own checkpoint under
 ~<origin>/index~ with the same key and prints it as a third line,
 ~index checkpoint ORIGIN/index size N root ROOT to PATH~; an index log
-with no run is not signed and the line is absent. ~find~ proves the
+with no run is not signed and the line is absent. ~find~ verifies the
 record in the tile checkpoint and the run manifest that located it in
 the index checkpoint, two roots under one key. ~verify~ checks the
 index checkpoint's prefix as it checks the tile log's, and a rebuild of
@@ -3073,7 +3073,7 @@ appends nothing. A manifest id already in the log with another
 SHA-256, and an event id in the log with other content, are refused
 before anything is appended. ~--key~ must not be inside the log's or the
 head's directory. After each append ~--head~ holds the new signed head,
-and ~verify~ must prove the record is in it. The summary has
+and ~verify~ must confirm the record is in it. The summary has
 ~manifest_id~, ~manifest_sha256~, ~appended~, ~replayed~ and one
 ~receipts~ entry per record (~index~, ~id~, ~event_id~, ~head_size~,
 ~head_root~, ~replayed~, ~verified~). An interrupted tail of the log is
@@ -3081,9 +3081,9 @@ moved aside as ~append~ moves it.
 
 *Daily anchors.* ~anchor~ signs the log's head at the current time and
 publishes it as ~ANCHORS/YYYY-MM-DD.head.json~ for that day in UTC, mode
-~0444~ with one link. It first proves, with ~verify~, that the new head
+~0444~ with one link. It first confirms, with ~verify~, that the new head
 binds to the log and extends the latest anchor. An anchor file is never
-replaced: on a day that has one, ~anchor~ proves the day's anchor still
+replaced: on a day that has one, ~anchor~ confirms the day's anchor still
 extends into the log and reports ~"status": "exists"~ instead of
 ~"published"~. The summary has ~status~, ~day~, ~path~, ~size~ and ~root~.
 ~ANCHORS~ must exist outside the log's directory and ~--key~ outside both.
@@ -3095,7 +3095,7 @@ and no anchor is added. ~anchor~ holds ~ANCHORS/.lock~ (~flock~) and
 ~ANCHORS/.lock.posix~ (a POSIX record lock) while it runs, waits at most
 60 seconds for another run, and stages the new head in
 ~ANCHORS/.anchor-staging-*~, which the next run removes if a run was
-killed. ~verify-anchors~ proves that each anchor extends the one before
+killed. ~verify-anchors~ verifies that each anchor extends the one before
 it and that the latest binds to the log, and prints ~anchors~ and, when
 there is one, ~latest~, ~size~ and ~root~.
 
@@ -3348,9 +3348,9 @@ the records; with ~provider~ (a full module name) it takes ~target~ and
 as ~show --provider --json~ prints them. ~eb_ledger_verify~ requires
 ~log~ and ~public_key~, and either ~record~ (an integer) with ~head~, or
 ~from~ with ~to~, and takes ~tiles~, ~origin~ and ~links~; it returns the
-proof nodes, the tile log's ~tiles_size~ and ~tiles_root~, and ~links~
+hash-path nodes, the tile log's ~tiles_size~ and ~tiles_root~, and ~links~
 (the link problems, each with ~index~, ~field~, ~names~ and ~problem~).
-A proof or a tile log that does not check is a tool error, and so is a
+A verification packet or a tile log that does not check is a tool error, and so is a
 link problem when ~links~ is true. ~eb_ledger_prove~ requires ~log~, ~record~ (an integer) and
 ~head~, and takes optional ~public_key~ and ~out~; it returns a standalone
 ~eb-stack-ledger-proof~ JSON packet suitable for offline verification with

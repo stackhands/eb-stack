@@ -68,7 +68,7 @@ easyconfig has the new checksum of its SVE constexpr patch.
 
 EESSI's ~inject_gpu_property~ hook moves CUDA from ~dependencies~ to
 ~builddependencies~. EasyBuild 5.4 no longer loads build dependencies for
-the sanity check, so the GROMACS easyblock thinks it built without CUDA
+the sanity check, so the GROMACS easyblock treats the build as non-CUDA
 and looks for ~bin/gmx_d~. That failed pull request 1658 on zen5:
 
 #+begin_src bash
@@ -116,7 +116,7 @@ counts, so the merged 1670 easystack above exits 0 under ~--strict~.
 ~--arch~ repeats and takes a target or a family. ~--arch aarch64~ meets
 every aarch64 target in the table, and the line names the target, as in
 ~aarch64/a64fx~. No ~--arch~ checks every architecture the table names.
-~--installed~ drops modules that are already installed, because the bot
+~--installed~ drops modules that are already installed; the bot
 does not rebuild them. ~--eessi-version~ overrides the ~eessi-YYYY.MM~
 in the file name. The haswell rustc segfault entry is for 2025.06 only.
 

@@ -91,6 +91,6 @@ through this runtime.
 
 ## Capabilities
 
-`eb-in-podman` adds `CAP_NET_RAW` so Perl’s Net-Ping ICMP tests (and similar)
+`eb-in-podman` adds `CAP_NET_RAW` so Perl's Net-Ping ICMP tests (and similar)
 can open raw ICMP sockets. Without it, rootless Podman fails those tests with
 `icmp socket error - Operation not permitted`.

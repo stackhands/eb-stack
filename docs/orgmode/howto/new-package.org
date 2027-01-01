@@ -43,13 +43,13 @@ variants, conflicts, requirements, and static build flags. Dynamic foreign
 logic becomes a residual rather than an invented fact.
 
 conda-forge compiler macros for C, C++ and Fortran (~{{ compiler('c') }}~,
-~{{ stdlib('c') }}~) are dropped, because the EasyBuild toolchain supplies
+~{{ stdlib('c') }}~) are dropped; the EasyBuild toolchain supplies
 those compilers. ~{{ compiler('rust') }}~ is kept as a build dependency on
 ~Rust~: a Rust core behind CMake, as in metatensor, needs it, and the
 toolchain does not provide it.
 When the easyblock is not a Cargo one, the plan also sets
 ~prebuildopts = "RUSTFLAGS='-C linker=gcc' "~ (~preinstallopts~ for
-~PythonPackage~), because Cargo otherwise links with ~cc~, which EasyBuild's
+~PythonPackage~): Cargo otherwise links with ~cc~, which EasyBuild's
 RPATH wrappers do not cover, and the RPATH sanity check rejects the libraries.
 
 A conda-forge recipe's own install tests become ~sanity_check_paths~. Classic
@@ -91,7 +91,7 @@ that carries the overlay. Planning downloads nothing, so without a local tree
 only the build-script residual reports the gap.
 
 Spack input is parsed as Python syntax but never imported or executed. Literal
-collections and bounded loops are evaluated statically, so data-driven
+collections and bounded loops are evaluated statically, so table-driven
 ~variant()~ and ~depends_on()~ declarations behave like direct calls. A call
 with a runtime value is omitted from solver input and reported with its source
 location.
@@ -334,7 +334,7 @@ patch=/tmp/eb-stack/bundles/eon/easyconfigs/e/eOn/eOn-2.16.0_safemath-eigen5-cor
 #+end_example
 
 The command must produce a manifest, SBOM, one lock per requested profile,
-one recipe per profile, and, because ~--easyconfigs~ is a discovery root,
+one recipe per profile, and, when ~--easyconfigs~ is a discovery root,
 ~closure.plan.json~, ~closure.sbom.cdx.json~, and ~build-order.json~.
 Run ~recipe format~, ~recipe lint~, and ~recipe check~
 against the upstream tree plus the bundle overlay.
@@ -486,9 +486,9 @@ eb-stack campaign run \
   --state /tmp/eb-stack/bundles/eon.campaign.json
 #+end_src
 
-The lead owns the campaign loop. Workers claim typed findings, repair the
+The lead drives the campaign loop. Workers claim typed findings, repair the
 manifest/profile/recipe/target layer appropriate to the class, record evidence,
-and rerun the campaign. Build compatibility claims are not proof: configure,
+and rerun the campaign. Build compatibility claims are not build evidence: configure,
 compile, link, test, install, and sanity failures stay empirical findings until
 the target build succeeds.
 

@@ -1,12 +1,12 @@
 ---
 name: eb-stack-easyblock-fix
-description: Fix an EasyBuild easyblock (a Python module under easybuild/easyblocks/) from an issue report, prove the fix with the commands EasyBuild generates and with a build where builds are allowed, and describe it hunk by hunk with the merged easyblock each hunk follows. Use when a build, configure option, link line or test of a package is wrong because of what its easyblock does, not because of its easyconfig.
+description: Fix an EasyBuild easyblock (a Python module under easybuild/easyblocks/) from an issue report, verify the fix with the commands EasyBuild generates and with a build where builds are allowed, and describe it hunk by hunk with the merged easyblock each hunk follows. Use when a build, configure option, link line or test of a package is wrong because of what its easyblock does, not because of its easyconfig.
 ---
 
 # Fix an easyblock
 
 An easyconfig fix changes values. An easyblock fix changes code that every
-recipe of that software runs, so it is proven by what EasyBuild does with the
+recipe of that software runs, so it is verified by what EasyBuild does with the
 code, not by the file looking right.
 
 ## Steps
@@ -14,7 +14,7 @@ code, not by the file looking right.
 1. **Read the report and find the module.** A software-specific easyblock lives
    at `easybuild/easyblocks/<first letter>/<name in lower case>.py`; the class is
    `EB_<name>`. Read it whole, then read the generic easyblock it derives from
-   (`easybuild/easyblocks/generic/...`): which step methods the parent defines,
+   (`easybuild/easyblocks/generic/`): which step methods the parent defines,
    what each one runs, and which easyconfig parameters it reads. Most fixes are
    a few lines in one step method.
 
@@ -23,9 +23,9 @@ code, not by the file looking right.
    same toolchain value, the same kind of step override). Search the framework
    (`easybuild/tools/toolchain/`, `easybuild/framework/easyblock.py`) for how
    the value you use is defined, so you know its exact form (a list of names, a
-   comma-separated string of file names, flags with `-l`, ...). Write the fix
+   comma-separated string of file names, or flags with `-l`). Write the fix
    the way the merged easyblock does it, and keep the file name: you will cite it.
-   When a toolchain option (`openmp`, `usempi`, ...) decides which value applies,
+   When a toolchain option (such as `openmp` or `usempi`) decides which value applies,
    grep how merged easyblocks read that option (`self.toolchain.options.get(...)`)
    and choose the value from it the same way.
 

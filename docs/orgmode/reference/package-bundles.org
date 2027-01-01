@@ -26,7 +26,7 @@ BUNDLE/
 profile. A campaign requires at least one lock and recipe.
 
 ~package plan~ writes ~closure.plan.json~, ~closure.sbom.cdx.json~, and
-~build-order.json~ whenever ~--easyconfigs~ is passed, because that tree is a
+~build-order.json~ whenever ~--easyconfigs~ is passed; that tree is a
 discovery root. ~--package-catalog~ and ~--package-sources~ add further
 providers. Companions land under ~packages/<name>-<version>-<toolchain>/~,
 beside one shared ~easyconfigs/~ overlay. Companion providers may be
@@ -54,7 +54,7 @@ unknown fields are rejected by the Rust model.
 
 Source and dependency provenance records the input span, extractor, original
 text, and one of ~exact~, ~derived~, or ~ambiguous~. The static foreign
-adapters preserve facts they can prove and put dynamic or ambiguous logic in
+adapters preserve verifiable facts and put dynamic or ambiguous logic in
 ~residuals~ instead of inventing EasyBuild metadata.
 
 Written provenance paths are source identities rather than checkout locations:
@@ -246,7 +246,7 @@ the foreign recipe lacks archive hashes. ~package inspect~ keeps the missing
 checksum as a blocking residual; ~package plan~ refuses to emit recipes until
 all source and patch checksums are complete and valid.
 
-Run the three recipe gates before a campaign:
+Run the three recipe checks before a campaign:
 
 #+begin_src bash
 eb-stack recipe format BUNDLE/easyconfigs/*/*/*.eb
@@ -261,7 +261,7 @@ eb-stack recipe check \
 
 Some software cannot be described by an easyconfig alone. SeisSol's
 ~HOST_ARCH~ sets the vector width of the kernels its code generators emit, so
-it has to be derived from the build host at configure time, and the binary
+it has to be derived from the compilation machine at configure time, and the binary
 name, and with it the sanity check, follows from that value. That logic
 belongs in a software-specific easyblock, ~EB_SeisSol~, not in a hardcoded
 configure flag or a site hook.
@@ -279,7 +279,7 @@ sha256 = "8c80992232a496096e6687679565509f2637d6cd2b03a0bbf49a3bc3a7488713"
 #+end_src
 
 ~source~ is relative to the layer file. A layer that sets ~build.easyblocks~
-owns the complete list. ~build.drop_easyconfig_parameters~ names the
+defines the complete list. ~build.drop_easyconfig_parameters~ names the
 parameters the easyblock derives itself, such as ~sanity_check_paths~,
 ~test_cmd~ or ~modextrapaths~; they leave the build level and every
 profile, so the emitted recipe carries none of them. Planning and bumping verify each module against its
@@ -291,7 +291,7 @@ derives from the software name when none is named.
 
 ~build.sources~ names the source artifacts, each a ~url~ with its ~sha256~ or a
 ~git~ remote with a ~tag~ or ~commit~, in place of the ones the foreign recipe
-names. A layer that sets it owns the complete list. It is the release spelling
+names. A layer that sets it defines the complete list. It is the release spelling
 for a version the foreign recipe does not carry, or for an archive where the
 recipe names only a checkout, as Spack recipes that pin a git branch do.
 

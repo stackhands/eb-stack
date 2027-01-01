@@ -82,7 +82,7 @@ bundle's ~exts_list~. When the flag is omitted and ~EASYBUILD_FILTER_DEPS~
 is set, the command reads the variable. ~--installed-modulerc~ is that
 prefix's ~modules/all~. ~--easyblocks~ is the EasyBuild release's
 ~easybuild/easyblocks~ package. A missing class is recorded. The module
-stays in the set, because it is already installed.
+stays in the set; it is already installed.
 
 * Rank scanner findings by rebuild cost
 
@@ -225,7 +225,7 @@ reads defined dynamic symbols, the names ~nm -D --defined-only~ prints,
 from the installed Executable and Linkable Format (ELF) files. The patched library's names come from its
 shared objects, or from the archive members when the install has no
 shared object. A hit is must-rebuild. No hit is no-rebuild. An empty export set
-stays in review, because there was nothing to look for.
+stays in review; there was nothing to look for.
 
 The symbol scan can go wrong. It sees dynamic symbols only, so a hidden,
 local, or inlined static link is a false no-rebuild. A short name shared

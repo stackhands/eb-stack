@@ -13,7 +13,7 @@ run when an allowance grows.
 
 * Two cases and a ratchet that holds
 
-The two files below are the shape ~repro summary~ reads. The GROMACS
+These two files match the shape ~repro summary~ reads. The GROMACS
 case still forgives one line. ScaFaCoS has an empty allowance and a
 semantic diff, so its residual in this file is 0.
 

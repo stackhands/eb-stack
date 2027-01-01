@@ -2,7 +2,7 @@
 #+OPTIONS: toc:t num:nil author:nil
 
 What it does: three recipe commands answer questions EasyBuild decides
-before it builds. ~recipe easyblock~ prints the class name derived from
+before compilation. ~recipe easyblock~ prints the class name derived from
 a software name. ~recipe templates~ prints the template constants, or
 the values ~--name~ and ~--version~ resolve. ~recipe hierarchy~ prints
 the known toolchain hierarchies as JSON.

@@ -10,7 +10,7 @@
        <img class="eb-hero-mark" src="_static/mark.svg" width="56" height="56" alt="" />
        <div>
          <p class="eb-hero-name">eb-stack</p>
-         <p class="eb-hero-sub">v0.21.0 · Foreign recipes, Resolvo locks, and sharded EasyBuild campaigns</p>
+         <p class="eb-hero-sub">v0.21.0 | Foreign recipes, Resolvo locks, and sharded EasyBuild campaigns</p>
        </div>
      </div>
      <p class="eb-hero-tagline">Turn conda-forge, Spack, PyPI, CRAN, Cargo, LuaRocks, Raku, and EasyBuild recipes into one canonical package plan, a planned CycloneDX SBOM, Resolvo-locked easyconfigs, and verified remote build campaigns.</p>
@@ -54,7 +54,7 @@ Neither translates foreign recipes, solves ~exts_list~ providers across a stack,
 | Proving what passed | Exit code ~0~ conflates solving, compiling, and runtime checks | Claim ladder separates ~resolves~, ~builds~, and ~binary-verified~ with typed findings |
 | Site lifecycle queries | One-off shell scripts over PRs, Lmod logs, and CVMFS diffs | ~pr-overlap~, ~stack gap~, ~stack arch~, ~stack oom~, and ~ledger~ backed by ~rfc9162~ |
 
-If one existing ~.eb~ file already builds cleanly on one host, plain ~eb --robot~ is enough.
+If one existing ~.eb~ file already compiles on one host, plain ~eb --robot~ is enough.
 Read [[file:explanation/vs-stock-easybuild.org][Why eb-stack over stock EasyBuild and EESSI-bot]] for the full boundary analysis.
 
 * Choose where to start
@@ -63,7 +63,7 @@ Read [[file:explanation/vs-stock-easybuild.org][Why eb-stack over stock EasyBuil
 |------+------------|
 | Install a prebuilt archive or build from crates.io | [[file:install.org][Installation]] |
 | Try bundled fixtures, sharding, and exit ~78~ in five minutes | [[file:get-started.org][Get started]] |
-| Walk through porting conda-forge ~eOn~ into a verified campaign | [[file:tutorial.org][Tutorial]] |
+| Port conda-forge ~eOn~ into a verified campaign | [[file:tutorial.org][Tutorial]] |
 | See an easyconfig as a maintainer's review will, before the pull request | [[file:howto/recipe-review.org][Recipe review]] |
 | Run an annual toolchain bump or port a new package | [[file:howto/run-annual-bump.org][Annual bump]], [[file:howto/new-package.org][New package]] |
 | Split a Jenkins or CI build list without filling scratch inodes | [[file:howto/stack-shard.org][Split a build list]], [[file:howto/stack-schedule.org][Run a plan with workers that pull tasks]], [[file:explanation/sharding-admission.org][Sharding and inode admission]] |
@@ -212,7 +212,7 @@ These pages follow the four Diátaxis quadrants: tutorials for learning, how-to 
 
 A site that rebuilds an EESSI or EasyBuild generation keeps the dependency lock, the EasyBuild run, and the post-install runtime checks as separate records.
 ~eb-stack~ names those records ~resolves~, ~builds~, and ~binary-verified~ (spelled ~binary_verified~ in campaign JSON).
-~package inspect~ establishes none of them; ~package plan~ and ~package bump~ establish only ~resolves~; ~campaign run~ owns the other two.
+~package inspect~ establishes none of them; ~package plan~ and ~package bump~ establish only ~resolves~; ~campaign run~ establishes the other two.
 Shared terms (closure, generation, baseline, toolchain family, reachability) are defined in the [[file:reference/glossary.org][glossary]].
 
 * How eb-stack fits in stackhands

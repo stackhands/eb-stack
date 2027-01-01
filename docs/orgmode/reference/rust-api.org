@@ -28,7 +28,7 @@ Primary entry points:
 ~parse_foreign_path~ and ~parse_foreign_str~ return the syntax-normalized
 foreign model. ~package_plan_from_foreign~ is the canonical adapter.
 
-~eb_parse~ exposes EasyBuild parsing, robot tree merging, package gates, and
+~eb_parse~ exposes EasyBuild parsing, robot tree merging, package checks, and
 dependency checks. ~resolvo_provider~ implements candidate selection, policy
 pins, stack preferences, locked pins, and exclusions. ~select~ provides the
 whole-stack optimization path.

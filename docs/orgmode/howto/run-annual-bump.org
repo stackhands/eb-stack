@@ -10,14 +10,14 @@ work.
 
 Record:
 
-- the source and target toolchain generations;
-- upstream EasyBuild robot roots and site overlays;
-- the stack-policy TOML file for site/distribution preferences;
-- the public target base plus the site target layer;
-- the maintained recipe list and destination easyconfigs repository.
+- the source and target generations of toolchains;
+- upstream robot roots for EasyBuild and site overlays;
+- the TOML file for stack policy and site preferences;
+- the public base target and the site layer;
+- the list of maintained recipes and the destination repository for easyconfigs.
 
-The site layer owns hostnames, scheduler sizing, module setup, durable build
-paths, container images, and environment. Do not put those values in the
+The site layer stores hostnames, scheduler sizing, module setup, durable paths
+for builds, container images, and environment. Do not put those values in the
 public skill.
 
 * Generate one canonical bundle per recipe
@@ -31,10 +31,9 @@ eb-stack package bump \
 #+end_src
 
 Repeat mechanically for the maintained set. Each successful bundle contains a
-manifest, planned Software Bill of Materials (SBOM), default profile lock, and recipe. The lock records stack
-pin fallbacks and exclusions, making generation policy reviewable.
+manifest, planned Software Bill of Materials (SBOM), default lock for the profile, and recipe. The lock records fallbacks and exclusions on pins, making generation policy reviewable.
 
-Explicit dependency toolchain families are retargeted with the parent
+Explicit toolchain families on dependencies are retargeted with the parent
 generation: a ~gfbf-2023b~ dependency in a source recipe becomes a
 ~gfbf-2024a~ solver requirement in this example. Implicit tuples stay implicit
 when Resolvo selects a dependency within the target hierarchy. A locked or
@@ -56,7 +55,7 @@ eb-stack recipe check \
 
 Resolve missing dependencies by adding a real package bundle or authored recipe.
 Checksums are positional: all sources first, then patches. Fix recipe content;
-never bypass the packaging gate.
+never bypass the packaging checks.
 
 * Solve the multi-root stack
 
@@ -74,7 +73,7 @@ eb-stack stack solve \
   --stack-diff-out /tmp/annual-stack.diff.md
 #+end_src
 
-The whole-stack policy and package stack-policy solve related but distinct
+The whole-stack policy and per-package policy solve related but distinct
 problems: JSON chooses a multi-root stack; TOML controls preferred/locked pins
 and exclusions for one generated product profile.
 
@@ -90,8 +89,8 @@ eb-stack target doctor \
   --target local-rocky9
 #+end_src
 
-The doctor must show healthy transport, executor, runtime, and EasyBuild
-workload checks before a campaign claim is trusted.
+The doctor must show healthy transport, executor, runtime, and workload checks
+for EasyBuild before a campaign claim is trusted.
 
 * Drive every build campaign
 
@@ -103,7 +102,7 @@ eb-stack campaign run \
   --state /tmp/eb-stack/bundles/gromacs-2024a.campaign.json
 #+end_src
 
-The lead owns the retry loop. Workers claim findings and repair according to
+The lead drives the retry loop. Workers claim findings and repair according to
 class:
 
 | Class | Repair surface |
@@ -126,8 +125,8 @@ campaign state; successful stages supersede stale open findings.
 - *binary-verified* means every declared verification command succeeds.
 
 An annual bump is not complete while an affected campaign remains failed or a
-required verification command is absent. The human operator owns branch/PR
-publication; the campaign supplies the recipe set and evidence.
+required verification command is absent. The human operator controls branch and
+PR publication; the campaign supplies the recipe set and evidence.
 
 The executable procedure is ~skills/annual-bump/SKILL.md~. Flags for one
 recipe are in [[file:bump-recipe.org][bump an existing recipe]]. The recorded

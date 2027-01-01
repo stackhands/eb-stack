@@ -7,7 +7,7 @@ description: Get an easyconfig built at a site without forking it into the site'
 
 The default is upstream. A recipe copied into a site repository is a fork with
 no upstream review, no upstream fixes, and a divergence nobody tracks. Copy
-only when the recipe is genuinely site-specific (site license handling, site
+only when the recipe is strictly site-specific (site license handling, site
 paths, a site-only toolchain), and say why in the commit.
 
 ## Reference, do not copy
@@ -20,8 +20,8 @@ eb SomePkg-1.2.3-foss-2025b.eb --from-commit=<sha> --robot
 ```
 
 `--from-pr` takes the PR's files as they stand now and needs nothing but the
-number. `--from-commit` pins one revision, which is what you want when the PR
-is still moving under you and the site needs a reproducible input.
+number. `--from-commit` pins one revision, which suits a PR that
+is still moving under you when the site needs a reproducible input.
 
 **`--from-commit` resolves against the upstream repository, not your fork.** A
 commit that exists only on a fork branch with no open PR cannot be fetched, and
@@ -43,7 +43,7 @@ The site default is the generation to bump onto, not the newest generation
 production is `foss-2025a` (`module load 2025`) gets `foss-2025a`; `foss-2026.1` is
 newest-on-develop and is the wrong target there.
 
-A recipe resolving is not the same as a site being able to build it cheaply.
+A recipe resolving does not mean a site can build it cheaply.
 Before choosing the target generation, count what is missing:
 
 ```sh
@@ -63,7 +63,7 @@ dependencies already exist, and say which ones decided it.
 ## Drive the site CI on its own terms
 
 Site pipelines parse a trigger, and the parser is the contract. Read it in the
-site's own CI definition rather than assuming, and check your trigger against
+site's own CI definition rather than guessing, and check your trigger against
 it before pushing. The pattern that matters, whatever the syntax:
 
 - **Find what is parsed.** Usually a commit subject, a build-list file, or a
@@ -71,7 +71,7 @@ it before pushing. The pattern that matters, whatever the syntax:
   at all: often only the subject is, which makes the body free for explanation
   and makes everything the pipeline needs fit on one line.
 - **Find which commit is read.** If the pipeline reads the tip of a branch, a
-  merge commit whose subject is "Merge branch ..." carries none of your tags and
+  merge commit whose subject starts with "Merge branch" carries none of your tags and
   the run aborts. Fast-forward, set the merge subject, or push an empty commit
   carrying the trigger.
 - **Find what the parser can express.** A regex that splits on commas will
@@ -101,7 +101,7 @@ git commit --allow-empty -m "<trigger subject the pipeline parses>"
 ```
 
 Put the reasoning in the body: which generation, why that one, what will be
-built as a side effect, and what the run is expected to prove.
+built as a side effect, and what the run is expected to verify.
 
 ## After the run
 
@@ -113,6 +113,6 @@ patching the site copy, which is the whole point of not having a site copy.
 
 ## Related
 
-- `skills/verify-recipe/SKILL.md` — prove the recipe before spending the run
-- `skills/upstream-pr/SKILL.md` — getting the recipe upstream in the first place
-- `skills/eessi-extend/SKILL.md` — the EESSI equivalent of this path
+- `skills/verify-recipe/SKILL.md`: verify the recipe before spending the run
+- `skills/upstream-pr/SKILL.md`: getting the recipe upstream in the first place
+- `skills/eessi-extend/SKILL.md`: the EESSI equivalent of this path

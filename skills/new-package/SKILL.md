@@ -26,7 +26,7 @@ Use conda-forge for eOn and Spack for QMCPACK. Parsing is syntax-aware and prese
 
 Layer `examples/packages/common.toml` before the package file. Case and
 punctuation-equivalent foreign names match the robot tree mechanically. Put
-names that genuinely differ across ecosystems in `[dependencies.aliases]`;
+names that actually differ across ecosystems in `[dependencies.aliases]`;
 use `[dependencies.virtuals]` for capabilities and
 `dependencies.exclude_from_solve` for foreign runtime metadata that remains
 visible in the manifest/SBOM but is not an EasyBuild dependency.
@@ -197,7 +197,7 @@ The bundle must contain:
 
 - `package.plan.json`: canonical build manifest and residuals;
 - `package.sbom.cdx.json`: planned CycloneDX SBOM;
-- `closure.plan.json`, `closure.sbom.cdx.json`, and `build-order.json` whenever `--easyconfigs` is passed, because that tree is a discovery root;
+- `closure.plan.json`, `closure.sbom.cdx.json`, and `build-order.json` whenever `--easyconfigs` is passed: that tree is a discovery root;
 - `locks/<profile>.lock.json`: one Resolvo result per profile;
 - `easyconfigs/<letter>/<name>/*.eb`: one deterministic recipe per profile.
 
@@ -255,7 +255,7 @@ multiple source checksums. Stack policy remains a Resolvo input for every
 companion, including preferred-pin fallback evidence in the companion lock.
 
 The closed bundle includes companion manifests/SBOMs/locks under
-`packages/…`, one shared `easyconfigs/` overlay, topological
+`packages/...`, one shared `easyconfigs/` overlay, topological
 `build-order.json`, and `closure.sbom.cdx.json`.
 
 ## Check emitted recipes
@@ -271,18 +271,18 @@ eb-stack recipe check \
   --easyconfigs work/qmcpack/easyconfigs
 ```
 
-Fix the code under test when a check fails. Do not drop checksums, weaken sanity paths, remove dependencies, or skip tests to clear a finding. Use EasyBuild’s `--check-contrib` and `--inject-checksums` on the EasyBuild host when packaging metadata needs them.
+Fix the code under test when a check fails. Do not drop checksums, weaken sanity paths, remove dependencies, or skip tests to clear a finding. Use EasyBuild's `--check-contrib` and `--inject-checksums` on the EasyBuild host when packaging metadata needs them.
 
 When the goal is an **upstream easybuild-easyconfigs PR**, switch to
 `skills/upstream-pr/SKILL.md`. After recipes exist, the contribution path is
 the EasyBuild CLI only: `eb --check-contrib`, then
 `eb --from-pr <N> --upload-test-report` on a host that already has the target
 generation (or Rocky 9 when bootstrap is intentional). Do not post hand-written
-SUCCESS comments or skip `eb` for “faster” evidence.
+SUCCESS comments or skip `eb` for "faster" evidence.
 
 ## Route the build
 
-Target configuration is layered as transport → executor → runtime → EasyBuild workload. Keep site hostnames and paths in site-local TOML, not in the public skill.
+Target configuration is layered as transport -> executor -> runtime -> EasyBuild workload. Keep site hostnames and paths in site-local TOML, not in the public skill.
 
 ```sh
 eb-stack target list --config targets/base.toml --config targets/site.toml
@@ -299,7 +299,7 @@ Do not reuse host-built modules inside a container or share compiled modules
 between different images. `EASYBUILD_SOURCEPATH` may remain a shared archive
 cache.
 
-Size `EASYBUILD_PARALLEL` against the executor's memory allocation, not only
+Size `EASYBUILD_PARALLEL` against the executor's memory allocation in addition to
 its CPU count. Memory-heavy C++ translation units can consume more than a
 gigabyte per compiler process. Start a workstation target at two jobs and
 raise it only with measured headroom; a kernel-killed compiler or exhausted
@@ -351,7 +351,7 @@ filter it to `status`, `attempts`, `claims`, `current_recipe`, and findings
 whose status is `open` or `in-progress`; retain the full state as the evidence
 record.
 
-Never edit a stock recipe to hide a target defect. Never weaken a test or sanity check. Record changed files and concrete verification output in the finding resolution.
+Never edit a stock recipe to mask a target defect. Never weaken a test or sanity check. Record changed files and specific verification output in the finding resolution.
 
 ## Worker finding coordination
 
@@ -392,8 +392,8 @@ Do not open, edit, or merge a public issue or PR. Prepare the recipe set, eviden
 
 ## Related
 
-- `skills/verify-recipe/SKILL.md` — prove each emitted recipe before the campaign spends a build
-- `skills/tool-repair/SKILL.md` — when generation is wrong rather than the recipe
-- `skills/upstream-pr/SKILL.md` — the shape maintainers accept
-- `skills/site-consume/SKILL.md` — building it at a site while the PR is open
-- `skills/golden-replay/SKILL.md` — SeisSol overlay from bump + package.toml only
+- `skills/verify-recipe/SKILL.md`: verify each emitted recipe before the campaign spends a build
+- `skills/tool-repair/SKILL.md`: when generation is wrong rather than the recipe
+- `skills/upstream-pr/SKILL.md`: the shape maintainers accept
+- `skills/site-consume/SKILL.md`: building it at a site while the PR is open
+- `skills/golden-replay/SKILL.md`: SeisSol overlay from bump + package.toml only

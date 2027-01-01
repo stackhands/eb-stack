@@ -38,7 +38,7 @@ confirm that the routed container, scheduler job, or host command is no longer
 active; a remote workload can outlive its controller. Reuse the same state
 path. Package name and version must match, each run increments ~attempts~,
 history and findings remain available, and build/binary claims reset until the
-current attempt proves them.
+current attempt establishes them.
 
 Each write of the state goes to a new file with a name of its own in the
 same directory and is renamed over the state path. The ~.lock~ and
@@ -214,7 +214,7 @@ class-to-artifact troubleshooting table. The protocol is:
 8. Rerun the full campaign state until every requested recipe and verification
    command succeeds.
 
-The lead owns this whole loop. Workers use finding ownership to divide
+The lead drives this whole loop. Workers use finding ownership to divide
 residual diagnosis without racing on the state file. The executable procedures
 are [[https://github.com/stackhands/eb-stack/blob/main/skills/new-package/SKILL.md][new package]]
 and [[https://github.com/stackhands/eb-stack/blob/main/skills/annual-bump/SKILL.md][annual bump]].

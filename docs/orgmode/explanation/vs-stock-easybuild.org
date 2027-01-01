@@ -5,7 +5,7 @@ EasyBuild builds a single easyconfig well.
 The EESSI build-and-deploy bot builds pull requests for EESSI's CernVM-FS repository well.
 Neither solves the planning, porting, sharding, or audit steps that sit before ~eb~ starts.
 
-This page separates what stock EasyBuild and the EESSI bot already handle from what ~eb-stack~ adds, with the exact commands and boundaries of each tool.
+This page compares stock EasyBuild and the EESSI bot against ~eb-stack~, listing the commands and boundaries of each tool.
 
 * When stock tooling is enough
 
@@ -16,7 +16,7 @@ Use ~eb~ alone when:
 - you do not need a dependency lock, a pre-build Software Bill of Materials (SBOM), inode admission checks, or cross-ecosystem recipe translation.
 
 Use [[https://github.com/EESSI/eessi-bot-software-layer][eessi-bot-software-layer]] when your target is an upstream pull request against ~EESSI/software-layer~ on CernVM-FS.
-The bot owns PR dispatch, container build staging, and tarball upload for EESSI's own stack.
+The bot handles PR dispatch, container build staging, and tarball upload for EESSI's own stack.
 
 * Where stock EasyBuild and EESSI-bot stop
 
@@ -49,5 +49,5 @@ The runtime layers stay in sibling ~stackhands~ tools so each tool stays small a
 - [[file:../get-started.org][Get started]] to inspect a bundled recipe, shard a build list, and observe exit ~78~.
 - [[file:architecture.org][Architecture]] for the canonical ~PackagePlan~, Resolvo boundary, and layered target model.
 - [[file:sharding-admission.org][Sharding and inode admission]] for how ~stack shard~ and ~stack admit~ bound scratch usage.
-- [[file:../howto/run-annual-bump.org][Run an annual bump]] and [[file:../howto/new-package.org][Plan a new package]] for step-by-step recipes.
-- [[https://supersurf.rgoswami.me/][supersurf.rgoswami.me]] for the end-to-end comparison across every ~stackhands~ component.
+- [[file:../howto/run-annual-bump.org][Run an annual bump]] and [[file:../howto/new-package.org][Plan a new package]] for worked recipes.
+- [[https://supersurf.rgoswami.me/][supersurf.rgoswami.me]] for the full comparison across every ~stackhands~ component.

@@ -1,6 +1,6 @@
 ---
 name: eb-stack-eessi-extend
-description: Test easyconfigs inside the EESSI build environment with EESSI-extend, and contribute them to the EESSI/software-layer easystacks. Separate from the EasyBuild easyconfigs contribution path. Use after an easyconfig builds on a normal target, when the goal is an EESSI software-layer PR, or when a recipe must be proven against the EESSI compatibility layer and CPU targets.
+description: Test easyconfigs inside the EESSI build environment with EESSI-extend, and contribute them to the EESSI/software-layer easystacks. Separate from the EasyBuild easyconfigs contribution path. Use after an easyconfig builds on a normal target, when the goal is an EESSI software-layer PR, or when a recipe must be verified against the EESSI compatibility layer and CPU targets.
 ---
 
 # EESSI: test with EESSI-extend, contribute via software-layer
@@ -18,7 +18,7 @@ open easyconfigs PR **before** the software-layer entry can deploy.
 
 EESSI adds one rung above `binary-verified`:
 
-- **eessi-verified** — the recipe installs on top of the EESSI compatibility
+- **eessi-verified**: the recipe installs on top of the EESSI compatibility
   layer through `EESSI-extend`, on at least the host CPU target.
 
 An `eb --from-pr` SUCCESS on a normal builder does **not** establish it: EESSI
@@ -35,7 +35,7 @@ ls /cvmfs/software.eessi.io/versions/          # list only; do not descend yet
 
 **Never descend into a version speculatively.** A listed version can be an
 unpopulated placeholder with no `init/` at all, and one stray `ls` into it wedges
-`/cvmfs` for every user on the host (see below) — the lookup neither resolves nor
+`/cvmfs` for every user on the host (see below): the lookup neither resolves nor
 errors. List, then confirm a version is real before using it:
 
 ```sh
@@ -55,7 +55,7 @@ Setting that variable makes EasyBuild *plan* the build, but if the generation is
 not in the compatibility layer every dependency is `[SKIPPED]` and the run starts
 by bootstrapping the compiler itself (`gcc-<ver>.tar.gz`, ~180 MB). **Do not do
 that**: it duplicates what the EESSI bot does centrally and contradicts the
-don't-bootstrap-from-scratch rule. A generation gap means the honest ceiling is
+don't-bootstrap-from-scratch rule. A generation gap means the actual ceiling is
 `builds` / `binary-verified` on a normal target, and the EESSI entry waits for a
 version whose layer carries the generation.
 
@@ -67,7 +67,7 @@ release is reported by `eb-stack stack from-commit`
 
 ## Initialize EESSI and install with EESSI-extend
 
-`EESSI-extend` is a module EESSI ships that loads and pre-configures EasyBuild
+`EESSI-extend` is a module EESSI provides that loads and pre-configures EasyBuild
 for installing on top of the stack. The EESSI build-deploy bots use the same
 module, so this path matches what the bot will do.
 
@@ -120,7 +120,7 @@ answers, and the Stratum-1 returns HTTP 200 to `curl` in milliseconds, yet every
 `ls` into a nested path blocks in uninterruptible `D` state and poisons the shell
 and any tmux session started from it. `timeout` cannot kill a `D`-state reader.
 
-Free the wedge first — this works as an ordinary user via polkit, and does not
+Free the wedge first: this works as an ordinary user via polkit, and does not
 need the root password:
 
 ```sh
@@ -128,10 +128,10 @@ systemctl kill --signal=SIGKILL cvmfs-<repo>.mount   # clears D-state readers
 systemctl restart cvmfs-<repo>.mount
 ```
 
-Recover from a terminal that did **not** run the hanging command — a root shell
+Recover from a terminal that did **not** run the hanging command: a root shell
 that did is itself stuck behind its own FUSE operation. For one-shot root
 commands where `sudo` wants a password, try `systemd-run --pipe --quiet <cmd>`
-before driving a `sudo su` tmux pane; escaped quotes in `send-keys` silently
+before driving a `sudo su` tmux pane; escaped quotes in `send-keys` can
 leave that shell at a continuation prompt swallowing every later keystroke.
 
 Diagnosing further is often not worth it. On one host, root-catalog fetches
@@ -163,7 +163,7 @@ Four things that bite:
 - The script you run must sit **inside** a bound path. `/ecs/../run-extend.sh`
   resolves outside the bind mount and fails with "No such file or directory".
 - Set `APPTAINER_CACHEDIR`, not `SINGULARITY_CACHEDIR`; with both set the latter
-  wins and the former is silently ignored.
+  wins and the former is ignored without warning.
 
 Use `--access rw` only when the run must write into the repository overlay.
 
@@ -208,7 +208,7 @@ respect the compatibility-layer sysroot.
 A software-layer PR may be opened while the easyconfigs PR is still open, but
 **deployment only happens after the EasyBuild PR is merged**.
 
-## Architecture gate, before the bot
+## Architecture check, before the bot
 
 A shared easystack is built on every CPU architecture. Check it before
 opening the software-layer pull request:
@@ -231,7 +231,7 @@ entry has never been installed on that architecture and is not in its
 before it writes a plan. The how-to is
 `docs/orgmode/howto/arch-unsupported.org`.
 
-## Patch presence gate, before the bot
+## Patch presence check, before the bot
 
 A patch that is missing fails the bot at the patch step on every target.
 Check the easystack against the EasyBuild release the bot runs and the
@@ -253,7 +253,7 @@ found by the component install (easybuild-framework#5133, #1398). A
 fetch the pin, or pass `--path-map`. The how-to is
 `docs/orgmode/howto/patch-presence.org`.
 
-## Generation gate, before the bot
+## Generation check, before the bot
 
 Each EESSI version carries fixed toolchain generations: 2023.06 has
 2022b, 2023a and 2023b, 2025.06 has 2024a, 2025a and 2025b, and 2026.06
@@ -277,7 +277,7 @@ second version of a name in one generation. Keep it only when that is
 intended, and record it with `--allow-versions NAME@GENERATION`. The
 how-to is `docs/orgmode/howto/generation-lint.org`.
 
-## CUDA compute-capability gate, before the bot
+## CUDA compute-capability check, before the bot
 
 CUDA entries in a shared easystack must request capabilities that match
 both the CUDA release and the EESSI accelerator targets:
@@ -365,13 +365,13 @@ libxc is unmeasured. Measure a compile with `scripts/compile_rss.py`
 under `-O2 -ftree-vectorize -march=<target> -fno-math-errno`, and do not
 invent the number. The how-to is `docs/orgmode/howto/oom-profile.org`.
 
-## Contribution policy gates
+## Contribution policy checks
 
 Per <https://eessi.io/docs/adding_software/contribution_policy>, before opening
 a software-layer PR confirm the software:
 
 - is redistributable (open source or equivalently redistributable);
-- works on **all** supported CPU targets, not just the host;
+- works on **all** supported CPU targets in addition to the host;
 - can be built by the EESSI bot without interactive steps or manual fetches;
 - is a recent version on a recent toolchain generation.
 
@@ -412,12 +412,12 @@ eb-stack campaign run \
 `EB_LOCAL_EESSI_EXTEND=1` loads `EESSI-extend` and execs `eb`. Site installs set `EESSI_SITE_INSTALL=1`
 in the target environment layer. `exts_list` on `SciPy-bundle` /
 `Python-bundle-PyPI` / `R-bundle-CRAN` is a Resolvo provide: do not
-reinstall numpy or a CRAN package the stack already ships.
+reinstall numpy or a CRAN package the stack already provides.
 
 ## Related
 
-- `skills/upstream-pr/SKILL.md` — EasyBuild easyconfigs contribution (separate track)
-- `skills/easybuild-dos-donts/SKILL.md` — recipe-shape rules that apply to both
+- `skills/upstream-pr/SKILL.md`: EasyBuild easyconfigs contribution (separate track)
+- `skills/easybuild-dos-donts/SKILL.md`: recipe-shape rules that apply to both
 - <https://eessi.io/docs/using_eessi/building_on_eessi>
 - <https://eessi.io/docs/adding_software/overview>
 - <https://www.eessi.io/docs/adding_software/opening_pr>

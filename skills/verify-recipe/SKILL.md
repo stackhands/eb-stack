@@ -1,6 +1,6 @@
 ---
 name: eb-stack-verify-recipe
-description: Prove an emitted or edited easyconfig is right before spending a build on it, by checking every claim against the real artifact: source checksum recomputed from the download, every patch dry-run against the unpacked tree, extension versions read out of the source, configure options confirmed to exist, and dependency bounds taken from the project's own build system. Use after package bump or plan, after hand-editing a recipe, before pushing to a site pipeline or an upstream PR, and whenever a recipe claims something the tool inferred rather than read.
+description: Verify an emitted or edited easyconfig is right before spending a build on it, by checking every claim against the real artifact: source checksum recomputed from the download, every patch dry-run against the unpacked tree, extension versions read out of the source, configure options confirmed to exist, and dependency bounds taken from the project's own build system. Use after package bump or plan, after hand-editing a recipe, before pushing to a site pipeline or an upstream PR, and whenever a recipe claims something the tool inferred rather than read.
 ---
 
 # Verify a recipe without building it
@@ -27,7 +27,7 @@ sha256sum /tmp/pkg.tar.gz          # must equal the checksums entry
 
 A seeded checksum from conda-forge or Spack is a different artifact class than
 an EasyBuild release-asset source often enough that `recipe check
---verify-sources` exists for it. That flag classifies the URL; this step proves
+--verify-sources` exists for it. That flag classifies the URL; this step verifies
 the bytes. A `git_config` recursive archive is another class: the hash
 `eb --inject-checksums` writes is not the GitHub tag tarball Spack hashed.
 
@@ -90,7 +90,7 @@ rg -rn 'option\(|gmx_option_multichoice\(|GMX_USE_' /tmp/src/pkg-1.2.3/CMakeList
    /tmp/src/pkg-1.2.3/cmake/*.cmake | rg -i 'the_option_you_want'
 ```
 
-Two failure modes this catches. A flag that does not exist is silently ignored
+Two failure modes this catches. A flag that does not exist is ignored without warning
 by CMake, so the build succeeds and the feature is absent. And a feature that
 exists only in a fork cannot be enabled from the upstream tarball at all, which
 is a packaging decision, not a flag.
@@ -98,7 +98,7 @@ is a packaging decision, not a flag.
 ### 5. Dependency bounds, from the project rather than from a sibling recipe
 
 An easyconfig pins dependencies exactly and states no minimum, so a version in
-a neighbouring recipe is evidence of what a generation shipped, never of what
+a neighbouring recipe is evidence of what a generation carried, never of what
 the package needs. When a retarget has to move a dependency, read the real
 bound:
 
@@ -109,7 +109,7 @@ eb-stack package inspect --source path/to/spack/package.py --format spack \
   --toolchain foss/2025b --out-dir /tmp/foreign   # constraints with provenance
 ```
 
-State the bound and where it came from. "The target generation ships an older
+State the bound and where it came from. "The target generation carries an older
 version" is not evidence that the older version is enough.
 
 ### Native-vs-GENERIC test diffs (numeric/image suites)
@@ -131,14 +131,14 @@ v-rescale without `ld-seed` and misses its double-precision tolerance in about
 0.5% of runs; setting `ld-seed = 234262` (the seed from upstream's own test
 data) makes it deterministic.
 
-## Then the cheap mechanical gates
+## Then the cheap mechanical checks
 
 ```sh
 eb-stack recipe lint  <recipe.eb>
 eb-stack recipe check --recipe <recipe.eb> --easyconfigs <robot-tree> [--easyconfigs <another>]
 ```
 
-`recipe lint` is the upstream gate, not only E501: E999, the easyconfigs CI
+`recipe lint` is the upstream check, covering more than E501: E999, the easyconfigs CI
 lint (F541, W605, W291), check-contrib pycodestyle, the test-suite checks,
 and the `EB_*` review conventions. It must report `clean: true` (no error
 and no in-scope `EB_FMT_*` formatting finding). EasyBuild values stay `%(name)s`, `%(version)s`, and
@@ -154,7 +154,7 @@ Two traps in `recipe check`. Mixing robot trees mixes hierarchies: if two trees
 carry the same toolchain at different `GCCcore` generations, the resolver picks
 one and reports dependencies from the other as missing. Check against the tree
 the build will actually use, and add a second tree only for dependencies that
-genuinely come from it. And `--strict` reports statements the parser could not
+actually come from it. And `--strict` reports statements the parser could not
 model, which is useful, but a skipped statement is not by itself a recipe
 defect.
 
@@ -176,7 +176,7 @@ Say which rung you are on; do not report a verified recipe as a tested one.
 
 ## Related
 
-- `skills/annual-bump/SKILL.md` — the bump that produced the recipe
-- `skills/tool-repair/SKILL.md` — what to do when a check fails because the emitter is wrong
-- `skills/upstream-pr/SKILL.md` — the evidence a maintainer expects to see
-- `skills/easybuild-dos-donts/SKILL.md` — recipe-shape rules
+- `skills/annual-bump/SKILL.md`: the bump that produced the recipe
+- `skills/tool-repair/SKILL.md`: what to do when a check fails because the emitter is wrong
+- `skills/upstream-pr/SKILL.md`: the evidence a maintainer expects to see
+- `skills/easybuild-dos-donts/SKILL.md`: recipe-shape rules

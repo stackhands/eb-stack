@@ -3,7 +3,7 @@
 `src/fuzz_harness.rs` holds one target for each parser, decoder and encoder family.
 Every target cuts its input to 64 KiB.
 Every file a target opens is inside a scratch tree.
-The scratch gate refuses a NUL byte, an absolute path, a climb that leaves the scratch root, and a symbolic link that leaves it.
+The scratch guard refuses a NUL byte, an absolute path, a climb that leaves the scratch root, and a symbolic link that leaves it.
 
 ## Replay in the test suite
 

@@ -2,13 +2,13 @@
 #+OPTIONS: toc:t num:nil
 
 ~eb-stack~ separates deterministic package planning from empirical build
-evidence. This page states what the checked-in regression suites prove and
+evidence. This page states what the checked-in regression suites verify and
 where an operator must rely on residuals or a target campaign instead of a
 compatibility assumption.
 
 * Evidence boundaries
 
-| Evidence | What it proves | What it does not prove |
+| Evidence | What it verifies | What it does not verify |
 |-
 | Parser and package fixtures | Input facts survive normalization into the package plan and planned Software Bill of Materials (SBOM) | The selected package compiles |
 | Resolvo profile lock | One dependency selection satisfies the declared constraints, pins, exclusions, and EasyBuild hierarchy | The selected versions are ABI-compatible in a real build |
@@ -66,7 +66,7 @@ The conda-forge eOn and Spack QMCPACK fixtures exercise a different boundary:
 - per-profile Resolvo locks;
 - one conventional recipe per independently loadable variant;
 - stack-pin fallback and candidate exclusions;
-- packaging gates against frozen overlays and, when configured, a real robot.
+- packaging checks against frozen overlays and, when configured, a real robot.
 
 Run those deterministic suites:
 
@@ -158,7 +158,7 @@ compares each case's allowance with the committed counts and exits
 nonzero on a disagreement. The columns are case, pull request, score,
 allowance (hand-added lines still forgiven), and residual diff lines.
 
-Two rungs used on the scoreboard have no place in this function, because
+Two rungs used on the scoreboard have no place in this function;
 they are decided before any comparison: ~ERROR~ (no file was produced)
 and ~excluded~ (the file was never a scoreable bump, such as a toolchain
 meta-recipe or a backfill). An exclusion is recorded with its reason
@@ -226,7 +226,7 @@ EB_EASYCONFIGS="$EB_EASYCONFIGS" \
 
 Unresolved dependencies and unsatisfiable locked pins fail the planning
 command. Build-compatible claims that fail configure, compile, link, test,
-install, or sanity become typed campaign findings. The lead owns the full repair
+install, or sanity become typed campaign findings. The lead drives the full repair
 loop; workers claim findings, repair the evidence-supported layer, record
 the resolution, and rerun the campaign.
 

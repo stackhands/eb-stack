@@ -8,7 +8,7 @@ memory, it prints a warning with remedies. The remedies are text only.
 The command never edits a recipe or a hook, and it always exits 0.
 
 Why you'd use it: a bot job that runs out of memory fails late and
-quietly. Software-layer pull request 1772 added
+with little notice. Software-layer pull request 1772 added
 ~libxc-7.0.0-GCC-15.2.0.eb~. The build was killed for lack of memory on
 zen4 twice at 8 processes on a 32 GiB job, and again at 5 after a hook
 change. The same thing happened to Highway in #1692, to
@@ -207,7 +207,7 @@ The maintainers asked for a libxc divider of 2.5 or 3, which is 6 or 5
 cores on the 16-core AWS build nodes. 3 is an integer. 2.5 is not, and
 ~eb_hooks.py~ would store a float. The fixture
 ~resources-divide-2.5.toml~ is that factor, not the integer 2 the hooks
-ship:
+include:
 
 #+begin_src bash
 eb-stack stack oom \
@@ -374,7 +374,7 @@ mib_per_job)~ is ~max(1, min(parallel, memory_mib // mib_per_job))~.
 process's cgroup path, in MiB. That is the Slurm job's limit when the
 job is the cgroup. ~memory.max~ is bytes; a value of ~max~ is unlimited
 and does not count. With no cgroup v2 limit, the figure is ~MemTotal~
-from ~/proc/meminfo~, kilobytes divided by 1024, which is what EasyBuild's
+from ~/proc/meminfo~, kilobytes divided by 1024, matching what EasyBuild's
 ~get_total_memory()~ returns.
 
 ~mib_per_job~ is the peak RSS of the worst compile, plus headroom. One
@@ -592,7 +592,7 @@ quarter (~--headroom 0.25~), rounded up again. Copy that number into
 came from. The suggestion is arithmetic on the log. It does not name a
 package, and it does not write the table.
 
-The fixture below is not a measurement of libxc, or of any package. It
+This fixture is not a measurement of libxc, or of any package. It
 only shows the summary. 4096 kilobytes is 4 MiB, and one quarter of
 headroom makes 5:
 

@@ -1,7 +1,7 @@
 # Foreign recipe fixtures
 
 Inputs for `eb-stack package inspect` and `eb-stack package plan`
-(conda-forge + Spack → manifest, SBOM, Resolvo locks, and EasyBuild recipes).
+(conda-forge + Spack -> manifest, SBOM, Resolvo locks, and EasyBuild recipes).
 
 | Path | Format | Notes |
 |------|--------|--------|

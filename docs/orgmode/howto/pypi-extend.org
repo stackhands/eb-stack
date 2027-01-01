@@ -127,7 +127,7 @@ prelude used by Cargo leftovers: drop host rustc wrappers, set
 ~LINKER="$CC"~ (an empty ~CC~ becomes ~gcc~, and the value is not
 evaluated), put the EESSI compat ~ld~ on ~PATH~, and point
 ~RUSTFLAGS -B~ at that ~ld~. The cargo target triple and compat arch
-come from the build host (~rustc -vV~, ~uname -m~), not from a
+come from the compilation machine (~rustc -vV~, ~uname -m~), not from a
 plan-time x86_64 literal. Hatchling and ~meson-python~ already on
 ~Python-bundle-PyPI~ stay modules; they are not pip extras.
 
@@ -144,7 +144,7 @@ eb-stack package plan ... --package-index constraints.txt
 #+end_src
 
 One ~name==version~ per line; comments and blank lines are ignored, and a line
-that names a range rather than a version supplies nothing, since a range is not
+specifying a range rather than a version supplies nothing, since a range is not
 a version. The same flag takes a Comprehensive R Archive Network (CRAN) ~PACKAGES~ file for the R side; the
 format is detected from the content.
 

@@ -99,8 +99,8 @@ Flags and exit status stay in the [[file:cli.org][command-line reference]].
   version strings are not substitutes for one another.
 
 - Lead :: The campaign role that classifies findings, applies repairs,
-  and retries through the requested claim. Not a program that must be
-  installed beside ~eb-stack~.
+  and retries through the requested claim. This role requires no extra
+  program installed beside ~eb-stack~.
 
 - Worker :: On a campaign, an optional worker that claims one finding and
   records the repair. This is not the OpenMP runtime. OpenMP, written in
