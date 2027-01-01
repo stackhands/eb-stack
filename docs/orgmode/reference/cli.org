@@ -1605,6 +1605,7 @@ A ~--done~ or ~--failed~ id that is not in the plan is status 1.
 ~--retry~ is the same flag as on ~stack next~.
 A retry of a task that is done, held, open, or unknown is status 1, and the state file is left unchanged.
 A state file whose ~graph_sha256~ is not that of ~schedule.json~ is status 1, as for ~stack next~.
+A task whose ~inodes~ exceed the whole budget is status 1, as for ~stack next~.
 A ~--worker~ name outside the form above, ~--cores 0~, a ~--now~ that is not an RFC 3339 time when ~--lease~ is set, and a ~--lease~ too large to add to the time are status 2.
 
 ~eb_stack_fill~ is the same command over MCP.

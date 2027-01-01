@@ -409,6 +409,7 @@ impl RunState {
         now: &str,
         lease_until: Option<&str>,
     ) -> Result<Fill, ScheduleError> {
+        graph.fits_budget(node.inode_budget)?;
         let Frontier {
             left, ready, index, ..
         } = self.frontier(graph)?;
@@ -895,6 +896,24 @@ mod tests {
                 .unwrap();
             assert_eq!(started(&fill), [("small".to_string(), 4)]);
         }
+    }
+
+    #[test]
+    fn a_task_over_the_whole_inode_budget_is_an_error() {
+        let graph = TaskGraph {
+            tasks: vec![task("a", 10, &[])],
+        };
+        let mut full = node(4);
+        full.inode_budget = Some(9);
+        let refused = state()
+            .fill(&graph, &Profiles::default(), full, "n1", "t", None)
+            .unwrap_err();
+        let over = ScheduleError::NeverFits {
+            task: "a".to_string(),
+            inodes: 10,
+            budget: 9,
+        };
+        assert_eq!(refused, over);
     }
 
     #[test]
