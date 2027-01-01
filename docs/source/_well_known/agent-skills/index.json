@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "eb-stack",
+      "type": "skill-md",
+      "description": "Navigate the eb-stack documentation manual, CLI reference, EasyBuild planning workflows, MCP server, and Rust API.",
+      "url": "https://eb-stack.rgoswami.me/.well-known/agent-skills/eb-stack/SKILL.md",
+      "digest": "sha256:a0a516270ff21686b69ab385249094bd5b39db6d187258246646afb05f784fc9"
+    }
+  ]
+}
