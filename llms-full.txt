@@ -8377,10 +8377,9 @@ parity between the library and `eb-stack package bump` CLI paths.
 Run the public regression:
 
 ```bash
-cargo test --locked \
-  --test reproduce_real_prs \
-  --test bump_emit \
-  -- --nocapture
+cargo test --locked --test it_workflows -- --nocapture \
+  reproduce_real_prs:: \
+  bump_emit::
 ```
 
 This is a fixed regression matrix, not a success-rate estimate for arbitrary
@@ -8401,15 +8400,14 @@ The conda-forge eOn and Spack QMCPACK fixtures exercise a different boundary:
 Run those deterministic suites:
 
 ```bash
-cargo test --locked \
-  --test foreign_ingest \
-  --test foreign_conditions \
-  --test profile_emission \
-  --test eon_core_rgpot \
-  --test eon_foss_2026_1 \
-  --test qmcpack_foss_2026_1 \
-  --test eon_packaging \
-  -- --nocapture
+cargo test --locked --test it_workflows -- --nocapture \
+  foreign_ingest:: \
+  foreign_conditions:: \
+  profile_emission:: \
+  eon_core_rgpot:: \
+  eon_foss_2026_1:: \
+  qmcpack_foss_2026_1:: \
+  eon_packaging::
 ```
 
 These tests establish parser, solver, and emitter behavior. They do not replace
@@ -8444,12 +8442,11 @@ make no **builds** or **binary-verified** claim without a target campaign.
 Run the cross-source parser and profile regressions:
 
 ```bash
-cargo test --locked \
-  --test foreign_ingest \
-  --test foreign_conditions \
-  --test package_config \
-  --test profile_emission \
-  -- --nocapture
+cargo test --locked --test it_workflows -- --nocapture \
+  foreign_ingest:: \
+  foreign_conditions:: \
+  package_config:: \
+  profile_emission::
 ```
 
 # Real-tree parser scale
@@ -8462,7 +8459,8 @@ nglview bumps against that live candidate universe:
 
 ```bash
 EB_EASYCONFIGS="$EB_EASYCONFIGS" \
-  cargo test --locked --test real_tree_scale -- --nocapture
+  EB_REQUIRE_EASYCONFIGS=1 \
+  cargo test --locked --test it_workflows -- --nocapture real_tree_scale::
 ```
 
 Files outside the restricted EasyBuild DSL are reported as skipped paths with
@@ -8523,7 +8521,7 @@ checked-in fixtures always and over the robot tree when one is present.
 ```bash
 EB_EASYCONFIGS="$EB_EASYCONFIGS" \
   EB_REQUIRE_EASYCONFIGS=1 \
-  cargo test --locked --test repro_scoring -- --nocapture
+  cargo test --locked --test it_stack_b -- --nocapture repro_scoring::
 ```
 
 # Limits that remain explicit
@@ -16182,7 +16180,7 @@ and lint checks. Documentation uses [pixi](https://pixi.prefix.dev/latest/gettin
 
 ```bash
 cargo test --locked --lib
-cargo test --locked --test reproduce_real_prs --test bump_emit
+cargo test --locked --test it_workflows -- reproduce_real_prs:: bump_emit::
 pixi run -e docs docbld
 ```
 
