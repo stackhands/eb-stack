@@ -313,6 +313,22 @@ pub fn build_graph(
 }
 
 impl TaskGraph {
+    /// Refuse a task that needs more inodes than `budget` has when nothing
+    /// runs.
+    pub(crate) fn fits_budget(&self, budget: Option<u64>) -> Result<(), ScheduleError> {
+        let Some(budget) = budget else {
+            return Ok(());
+        };
+        match self.tasks.iter().find(|t| t.inodes > budget) {
+            Some(task) => Err(ScheduleError::NeverFits {
+                task: task.id.clone(),
+                inodes: task.inodes,
+                budget,
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// Index of each task id, after checking ids and edges.
     pub(crate) fn index(&self) -> Result<BTreeMap<&str, usize>, ScheduleError> {
         let mut index = BTreeMap::new();
@@ -580,15 +596,7 @@ pub fn simulate(
     let levels = graph.bottom_levels()?;
     let n = graph.tasks.len();
     let k = workers.max(1);
-    if let Some(budget) = inode_budget {
-        if let Some(task) = graph.tasks.iter().find(|t| t.inodes > budget) {
-            return Err(ScheduleError::NeverFits {
-                task: task.id.clone(),
-                inodes: task.inodes,
-                budget,
-            });
-        }
-    }
+    graph.fits_budget(inode_budget)?;
     let needs: Vec<Vec<usize>> = graph
         .tasks
         .iter()
@@ -1011,15 +1019,7 @@ impl RunState {
         now: &str,
     ) -> Result<Next, ScheduleError> {
         let index = graph.index()?;
-        if let Some(budget) = limits.inode_budget {
-            if let Some(task) = graph.tasks.iter().find(|t| t.inodes > budget) {
-                return Err(ScheduleError::NeverFits {
-                    task: task.id.clone(),
-                    inodes: task.inodes,
-                    budget,
-                });
-            }
-        }
+        graph.fits_budget(limits.inode_budget)?;
         if let Some((id, _)) = self.running.iter().find(|(_, held)| held.worker == worker) {
             if let Some(&task) = index.get(id.as_str()) {
                 return Ok(Next::Start {

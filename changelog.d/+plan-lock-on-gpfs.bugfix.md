@@ -1,0 +1,1 @@
+`stack next` and `stack fill` take a record lock on a plan on GPFS, where a `flock` can stay on its own node, so two nodes no longer change one plan at once. `--lock-kind auto` is the new default, and `stack admit` takes it too.

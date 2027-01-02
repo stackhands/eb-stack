@@ -708,7 +708,7 @@ eb-stack stack admit \
   | --quota-gpfs FILESYSTEM --quota-user USER --mmlsquota PATH \
   --footprint 351000 --job 4411 \
   --reservations RESERVATIONS/ [--shared-reservations] [--margin 100000] \
-  [--lock LOCKFILE [--lock-kind flock|posix] [--lock-timeout-s 300]] \
+  [--lock LOCKFILE [--lock-kind flock|posix|auto] [--lock-timeout-s 300]] \
   [--live-jobs 4401,4402 \
    | --live-jobs-user USER [--live-jobs-skip PREFIX]... --squeue PATH] \
   [--unknown-reserve 150000] [--drop-stale] \
@@ -1244,7 +1244,8 @@ from the quota observation to the reservation write, so two controllers
 of one quota cannot both admit; ~--lock-kind~ is ~flock~ (default) or
 ~posix~, an fcntl record lock over the whole file, the lock a controller
 written with Python's ~fcntl.lockf~ holds, and it must match the other
-holders: the two are separate lock namespaces on Linux. The lock
+holders: the two are separate lock namespaces on Linux. ~auto~ takes
+what every node sees, as for ~stack next~. The lock
 file is created with mode 600 (660 with ~--shared-reservations~) and
 opened without following a symbolic link; it must be a regular file that
 belongs to the account running the command, and group or other
@@ -1376,7 +1377,7 @@ same command over MCP.
 eb-stack stack next \
   --plan-dir SHARDS --worker NAME --workers 4 \
   [--done ID [--seconds N] | --failed ID] [--retry ID]... [--stop] \
-  [--lock-kind flock|posix] [--lock-wait 60] \
+  [--lock-kind auto|flock|posix] [--lock-wait 60] \
   [--now 2026-11-03T00:00:00Z] [--json]
 #+end_src
 
@@ -1425,7 +1426,7 @@ other task runs, and nothing starts beside it.
 The state is ~schedule-state.json~ in ~--plan-dir~: ~graph_sha256~ (the SHA-256 of ~schedule.json~), and ~running~, ~done~ and ~failed~, each a map from task id to the worker's name, with ~since~ for a running task and ~seconds~ when reported.
 ~retries~ maps a task id to the number of times ~--retry~ returned that task, and it is absent until a retry is recorded.
 An accepted call reads and replaces ~schedule-state.json~ while it holds ~schedule-state.lock~, so workers on several nodes can share one plan directory.
-~--lock-kind~ is ~flock~ (default) or ~posix~, an fcntl record lock; workers on several nodes need the kind the shared file system carries between nodes, and every worker of one plan uses the same kind.
+~--lock-kind~ is ~auto~ (default), ~flock~ or ~posix~, an fcntl record lock. ~auto~ takes the record lock on GPFS, where a ~flock~ can stay on its own node, and a ~flock~ on any other file system. Every worker of one plan uses the same kind.
 ~--lock-wait~ is the seconds to wait for the lock (60; 0 waits without limit); a lock still held after that is status 1 and the state is unchanged.
 ~--now~ is the RFC 3339 time written as ~since~; absent, the clock is read.
 
@@ -1450,7 +1451,7 @@ eb-stack stack fill \
   --plan-dir SHARDS --worker NAME --cores 64 \
   [--mem-mb 240000] [--seconds-left 14000] [--profiles profiles.json] \
   [--done ID[=SECONDS]]... [--failed ID]... [--retry ID]... [--stop] [--lease 600] \
-  [--lock-kind flock|posix] [--lock-wait 60] \
+  [--lock-kind auto|flock|posix] [--lock-wait 60] \
   [--now 2026-11-03T00:00:00Z] [--json]
 #+end_src
 
@@ -1473,7 +1474,7 @@ takes the tasks that fit what is free.
 | ~--retry~ | A failed task to return to the ready set, as for ~stack next~. Repeatable |
 | ~--stop~ | Record the reports, renew the lease and take no task |
 | ~--lease~ | Seconds from the call after which this node's tasks count as lost and are handed out again. Each call renews it. Absent is never |
-| ~--lock-kind~ | ~flock~ (default) or ~posix~, as for ~stack next~ |
+| ~--lock-kind~ | ~auto~ (default), ~flock~ or ~posix~, as for ~stack next~ |
 | ~--lock-wait~ | Seconds to wait for the lock (60; 0 waits without limit) |
 | ~--now~ | RFC 3339 time of the call. Absent, the clock is read |
 | ~--json~ | Print the answer as one JSON line in place of the task lines |
@@ -1494,6 +1495,9 @@ The node starts each build with that many cores. Stderr carries
 ~status=<answer> start=<s> done=<d> failed=<f> running=<r> tasks=<n>~,
 followed by ~expired=<id>,<id>...~ when leases ended and
 ~blocked=<id>,<id>...~ when ~stuck~ names the tasks that cannot start.
+When the node is too small for every ready task, the line ends with
+~required=<cores>:<MiB>:<seconds>,<cores>:<MiB>:<seconds>~, the two sizes
+of ~required~ below.
 
 ~--json~ prints the answer as one JSON line. The exit status is the
 same with ~--json~.
@@ -1504,14 +1508,25 @@ same with ~--json~.
 | ~start~ | The tasks to start, on ~start~, highest priority first |
 | ~method~ | How the tasks were chosen, on ~start~: ~milp~, or ~priority~ for a task that runs alone |
 | ~blocked~ | Ids of the tasks that cannot start, on ~stuck~ |
+| ~required~ | On ~stuck~, when the node is too small for every ready task: the allocation that would do, as ~least~ and ~most~ |
 | ~expired~ | Ids of the tasks whose lease ended and that are handed out again |
 | ~done~ | Tasks that built so far |
 | ~failed~ | Tasks that failed so far |
 | ~running~ | Tasks held by nodes after this call |
 | ~tasks~ | Tasks in the graph |
 
-~start~, ~method~, ~blocked~ and ~expired~ are left out when empty. Each
-entry of ~start~ has these fields:
+~start~, ~method~, ~blocked~, ~required~ and ~expired~ are left out when
+empty.
+
+~least~ and ~most~ of ~required~ have ~cores~, ~mem_mb~ and ~seconds~. A
+node of the size of ~least~ starts the task that ~least~ names under
+~id~: the ready one this node comes closest to holding. A node of the
+size of ~most~ builds every task left that waits for no failed one. Each
+task counts at the core count at which this node has to grow the least,
+so a node short of memory is asked for narrow builds and a node short of
+time for wide ones.
+
+Each entry of ~start~ has these fields:
 
 | Field | Value |
 |-
@@ -1540,13 +1555,13 @@ task's priority, the heaviest chain of work behind it. The speed-up
 follows Amdahl's law, so each further core adds less. Many ready tasks
 get narrow builds, few get wide ones, and a task on the longest chain
 is widened before a leaf without keeping the leaf from starting. One
-call offers the 64 ready tasks with the highest priority; the rest wait
-for the next call.
+call offers at most 64 tasks: of those that are ready and fit, the ones
+with the highest priority. The rest wait for the next call.
 
 An ~exclusive~ task starts when no other task runs, and takes the node:
-all its cores, or ~max_cores~ when the profile sets one. When it does
-not fit the node's memory, time or inodes, the answer is ~stuck~ with
-that task in ~blocked~.
+all its cores, or ~max_cores~ when the profile sets one, or as many as
+the node's memory allows. A node that does not hold it takes the other
+ready tasks.
 
 ~--profiles~ names a JSON object. Every field has a default, and an
 unknown field is an error.
@@ -1605,6 +1620,7 @@ A ~--done~ or ~--failed~ id that is not in the plan is status 1.
 ~--retry~ is the same flag as on ~stack next~.
 A retry of a task that is done, held, open, or unknown is status 1, and the state file is left unchanged.
 A state file whose ~graph_sha256~ is not that of ~schedule.json~ is status 1, as for ~stack next~.
+A task whose ~inodes~ exceed the whole budget is status 1, as for ~stack next~.
 A ~--worker~ name outside the form above, ~--cores 0~, a ~--now~ that is not an RFC 3339 time when ~--lease~ is set, and a ~--lease~ too large to add to the time are status 2.
 
 ~eb_stack_fill~ is the same command over MCP.

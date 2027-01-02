@@ -21,7 +21,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::schedule::{Frontier, Held, Method, RunState, ScheduleError, Seen, Task, TaskGraph};
+use crate::schedule::{
+    Candidate, Frontier, Held, Method, RunState, ScheduleError, Seen, Task, TaskGraph,
+};
 
 /// How one piece of software builds on more or fewer cores.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -186,6 +188,69 @@ impl Profiles {
             .mem_base_mb
             .saturating_add(profile.mem_per_core_mb.saturating_mul(u64::from(cores)))
     }
+
+    /// The most cores `task` can build on with `cores` cores and `mem_mb`
+    /// memory. `None` when that is fewer than it builds on at all.
+    fn widest(&self, task: &Task, cores: u32, mem_mb: Option<u64>) -> Option<u32> {
+        let profile = self.of(task);
+        let mut most = if profile.max_cores == 0 {
+            cores
+        } else {
+            cores.min(profile.max_cores)
+        };
+        if let Some(total) = mem_mb {
+            let for_cores = total.checked_sub(profile.mem_base_mb)?;
+            if let Some(held) = for_cores.checked_div(profile.mem_per_core_mb) {
+                most = most.min(u32::try_from(held).unwrap_or(u32::MAX));
+            }
+        }
+        (most >= profile.min_cores).then_some(most)
+    }
+
+    /// What `task` takes at the core count at which `node` has to grow the
+    /// least to hold it.
+    fn closest(&self, task: &Task, node: &Node) -> Option<Room> {
+        let profile = self.of(task);
+        let cores = node.cores.max(profile.min_cores);
+        ladder(profile.min_cores, profile.max_cores, cores)
+            .into_iter()
+            .map(|cores| Room {
+                cores,
+                mem_mb: self.mem_mb(task, cores),
+                seconds: self.seconds(task, cores),
+            })
+            .min_by(|a, b| node.growth(a).total_cmp(&node.growth(b)))
+    }
+
+    /// The allocation with which a run goes on that stopped because `node`
+    /// holds none of the `ready` tasks. They come in order of priority, and
+    /// `left` has them and the tasks that wait for them.
+    fn required<'t>(
+        &self,
+        node: &Node,
+        ready: impl Iterator<Item = &'t Task>,
+        left: impl Iterator<Item = &'t Task> + Clone,
+    ) -> Option<Required> {
+        let (task, room) = ready
+            .filter_map(|task| Some((task, self.closest(task, node)?)))
+            .min_by(|(_, a), (_, b)| node.growth(a).total_cmp(&node.growth(b)))?;
+        // The node gets the cores of the build that needs the most of them,
+        // and offers the others that many too.
+        let cores = left
+            .clone()
+            .map(|task| self.of(task).min_cores)
+            .fold(node.cores, u32::max);
+        let wide = Node { cores, ..*node };
+        Some(Required {
+            least: TaskRoom {
+                id: task.id.clone(),
+                room,
+            },
+            most: left
+                .filter_map(|task| self.closest(task, &wide))
+                .fold(Room::default(), Room::or),
+        })
+    }
 }
 
 /// What a node states when it asks for work.
@@ -201,6 +266,70 @@ pub struct Node {
     /// Inodes the tasks held by all nodes may use together. `None` is no
     /// limit.
     pub inode_budget: Option<u64>,
+}
+
+impl Node {
+    /// How many times as large the node has to be for `room`: the largest
+    /// factor over its cores, its memory and its time.
+    fn growth(&self, room: &Room) -> f64 {
+        let factor = |need: u64, have: u64| need as f64 / have.max(1) as f64;
+        let cores = factor(u64::from(room.cores), u64::from(self.cores));
+        let memory = self.mem_mb.map_or(0.0, |have| factor(room.mem_mb, have));
+        let time = self
+            .seconds_left
+            .map_or(0.0, |have| factor(room.seconds, have));
+        cores.max(memory).max(time)
+    }
+}
+
+/// The size of a build, or of the node that holds it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Room {
+    /// Cores.
+    pub cores: u32,
+    /// Peak memory in MiB.
+    pub mem_mb: u64,
+    /// Expected seconds.
+    pub seconds: u64,
+}
+
+impl Room {
+    /// Room for the one build or the other.
+    fn or(self, other: Self) -> Self {
+        Self {
+            cores: self.cores.max(other.cores),
+            mem_mb: self.mem_mb.max(other.mem_mb),
+            seconds: self.seconds.max(other.seconds),
+        }
+    }
+}
+
+impl std::fmt::Display for Room {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}:{}", self.cores, self.mem_mb, self.seconds)
+    }
+}
+
+/// One task and the room it takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TaskRoom {
+    /// The task id.
+    pub id: String,
+    /// The room.
+    #[serde(flatten)]
+    pub room: Room,
+}
+
+/// The allocation with which a run goes on after a node was too small for
+/// every ready task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Required {
+    /// The ready task the node comes closest to holding. A node of this size
+    /// starts it.
+    pub least: TaskRoom,
+    /// The largest cores, memory and time over the tasks left that wait for
+    /// no failed one. A node of this size builds all of them.
+    pub most: Room,
 }
 
 /// One task to start on the asking node.
@@ -237,11 +366,15 @@ pub enum Fill {
     Stuck {
         /// Ids of the tasks that cannot start, in graph order.
         blocked: Vec<String>,
+        /// The allocation that would do. `None` when every task left waits
+        /// for a failed one.
+        required: Option<Required>,
     },
 }
 
-/// The most ready tasks one request offers to the solver, highest priority
-/// first. The rest wait for the next request.
+/// The most ready tasks one request offers to the solver: of those that fit
+/// the node, the ones with the highest priority. The rest wait for the next
+/// request.
 pub const MAX_OFFERED: usize = 64;
 
 /// One task at one core count.
@@ -388,8 +521,12 @@ impl RunState {
         now: &str,
         lease_until: Option<&str>,
     ) -> Result<Fill, ScheduleError> {
+        graph.fits_budget(node.inode_budget)?;
         let Frontier {
-            left, ready, index, ..
+            left,
+            ready,
+            index,
+            blocked: behind_failed,
         } = self.frontier(graph)?;
         if left.is_empty() && self.running.is_empty() {
             return Ok(if self.failed.is_empty() {
@@ -397,6 +534,7 @@ impl RunState {
             } else {
                 Fill::Stuck {
                     blocked: Vec::new(),
+                    required: None,
                 }
             });
         }
@@ -437,51 +575,34 @@ impl RunState {
         let mut sorted = ready.clone();
         sorted.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.task.cmp(&b.task)));
 
-        // A task that runs alone takes the node when nothing runs anywhere.
-        if let Some(first) = sorted.first() {
-            let task = &graph.tasks[first.task];
-            if task.exclusive {
-                let profile = profiles.of(task);
-                let cores = if profile.max_cores == 0 {
-                    node.cores
-                } else {
-                    node.cores.min(profile.max_cores)
-                };
-                let mem_mb = profiles.mem_mb(task, cores);
-                let seconds = profiles.seconds(task, cores);
-                let fits = cores >= profile.min_cores
-                    && node.mem_mb.is_none_or(|total| mem_mb <= total)
-                    && node.seconds_left.is_none_or(|left| seconds <= left)
-                    && inodes_free.is_none_or(|free| task.inodes <= free);
-                if !fits {
-                    return Ok(Fill::Stuck {
-                        blocked: vec![task.id.clone()],
-                    });
-                }
-                let placement = Placement {
-                    task: first.task,
-                    id: task.id.clone(),
-                    cores,
-                    mem_mb,
-                    seconds,
-                };
-                self.hold(&placement, worker, now, lease_until);
-                self.see(worker, 0, lease_until);
-                return Ok(Fill::Start {
-                    placements: vec![placement],
-                    method: Method::Priority,
-                });
-            }
+        // A task that runs alone is ready when nothing runs anywhere, and then
+        // takes the node.
+        let alone = |candidate: &Candidate| -> Option<Placement> {
+            let task = &graph.tasks[candidate.task];
+            let cores = profiles.widest(task, node.cores, node.mem_mb)?;
+            let seconds = profiles.seconds(task, cores);
+            let fits = task.exclusive
+                && node.seconds_left.is_none_or(|left| seconds <= left)
+                && inodes_free.is_none_or(|free| task.inodes <= free);
+            fits.then(|| Placement {
+                task: candidate.task,
+                id: task.id.clone(),
+                cores,
+                mem_mb: profiles.mem_mb(task, cores),
+                seconds,
+            })
+        };
+        if let Some(placement) = sorted.first().and_then(alone) {
+            return Ok(self.start_alone(placement, worker, now, lease_until));
         }
 
         let top_priority = sorted.first().map_or(1, |c| c.priority).max(1) as f64;
         let mut offers: Vec<Offer> = Vec::new();
         let mut slots = 0usize;
-        for candidate in sorted
-            .iter()
-            .filter(|c| !graph.tasks[c.task].exclusive)
-            .take(MAX_OFFERED)
-        {
+        for candidate in sorted.iter().filter(|c| !graph.tasks[c.task].exclusive) {
+            if slots == MAX_OFFERED {
+                break;
+            }
             let task = &graph.tasks[candidate.task];
             let profile = profiles.of(task);
             let before = offers.len();
@@ -513,6 +634,9 @@ impl RunState {
             }
         }
         if offers.is_empty() {
+            if let Some(placement) = sorted.iter().find_map(alone) {
+                return Ok(self.start_alone(placement, worker, now, lease_until));
+            }
             if !ready.is_empty() {
                 // Nothing that is ready fits this node, so the others do
                 // not wait for it.
@@ -521,8 +645,14 @@ impl RunState {
             return Ok(if !self.running.is_empty() {
                 Fill::Wait
             } else {
+                let open = left.iter().filter(|&&i| !behind_failed[i]);
                 Fill::Stuck {
                     blocked: left.iter().map(|&i| graph.tasks[i].id.clone()).collect(),
+                    required: profiles.required(
+                        &node,
+                        sorted.iter().map(|c| &graph.tasks[c.task]),
+                        open.map(|&i| &graph.tasks[i]),
+                    ),
                 }
             });
         }
@@ -563,6 +693,22 @@ impl RunState {
             placements,
             method: Method::Milp,
         })
+    }
+
+    /// Hand `worker` one task that has the node to itself.
+    fn start_alone(
+        &mut self,
+        placement: Placement,
+        worker: &str,
+        now: &str,
+        lease_until: Option<&str>,
+    ) -> Fill {
+        self.hold(&placement, worker, now, lease_until);
+        self.see(worker, 0, lease_until);
+        Fill::Start {
+            placements: vec![placement],
+            method: Method::Priority,
+        }
     }
 
     fn hold(&mut self, placement: &Placement, worker: &str, now: &str, lease_until: Option<&str>) {
@@ -825,6 +971,251 @@ mod tests {
         assert!(placements.len() <= 2);
     }
 
+    /// Profiles in which the software `name` needs 60000 MiB at any width.
+    fn large(name: &str) -> Profiles {
+        let profile = Profile {
+            mem_base_mb: 60_000,
+            ..Profile::default()
+        };
+        Profiles {
+            software: BTreeMap::from([(name.to_string(), profile)]),
+            ..Profiles::default()
+        }
+    }
+
+    #[test]
+    fn a_task_that_runs_alone_takes_the_cores_the_memory_allows() {
+        let mut graph = TaskGraph {
+            tasks: vec![task("a", 10, &[])],
+        };
+        graph.tasks[0].exclusive = true;
+        let mut small = node(8);
+        // 2048 MiB and 1024 MiB a core: 8192 MiB hold six cores.
+        small.mem_mb = Some(8192);
+        let fill = state()
+            .fill(&graph, &Profiles::default(), small, "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&fill), [("a".to_string(), 6)]);
+        small.mem_mb = Some(3071);
+        let fill = state()
+            .fill(&graph, &Profiles::default(), small, "n1", "t", None)
+            .unwrap();
+        assert!(matches!(fill, Fill::Stuck { .. }), "{fill:?}");
+    }
+
+    #[test]
+    fn a_node_too_small_for_the_first_task_takes_the_next_that_fits() {
+        let mut small = node(4);
+        small.mem_mb = Some(8192);
+        // The task that runs alone is first in line, then last.
+        for exclusive in [0, 1] {
+            let mut graph = TaskGraph {
+                tasks: vec![task("large", 100, &[]), task("small", 10, &[])],
+            };
+            graph.tasks[exclusive].exclusive = true;
+            let fill = state()
+                .fill(&graph, &large("large"), small, "n1", "t", None)
+                .unwrap();
+            assert_eq!(started(&fill), [("small".to_string(), 4)]);
+        }
+    }
+
+    /// The allocation a stuck answer names: the least task, its room, and the
+    /// most.
+    fn required(fill: &Fill) -> Option<(&str, Room, Room)> {
+        let Fill::Stuck { required, .. } = fill else {
+            panic!("expected stuck, got {fill:?}");
+        };
+        let Required { least, most } = required.as_ref()?;
+        Some((least.id.as_str(), least.room, *most))
+    }
+
+    fn room(cores: u32, mem_mb: u64, seconds: u64) -> Room {
+        Room {
+            cores,
+            mem_mb,
+            seconds,
+        }
+    }
+
+    #[test]
+    fn a_node_too_small_for_every_ready_task_names_the_allocation_that_would_do() {
+        let graph = TaskGraph {
+            tasks: vec![
+                task("a", 10, &[]),
+                task("wide", 10, &[]),
+                task("large", 10, &["a"]),
+            ],
+        };
+        let mut profiles = large("large");
+        let four_cores = Profile {
+            min_cores: 4,
+            ..Profile::default()
+        };
+        profiles.software.insert("wide".to_string(), four_cores);
+        let mut small = node(2);
+        small.mem_mb = Some(1024);
+        let fill = state()
+            .fill(&graph, &profiles, small, "n1", "t", None)
+            .unwrap();
+        // large waits for a, so it counts for the rest of the plan only.
+        assert_eq!(
+            required(&fill),
+            Some(("a", room(1, 3072, 10), room(4, 61_024, 10)))
+        );
+    }
+
+    #[test]
+    fn a_node_short_of_time_is_asked_for_a_wide_build() {
+        let graph = TaskGraph {
+            tasks: vec![task("longer", 2000, &[]), task("long", 1000, &[])],
+        };
+        let mut closing = node(4);
+        closing.seconds_left = Some(100);
+        let fill = state()
+            .fill(&graph, &Profiles::default(), closing, "n1", "t", None)
+            .unwrap();
+        assert_eq!(
+            required(&fill),
+            Some(("long", room(4, 6144, 400), room(4, 6144, 800)))
+        );
+    }
+
+    #[test]
+    fn a_task_behind_a_failed_one_asks_for_nothing() {
+        let mut graph = TaskGraph {
+            tasks: vec![task("a", 10, &[]), task("large", 10, &["a"])],
+        };
+        let mut run = state();
+        let ended = crate::schedule::Ended {
+            worker: "n1".to_string(),
+            seconds: None,
+        };
+        run.failed.insert("a".to_string(), ended);
+        let mut small = node(4);
+        small.mem_mb = Some(1024);
+        let fill = run
+            .fill(&graph, &large("large"), small, "n1", "t", None)
+            .unwrap();
+        assert_eq!(required(&fill), None);
+        graph.tasks.push(task("b", 10, &[]));
+        let fill = run
+            .fill(&graph, &large("large"), small, "n1", "t", None)
+            .unwrap();
+        let b = room(1, 3072, 10);
+        assert_eq!(required(&fill), Some(("b", b, b)));
+    }
+
+    /// Numbers that are the same on every run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, sides: u32) -> u32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 33) % u64::from(sides)) as u32
+        }
+
+        /// Five tasks with a profile each.
+        fn plan(&mut self) -> (TaskGraph, Profiles) {
+            let names = ["a", "b", "c", "d", "e"];
+            let mut tasks = Vec::new();
+            let mut profiles = Profiles::default();
+            for (i, name) in names.iter().enumerate() {
+                let needs: Vec<&str> = names[..i]
+                    .iter()
+                    .copied()
+                    .filter(|_| self.below(4) == 0)
+                    .collect();
+                let mut next = task(name, u64::from(1 + self.below(1000)), &needs);
+                next.exclusive = self.below(6) == 0;
+                tasks.push(next);
+                let min_cores = 1 + self.below(6);
+                let profile = Profile {
+                    min_cores,
+                    max_cores: [0, min_cores, min_cores + 5][self.below(3) as usize],
+                    mem_base_mb: u64::from(500 * self.below(20)),
+                    mem_per_core_mb: u64::from(500 * self.below(4)),
+                    ..Profile::default()
+                };
+                profiles.software.insert((*name).to_string(), profile);
+            }
+            (TaskGraph { tasks }, profiles)
+        }
+
+        fn node(&mut self) -> Node {
+            let mut node = node(1 + self.below(8));
+            if self.below(4) > 0 {
+                node.mem_mb = Some(u64::from(500 * self.below(12)));
+            }
+            if self.below(2) > 0 {
+                node.seconds_left = Some(u64::from(self.below(500)));
+            }
+            node
+        }
+    }
+
+    #[test]
+    fn a_run_goes_on_in_the_allocation_a_stuck_answer_names() {
+        let mut dice = Dice(1);
+        let mut stuck = 0;
+        while stuck < 60 {
+            let (graph, profiles) = dice.plan();
+            let small = dice.node();
+            let fill = state()
+                .fill(&graph, &profiles, small, "n1", "t", None)
+                .unwrap();
+            if matches!(fill, Fill::Start { .. }) {
+                continue;
+            }
+            stuck += 1;
+            let (_, least, most) = required(&fill).unwrap();
+            for (size, whole_plan) in [(least, false), (most, true)] {
+                let exact = Node {
+                    cores: size.cores,
+                    mem_mb: Some(size.mem_mb),
+                    seconds_left: Some(size.seconds),
+                    inode_budget: None,
+                };
+                let grown = Node {
+                    cores: small.cores.max(size.cores),
+                    mem_mb: small.mem_mb.map(|have| have.max(size.mem_mb)),
+                    seconds_left: small.seconds_left.map(|have| have.max(size.seconds)),
+                    inode_budget: None,
+                };
+                for node in [exact, grown] {
+                    let run = simulate_fill(&graph, &profiles, 1, node).unwrap();
+                    let wanted = if whole_plan { graph.tasks.len() } else { 1 };
+                    assert!(
+                        run.built >= wanted,
+                        "{} of {wanted} built on {node:?} for {small:?}: {graph:?} {profiles:?}",
+                        run.built
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_task_over_the_whole_inode_budget_is_an_error() {
+        let graph = TaskGraph {
+            tasks: vec![task("a", 10, &[])],
+        };
+        let mut full = node(4);
+        full.inode_budget = Some(9);
+        let refused = state()
+            .fill(&graph, &Profiles::default(), full, "n1", "t", None)
+            .unwrap_err();
+        let over = ScheduleError::NeverFits {
+            task: "a".to_string(),
+            inodes: 10,
+            budget: 9,
+        };
+        assert_eq!(refused, over);
+    }
+
     #[test]
     fn a_task_longer_than_the_time_left_is_not_started() {
         let graph = TaskGraph {
@@ -835,6 +1226,28 @@ mod tests {
         closing.seconds_left = Some(100);
         let fill = run
             .fill(&graph, &Profiles::default(), closing, "n1", "t", None)
+            .unwrap();
+        assert_eq!(started(&fill), [("short".to_string(), 4)]);
+    }
+
+    #[test]
+    fn a_short_task_behind_many_long_ones_starts_near_the_end() {
+        let mut tasks: Vec<Task> = (0..=MAX_OFFERED)
+            .map(|i| task(&format!("long{i}"), 1000, &[]))
+            .collect();
+        tasks.push(task("short", 10, &[]));
+        let mut run = state();
+        let mut closing = node(4);
+        closing.seconds_left = Some(100);
+        let fill = run
+            .fill(
+                &TaskGraph { tasks },
+                &Profiles::default(),
+                closing,
+                "n1",
+                "t",
+                None,
+            )
             .unwrap();
         assert_eq!(started(&fill), [("short".to_string(), 4)]);
     }

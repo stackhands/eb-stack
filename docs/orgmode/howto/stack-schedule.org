@@ -125,8 +125,8 @@ give every worker the same ~--workers~ count: at most that many tasks
 are held at once. The name is letters, digits, ~.~, ~_~ and ~-~. The
 state is ~shards/schedule-state.json~, changed under
 ~shards/schedule-state.lock~, so workers on several nodes share the plan
-directory. On a shared file system pass the ~--lock-kind~ that file
-system carries between nodes, the same for every worker.
+directory. ~--lock-kind auto~, the default, takes the lock that every node
+sees on that file system.
 
 A worker that asks while it holds a task is told the same task. A loop
 that restarts after an interrupted job therefore builds the task it
@@ -288,6 +288,17 @@ behind it is widened first.
 | 75 | Nothing more fits now | keeps its builds running and asks again |
 | 76 | Every task built | exits 0 |
 | 77 | No task runs on any node and no task left can start here | exits 1 |
+
+Status 77 with ~failed=0~ means that the allocation is too small, or has
+too little time left, for every ready task. The line on stderr then ends
+with the allocation that would do:
+
+#+begin_example
+status=stuck start=0 done=38 failed=0 running=0 tasks=41 blocked=L7,L9,L12 required=1:12288:5400,4:61440:9000
+#+end_example
+
+Before the comma stand the cores, the memory in MiB and the seconds that
+start the next task, and after it those that build the rest of the plan.
 
 The agent below polls every 30 seconds. Each pass collects the builds
 that ended, reports them with ~--done ID=SECONDS~ or ~--failed ID~, and

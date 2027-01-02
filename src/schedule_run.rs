@@ -20,7 +20,7 @@ use crate::schedule::{
     is_worker_name, simulate, static_makespan, Limits, Next, Progress, RunState, Task, TaskGraph,
     LOCK_FILE, SCHEDULE_FILE, STATE_FILE,
 };
-use crate::schedule_node::{Fill, Node, Profiles};
+use crate::schedule_node::{Fill, Node, Profiles, Required};
 
 /// The largest `schedule.json` or state file read: a plan of this size is
 /// far past any build list, and a larger file is not a plan.
@@ -560,6 +560,10 @@ pub struct FillRun {
     /// Tasks that cannot start, on `stuck`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocked: Vec<String>,
+    /// The allocation that would do, on `stuck`, when the node is too small
+    /// for every ready task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required: Option<Required>,
     /// Tasks whose lease ended and that are handed out again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub expired: Vec<String>,
@@ -612,6 +616,9 @@ impl FillRun {
         }
         if !self.blocked.is_empty() {
             text.push_str(&format!(" blocked={}", self.blocked.join(",")));
+        }
+        if let Some(Required { least, most }) = &self.required {
+            text.push_str(&format!(" required={},{most}", least.room));
         }
         text
     }
@@ -772,6 +779,7 @@ pub fn run_stack_fill(args: &FillRequest) -> Result<FillRun> {
         start: Vec::new(),
         method: None,
         blocked: Vec::new(),
+        required: None,
         expired,
         done: state.done.len(),
         failed: state.failed.len(),
@@ -800,9 +808,10 @@ pub fn run_stack_fill(args: &FillRequest) -> Result<FillRun> {
         }
         Some(Fill::Wait) => run.status = "wait",
         Some(Fill::Complete) => run.status = "complete",
-        Some(Fill::Stuck { blocked }) => {
+        Some(Fill::Stuck { blocked, required }) => {
             run.status = "stuck";
             run.blocked = blocked;
+            run.required = required;
         }
     }
     Ok(run)
@@ -1530,6 +1539,47 @@ mod tests {
             "{refused:#}"
         );
         assert_eq!(state_bytes(&dir), kept);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stuck_fill_names_the_allocation_that_would_do() {
+        let tasks = [task("L1", 10, &[]), task("L2", 1000, &["L1"])];
+        let dir = plan_dir("fill-required", &tasks, None);
+        let run = run_stack_fill(&FillRequest {
+            plan_dir: dir.clone(),
+            worker: "n1".to_string(),
+            cores: 2,
+            mem_mb: Some(1024),
+            seconds_left: Some(600),
+            profiles: None,
+            ended: Vec::new(),
+            retry: Vec::new(),
+            stop: false,
+            lease_s: None,
+            lock_kind: LockKind::Flock,
+            lock_wait_s: 5,
+            now: Some("2026-01-01T00:00:00Z".to_string()),
+        })
+        .unwrap();
+        // L2 takes 1000 s on one core, and the shortage is memory.
+        assert_eq!(
+            serde_json::to_value(&run).unwrap()["required"],
+            serde_json::json!({
+                "least": {"id": "L1", "cores": 1, "mem_mb": 3072, "seconds": 10},
+                "most": {"cores": 1, "mem_mb": 3072, "seconds": 1000},
+            })
+        );
+        assert_eq!(
+            run.summary(),
+            "status=stuck start=0 done=0 failed=0 running=0 tasks=2 blocked=L1,L2 required=1:3072:10,1:3072:1000"
+        );
+        let start = retry_fill(&dir, "n2", Vec::new(), &[]).unwrap();
+        assert_eq!(start.status, "start");
+        assert!(serde_json::to_value(&start)
+            .unwrap()
+            .get("required")
+            .is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

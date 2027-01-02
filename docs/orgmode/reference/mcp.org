@@ -218,7 +218,9 @@ is written and lies inside the workspace root.
 ~done~ entry is a task id, or the id, ~=~ and the seconds the build
 took. ~start~ lists the tasks to start with ~id~, ~cores~, ~mem_mb~,
 ~seconds~ and ~text~, and ~lines~ carries the task lines the command
-prints. ~plan_dir~ is written, and ~profiles~ is read.
+prints. On ~stuck~, ~blocked~ lists the tasks left, and ~required~ is the
+allocation that would do when the node is too small for every ready task.
+~plan_dir~ is written, and ~profiles~ is read.
 
 ~eb_stack_progress~ reports each task the way ~stack progress~ does.
 ~lines~ carries the task lines the command prints.
