@@ -98,7 +98,6 @@ jobs:
           test -f docs/build/reference/mcp.html.md
           test -f docs/build/404.html
           test -f docs/build/_headers
-          test -f docs/build/_routes.json
           test -f docs/build/.well-known/security.txt
           test -f docs/build/.well-known/agent-skills/index.json
           test -f docs/build/.well-known/agent-skills/eb-stack/SKILL.md
@@ -124,28 +123,3 @@ jobs:
           name: sphinx-docs
           path: docs/build
           include-hidden-files: true
-
-  deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.repository == 'stackhands/eb-stack'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          sparse-checkout: functions
-          persist-credentials: false
-
-      - name: Download docs artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: sphinx-docs
-          path: docs/build
-
-      - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy docs/build --project-name=eb-stack-docs --branch=main
