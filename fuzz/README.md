@@ -3,11 +3,11 @@
 `src/fuzz_harness.rs` holds one target for each parser, decoder and encoder family.
 Every target cuts its input to 64 KiB.
 Every file a target opens is inside a scratch tree.
-The scratch gate refuses a NUL byte, an absolute path, a climb that leaves the scratch root, and a symbolic link that leaves it.
+The scratch guard refuses a NUL byte, an absolute path, a climb that leaves the scratch root, and a symbolic link that leaves it.
 
 ## Replay in the test suite
 
-`cargo test --locked --test fuzz_harness` replays the committed corpus in `tests/fuzz_corpus/`, the empty input, and a fixed sequence of mutations.
+`cargo test --locked --test it_stack_a -- fuzz_harness::` replays the committed corpus in `tests/fuzz_corpus/`, the empty input, and a fixed sequence of mutations.
 `EB_STACK_FUZZ_LIMIT` sets the number of mutations per target.
 An unset value, or a value outside 1 to 1000000, uses 256.
 
@@ -20,6 +20,9 @@ The manifest, Spack, PyPI, CRAN and Cargo targets lower a parsed recipe and chec
 A digit-free `*` is any version, the same cut `canonical_version_constraint` uses, so that pin stays unconstrained.
 The PyPI target checks that a pin written after an extras list is kept when the requirement has no marker.
 The emission target parses the easyconfig it writes.
+The progress target builds a task graph and a run state and checks the `stack progress` report.
+It checks one status per task, counts that sum to the total, blocked tasks behind failures, and readiness that matches `stack next`.
+The seeds of the progress target are byte literals in `src/fuzz_harness.rs`.
 
 ## cargo-fuzz
 

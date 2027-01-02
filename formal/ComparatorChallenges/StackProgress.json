@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.StackProgress",
+  "solution_module": "StackProgress",
+  "theorem_names": [
+    "each_task_has_one_status",
+    "counts_sum_to_the_total",
+    "blocked_is_the_closure_of_failed",
+    "ready_matches_next",
+    "overlapping_maps_take_one_status",
+    "another_plan_is_refused"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

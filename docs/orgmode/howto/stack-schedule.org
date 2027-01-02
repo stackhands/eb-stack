@@ -53,7 +53,7 @@ under the inode budget. ~bound~ is the time no schedule on four workers
 beats. With ~--weights~ in seconds all three are seconds; with the
 default weight they count modules. ~inodes_peak~ and ~inode_budget~ show
 the largest sum of inodes of tasks running at once and the budget above
-it. Run it with the worker counts you can get and read ~static~ against
+it. Run it across available worker counts and compare ~static~ against
 ~pulled~ for each.
 
 ~--json~ adds ~slots~: every task with its worker, start and end, which
@@ -125,8 +125,8 @@ give every worker the same ~--workers~ count: at most that many tasks
 are held at once. The name is letters, digits, ~.~, ~_~ and ~-~. The
 state is ~shards/schedule-state.json~, changed under
 ~shards/schedule-state.lock~, so workers on several nodes share the plan
-directory. On a shared file system pass the ~--lock-kind~ that file
-system carries between nodes, the same for every worker.
+directory. ~--lock-kind auto~, the default, takes the lock that every node
+sees on that file system.
 
 A worker that asks while it holds a task is told the same task. A loop
 that restarts after an interrupted job therefore builds the task it
@@ -181,6 +181,18 @@ A changed ~schedule.json~ is another plan: ~stack next~ refuses the state file o
 #+begin_src bash
 eb-stack stack next --plan-dir shards --worker node1 --workers 4 --retry M:zlib/1.3.1
 #+end_src
+
+* See where a run stands
+
+~stack progress~ lists every task of the plan with its status, its worker, its retries and the seconds its worker recorded.
+
+#+begin_src bash
+eb-stack stack progress --plan-dir shards
+#+end_src
+
+A task is ~done~, ~running~, ~failed~, ~ready~, ~waiting~ or ~blocked~.
+~blocked~ names an open task that needs a failed task, directly or through other tasks.
+The command reads the state and writes nothing, so it can run while workers pull.
 
 * Fill a node
 
@@ -277,6 +289,17 @@ behind it is widened first.
 | 76 | Every task built | exits 0 |
 | 77 | No task runs on any node and no task left can start here | exits 1 |
 
+Status 77 with ~failed=0~ means that the allocation is too small, or has
+too little time left, for every ready task. The line on stderr then ends
+with the allocation that would do:
+
+#+begin_example
+status=stuck start=0 done=38 failed=0 running=0 tasks=41 blocked=L7,L9,L12 required=1:12288:5400,4:61440:9000
+#+end_example
+
+Before the comma stand the cores, the memory in MiB and the seconds that
+start the next task, and after it those that build the rest of the plan.
+
 The agent below polls every 30 seconds. Each pass collects the builds
 that ended, reports them with ~--done ID=SECONDS~ or ~--failed ID~, and
 starts the tasks the call returns. The ~eb~ line is a stand-in: put the
@@ -354,8 +377,7 @@ the module is installed. Its ~--failed~ for such a task is dropped and
 the task stays ready. When another node holds the task by then, the
 report is status 1 and the agent stops.
 
-~eb_stack_schedule~, ~eb_stack_next~ and ~eb_stack_fill~ are the same
-commands over MCP.
+~eb_stack_schedule~, ~eb_stack_next~, ~eb_stack_fill~ and ~eb_stack_progress~ are the same commands over MCP.
 
 * Formal checks
 
@@ -365,6 +387,7 @@ Every other target selects and links HiGHS.
 ~formal/Schedule.tla~ covers ~simulate~ in ~src/schedule.rs~.
 ~formal/ScheduleRetry.lean~ covers ~RunState.retry~ in ~src/schedule.rs~.
 ~formal/ScheduleRetry.tla~ covers ~RunState.retry~ in ~src/schedule.rs~ and the retry step of ~run_stack_next~ and ~run_stack_fill~ in ~src/schedule_run.rs~.
+~formal/StackProgress.lean~ and ~formal/StackProgress.tla~ cover ~RunState.progress~ in ~src/schedule.rs~ and ~run_stack_progress~ in ~src/schedule_run.rs~.
 ~FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal~ runs ~tests/formal_checks.rs~ and ~tests/comparator.rs~.
 ~elan~ reads ~formal/lean-toolchain~, which pins ~leanprover/lean4:v4.34.1~, and the first ~lean~ run needs the network to fetch that pin.
 ~java~ runs the Temporal Logic of Actions checker from ~tla2tools.jar~.

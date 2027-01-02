@@ -78,7 +78,7 @@ builds the recipes pin. A name stays twice when EasyBuild installs the
 two builds side by side. That is the same package key ~stack solve~ uses:
 another toolchain (Perl at GCCcore and at SYSTEM), a system bootstrap
 pair (binutils 2.40 and 2.42), or a build-only tool (CMake 3.31.11 and
-4.2.1, loaded only while the recipe that names it builds).
+4.2.1, loaded only while the requesting recipe compiles).
 
 A runtime dependency has to agree on one version per toolchain. When no
 version satisfies every such requirement, ~stack order~ exits 1 and names
@@ -142,7 +142,7 @@ was filtered, so it is not a leaf the walk stopped at.
 A foss solve only sees the foss hierarchy.
 The LLVM family is ~lfoss~, ~lompi~, ~lfbf~, and ~llvm-compilers~.
 OpenMPI under ~llvm-compilers-21.1.8~ is in that family.
-~data/eessi-generations.toml~ lists ~llvm-compilers-20.1.8~ for generation 2025b and ~llvm-compilers-21.1.8~ for generation 2026.1, because an LLVM release is not a generation name.
+~data/eessi-generations.toml~ lists ~llvm-compilers-20.1.8~ for generation 2025b and ~llvm-compilers-21.1.8~ for generation 2026.1: an LLVM release is not a generation name.
 
 An easystack entry such as ~GROMACS-2025.0-lfoss-2025b.eb~ is absent from a foss baseline.
 The foss solve then selects the foss build of the same name, and the stack diff marks that row added.

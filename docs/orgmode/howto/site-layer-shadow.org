@@ -12,7 +12,7 @@ name with no recorded version is ~unversioned~. A name the base does
 not have is the site layer and is not reported.
 
 Why you'd use it: a site module path searched before the EESSI path
-hides the base module of the same name. The site layer is supposed to
+shadows the base module of the same name. The site layer is supposed to
 be the software EESSI does not install. This check fails when a recipe
 would override one that it does.
 

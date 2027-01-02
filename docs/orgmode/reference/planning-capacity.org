@@ -152,11 +152,11 @@ redundant recipe-tree or source extraction. Any remaining mutable path in a
 shared scratch quota domain still requires that domain's admission.
 
 The adapter binds mount/device/backing facts and all mutable-root roles in
-an execution receipt. A guest needs a host backing proof and the existing
-kernel-bound execution identity; a guest filesystem name alone cannot prove
+an execution receipt. A guest needs verified host backing and the existing
+kernel-bound execution identity; a guest filesystem name alone cannot confirm
 NVMe backing. Disk requirements reject RAM-backed execution. Only validated
 observations select domain-scoped available-inode counters, reservations
-and live writers for the ordinary =stack admit= gate. The receipt/domain
+and live writers for the ordinary =stack admit= check. The receipt/domain
 identity is retained in execution records. This interface adds no bypass
 flag and performs no installation relocation.
 

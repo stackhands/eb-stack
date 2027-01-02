@@ -20,7 +20,7 @@
 <title>plan</title>
 <path fill="#f1db4b" stroke="#004d40" d="M160.75,-237C160.75,-237 12,-237 12,-237 6,-237 0,-231 0,-225 0,-225 0,-205 0,-205 0,-199 6,-193 12,-193 12,-193 160.75,-193 160.75,-193 166.75,-193 172.75,-199 172.75,-205 172.75,-205 172.75,-225 172.75,-225 172.75,-231 166.75,-237 160.75,-237"/>
 <text xml:space="preserve" text-anchor="middle" x="86.38" y="-221.6" font-family="Jost" font-size="12.00" fill="#004d40">package plan / package bump</text>
-<text xml:space="preserve" text-anchor="middle" x="86.38" y="-203.6" font-family="Jost" font-size="12.00" fill="#004d40">→ resolves</text>
+<text xml:space="preserve" text-anchor="middle" x="86.38" y="-203.6" font-family="Jost" font-size="12.00" fill="#004d40">-&gt; resolves</text>
 </g>
 <!-- inspect&#45;&gt;plan -->
 <g id="edge1" class="edge">
@@ -34,7 +34,7 @@
 <title>build</title>
 <path fill="#004d40" stroke="#004d40" d="M116.88,-140.5C116.88,-140.5 55.88,-140.5 55.88,-140.5 49.88,-140.5 43.88,-134.5 43.88,-128.5 43.88,-128.5 43.88,-108.5 43.88,-108.5 43.88,-102.5 49.88,-96.5 55.88,-96.5 55.88,-96.5 116.88,-96.5 116.88,-96.5 122.88,-96.5 128.88,-102.5 128.88,-108.5 128.88,-108.5 128.88,-128.5 128.88,-128.5 128.88,-134.5 122.88,-140.5 116.88,-140.5"/>
 <text xml:space="preserve" text-anchor="middle" x="86.38" y="-125.1" font-family="Jost" font-size="12.00" fill="white">campaign run</text>
-<text xml:space="preserve" text-anchor="middle" x="86.38" y="-107.1" font-family="Jost" font-size="12.00" fill="white">→ builds</text>
+<text xml:space="preserve" text-anchor="middle" x="86.38" y="-107.1" font-family="Jost" font-size="12.00" fill="white">-&gt; builds</text>
 </g>
 <!-- plan&#45;&gt;build -->
 <g id="edge2" class="edge">
@@ -48,7 +48,7 @@
 <title>verify</title>
 <path fill="#ff655d" stroke="#004d40" d="M157.38,-44C157.38,-44 15.38,-44 15.38,-44 9.38,-44 3.38,-38 3.38,-32 3.38,-32 3.38,-12 3.38,-12 3.38,-6 9.38,0 15.38,0 15.38,0 157.38,0 157.38,0 163.38,0 169.38,-6 169.38,-12 169.38,-12 169.38,-32 169.38,-32 169.38,-38 163.38,-44 157.38,-44"/>
 <text xml:space="preserve" text-anchor="middle" x="86.38" y="-28.6" font-family="Jost" font-size="12.00" fill="white">profile verification commands</text>
-<text xml:space="preserve" text-anchor="middle" x="86.38" y="-10.6" font-family="Jost" font-size="12.00" fill="white">→ binary&#45;verified</text>
+<text xml:space="preserve" text-anchor="middle" x="86.38" y="-10.6" font-family="Jost" font-size="12.00" fill="white">-&gt; binary&#45;verified</text>
 </g>
 <!-- build&#45;&gt;verify -->
 <g id="edge3" class="edge">

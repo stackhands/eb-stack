@@ -347,6 +347,7 @@ const PATH_ARGUMENTS: &[(&str, &[(&str, Access)])] = &[
     ("eb_stack_schedule", &[("plan_dir", R), ("profiles", R)]),
     ("eb_stack_next", &[("plan_dir", W)]),
     ("eb_stack_fill", &[("plan_dir", W), ("profiles", R)]),
+    ("eb_stack_progress", &[("plan_dir", R)]),
     (
         "eb_stack_admit",
         &[("quota_json", R), ("lock", W), ("reservations", W)],
@@ -1237,7 +1238,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_next",
-            "Hand one worker its next task from a plan's task graph, as `stack next` does. plan_dir holds schedule.json from `stack shard`; the state is schedule-state.json in that directory, changed under schedule-state.lock. worker is 1 to 64 of letters, digits, '.', '_' and '-', starting with a letter or digit; workers is how many may hold a task at once. A worker calls this in a loop: the first call takes a task, each later call reports the task it ended with done (and seconds, the time the build took) or failed, and takes the next. done and failed do not go together, and seconds needs done. retry is a list of failed tasks to return to the ready set; a retry of a task that is done, held, open, or unknown is refused. stop reports and takes no task. status is start, wait, complete, stuck or stopped, and each is a result, not a tool error: start carries task (id, text with the eb arguments, modules, weight, inodes, needs), method (priority or milp), resumed when the worker already held the task, and line, `<id><TAB><eb arguments>`; wait means nothing can start yet, so ask again; complete means every task built; stuck means the tasks left all wait on a failed task, named in blocked. exit_code is the status the command exits with: 0, 75 for wait, 76 for complete, 77 for stuck. done, failed, running and tasks count the run. The task is the ready one with the heaviest chain of work behind it; when the plan's inode budget cannot hold the heaviest ready tasks together, a mixed-integer program picks the set that fits. lock_kind is flock (default) or posix; lock_wait is the seconds to wait for the lock (60; 0 waits without limit). now is the RFC 3339 hand-out time, absent for the clock. text is the status line the command writes to standard error, or the answer as one JSON line with json.",
+            "Hand one worker its next task from a plan's task graph, as `stack next` does. plan_dir holds schedule.json from `stack shard`; the state is schedule-state.json in that directory, changed under schedule-state.lock. worker is 1 to 64 of letters, digits, '.', '_' and '-', starting with a letter or digit; workers is how many may hold a task at once. A worker calls this in a loop: the first call takes a task, each later call reports the task it ended with done (and seconds, the time the build took) or failed, and takes the next. done and failed do not go together, and seconds needs done. retry is a list of failed tasks to return to the ready set; a retry of a task that is done, held, open, or unknown is refused. stop reports and takes no task. status is start, wait, complete, stuck or stopped, and each is a result, not a tool error: start carries task (id, text with the eb arguments, modules, weight, inodes, needs), method (priority or milp), resumed when the worker already held the task, and line, `<id><TAB><eb arguments>`; wait means nothing can start yet, so ask again; complete means every task built; stuck means the tasks left all wait on a failed task, named in blocked. exit_code is the status the command exits with: 0, 75 for wait, 76 for complete, 77 for stuck. done, failed, running and tasks count the run. The task is the ready one with the heaviest chain of work behind it; when the plan's inode budget cannot hold the heaviest ready tasks together, a mixed-integer program picks the set that fits. lock_kind is auto (default), flock or posix: auto takes what every node sees, a flock and on GPFS a record lock as well; lock_wait is the seconds to wait for the lock (60; 0 waits without limit). now is the RFC 3339 hand-out time, absent for the clock. text is the status line the command writes to standard error, or the answer as one JSON line with json.",
             &[
                 ("plan_dir", "string"),
                 ("worker", "string"),
@@ -1257,7 +1258,7 @@ fn tool_catalog() -> Vec<Value> {
         ),
         tool_with_optional(
             "eb_stack_fill",
-            "Fill one node with tasks from a plan's task graph, each at a core count, as `stack fill` does. plan_dir holds schedule.json from `stack shard`; the state is the schedule-state.json that `eb_stack_next` uses, changed under schedule-state.lock. worker is the node's name: 1 to 64 of letters, digits, '.', '_' and '-', starting with a letter or digit. cores is the core count of the node's allocation and is at least 1; mem_mb is its memory in MiB and seconds_left the time it has left, each absent for no limit. A node agent calls this in a loop: each call reports the tasks that ended since the last one and takes the tasks that fit what is free. done is a list of tasks the node built, each `ID` or `ID=SECONDS` with the time the build took; failed is a list of tasks it failed to build. retry is a list of failed tasks to return to the ready set; a retry of a task that is done, held, open, or unknown is refused. stop reports, renews the lease and takes no task. lease is the seconds from now after which the node's tasks count as lost and are handed out again; each call renews it, and absent is never. profiles is a JSON file of scaling profiles: reference_cores (1), seconds_per_weight (1.0), default, and software, a map from software name to a profile; a profile has parallel_fraction (0.8), min_cores (1), max_cores (0, no cap), mem_base_mb (2048) and mem_per_core_mb (1024). Absent, every task uses the default profile. A ready task is offered at the powers of two from min_cores up to the free cores; the profile gives the build time and the peak memory at each count, and a mixed-integer program picks at most one count per task so that the free cores, the free memory and the plan's inode budget hold. The tasks the node already holds keep their cores and memory. A task expected to take longer than seconds_left is not started. status is start, wait, complete, stuck or stopped, and each is a result, not a tool error: start carries start, a list of tasks with id, cores, mem_mb, seconds (the expected build time), text with the eb arguments, and cpu when set, with method (priority or milp) and lines, one `<id><TAB><cores><TAB><mem_mb><TAB><eb arguments>` per task; wait means nothing more fits now, so ask again; complete means every task built; stuck means no task runs and no task left can start, named in blocked. expired names the tasks whose lease ended and that are handed out again. exit_code is the status the command exits with: 0, 75 for wait, 76 for complete, 77 for stuck. done, failed, running and tasks count the run. lock_kind is flock (default) or posix; lock_wait is the seconds to wait for the lock (60; 0 waits without limit). now is the RFC 3339 time of the call, absent for the clock. text is the status line the command writes to standard error, or the answer as one JSON line with json.",
+            "Fill one node with tasks from a plan's task graph, each at a core count, as `stack fill` does. plan_dir holds schedule.json from `stack shard`; the state is the schedule-state.json that `eb_stack_next` uses, changed under schedule-state.lock. worker is the node's name: 1 to 64 of letters, digits, '.', '_' and '-', starting with a letter or digit. cores is the core count of the node's allocation and is at least 1; mem_mb is its memory in MiB and seconds_left the time it has left, each absent for no limit. A node agent calls this in a loop: each call reports the tasks that ended since the last one and takes the tasks that fit what is free. done is a list of tasks the node built, each `ID` or `ID=SECONDS` with the time the build took; failed is a list of tasks it failed to build. retry is a list of failed tasks to return to the ready set; a retry of a task that is done, held, open, or unknown is refused. stop reports, renews the lease and takes no task. lease is the seconds from now after which the node's tasks count as lost and are handed out again; each call renews it, and absent is never. profiles is a JSON file of scaling profiles: reference_cores (1), seconds_per_weight (1.0), default, and software, a map from software name to a profile; a profile has parallel_fraction (0.8), min_cores (1), max_cores (0, no cap), mem_base_mb (2048) and mem_per_core_mb (1024). Absent, every task uses the default profile. A ready task is offered at the powers of two from min_cores up to the free cores; the profile gives the build time and the peak memory at each count, and a mixed-integer program picks at most one count per task so that the free cores, the free memory and the plan's inode budget hold. The tasks the node already holds keep their cores and memory. A task expected to take longer than seconds_left is not started. status is start, wait, complete, stuck or stopped, and each is a result, not a tool error: start carries start, a list of tasks with id, cores, mem_mb, seconds (the expected build time), text with the eb arguments, and cpu when set, with method (priority or milp) and lines, one `<id><TAB><cores><TAB><mem_mb><TAB><eb arguments>` per task; wait means nothing more fits now, so ask again; complete means every task built; stuck means no task runs and no task left can start, named in blocked; when the node is too small for every ready task, required gives the allocation that would do: a node of the size least (id, cores, mem_mb, seconds) starts that task, and one of the size most (cores, mem_mb, seconds) builds every task left that waits for no failed one. expired names the tasks whose lease ended and that are handed out again. exit_code is the status the command exits with: 0, 75 for wait, 76 for complete, 77 for stuck. done, failed, running and tasks count the run. lock_kind is auto (default), flock or posix: auto takes what every node sees, a flock and on GPFS a record lock as well; lock_wait is the seconds to wait for the lock (60; 0 waits without limit). now is the RFC 3339 time of the call, absent for the clock. text is the status line the command writes to standard error, or the answer as one JSON line with json.",
             &[
                 ("plan_dir", "string"),
                 ("worker", "string"),
@@ -1277,6 +1278,12 @@ fn tool_catalog() -> Vec<Value> {
                 ("now", "string"),
                 ("json", "boolean"),
             ],
+        ),
+        tool_with_optional(
+            "eb_stack_progress",
+            "Report where each task of a plan's task graph stands, as `stack progress` does. Reads schedule.json and schedule-state.json from plan_dir, the directory `stack shard` wrote. tasks lists every task in graph order with id, status, worker, retries and seconds. status is done, running, failed, ready, waiting or blocked. ready is the readiness `stack next` uses, and blocked marks a task that needs a failed task, directly or through others. counts holds the number of tasks of each status, and total is the number of tasks. lines are the tab-separated task lines the command prints. text is the count line the command writes to standard error, or the report as one JSON line with json. A state file of another schedule.json is a tool error. Takes no task and writes nothing.",
+            &[("plan_dir", "string")],
+            &[("json", "boolean")],
         ),
         tool_with_optional(
             "eb_stack_admit",
@@ -1995,6 +2002,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
         "eb_stack_schedule" => stack_schedule_tool(arguments),
         "eb_stack_next" => stack_next_tool(arguments),
         "eb_stack_fill" => stack_fill_tool(arguments),
+        "eb_stack_progress" => stack_progress_tool(arguments),
         "eb_stack_admit" => stack_admit_tool(arguments),
         "eb_stack_arch" => stack_arch_tool(arguments),
         "eb_stack_files" => stack_files_tool(arguments),
@@ -4666,6 +4674,20 @@ fn stack_schedule_tool(arguments: &Value) -> Result<Value, String> {
     Ok(result)
 }
 
+fn stack_progress_tool(arguments: &Value) -> Result<Value, String> {
+    let report = crate::schedule_run::run_stack_progress(&required_path(arguments, "plan_dir")?)
+        .map_err(workflow_error)?;
+    let text = if optional_bool(arguments, "json") {
+        serde_json::to_string(&report).map_err(|error| error.to_string())?
+    } else {
+        report.summary()
+    };
+    let mut result = serde_json::to_value(&report).map_err(|error| error.to_string())?;
+    result["lines"] = json!(report.lines());
+    result["text"] = Value::String(text);
+    Ok(result)
+}
+
 /// `stack next` exits 75, 76 or 77 for wait, complete and stuck. A tool call
 /// has no exit status, so those answers are results: `status` names the
 /// answer and `exit_code` carries the status the command exits with.
@@ -4689,7 +4711,7 @@ fn stack_next_tool(arguments: &Value) -> Result<Value, String> {
         retry: string_array(arguments, "retry")?,
         stop: optional_bool(arguments, "stop"),
         lock_kind: match optional_string(arguments, "lock_kind") {
-            None => crate::inode_budget::LockKind::default(),
+            None => crate::inode_budget::LockKind::Auto,
             Some(name) => crate::inode_budget::LockKind::parse(&name).map_err(|e| e.to_string())?,
         },
         lock_wait_s: optional_u64(arguments, "lock_wait")?.unwrap_or(60),
@@ -4751,7 +4773,7 @@ fn stack_fill_tool(arguments: &Value) -> Result<Value, String> {
         stop: optional_bool(arguments, "stop"),
         lease_s: optional_u64(arguments, "lease")?,
         lock_kind: match optional_string(arguments, "lock_kind") {
-            None => crate::inode_budget::LockKind::default(),
+            None => crate::inode_budget::LockKind::Auto,
             Some(name) => crate::inode_budget::LockKind::parse(&name).map_err(|e| e.to_string())?,
         },
         lock_wait_s: optional_u64(arguments, "lock_wait")?.unwrap_or(60),

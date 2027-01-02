@@ -267,6 +267,72 @@ fn weight_sums_stop_at_the_largest_64_bit_value() {
 }
 
 #[test]
+fn stack_progress_reads_the_plan_that_stack_shard_wrote() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("shards");
+    let run = shard("wave1.list", &out, &["--shards", "4"]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let graph: Value = serde_json::from_str(&read(out.join("schedule.json"))).unwrap();
+    let tasks = graph["tasks"].as_array().unwrap();
+    assert!(!tasks.is_empty());
+    let progress = || -> Value {
+        let report = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+            .args(["stack", "progress", "--json", "--plan-dir"])
+            .arg(&out)
+            .output()
+            .expect("run eb-stack");
+        assert!(
+            report.status.success(),
+            "{}",
+            String::from_utf8_lossy(&report.stderr)
+        );
+        serde_json::from_slice(&report.stdout).unwrap()
+    };
+
+    let before = listing(&out);
+    let fresh = progress();
+    assert_eq!(listing(&out), before);
+    assert_eq!(fresh["total"], tasks.len());
+    let reported = fresh["tasks"].as_array().unwrap();
+    assert_eq!(reported.len(), tasks.len());
+    for (task, entry) in tasks.iter().zip(reported) {
+        assert_eq!(entry["id"], task["id"]);
+        let free = task["needs"].as_array().unwrap().is_empty();
+        assert_eq!(entry["status"], if free { "ready" } else { "waiting" });
+    }
+
+    let next = Command::new(env!("CARGO_BIN_EXE_eb-stack"))
+        .args(["stack", "next", "--worker", "w1", "--workers", "1"])
+        .arg("--plan-dir")
+        .arg(&out)
+        .output()
+        .expect("run eb-stack");
+    assert!(
+        next.status.success(),
+        "{}",
+        String::from_utf8_lossy(&next.stderr)
+    );
+    let line = String::from_utf8(next.stdout).unwrap();
+    let taken = line.split('\t').next().unwrap();
+    let state = read(out.join("schedule-state.json"));
+    let started = progress();
+    assert_eq!(read(out.join("schedule-state.json")), state);
+    assert_eq!(started["counts"]["running"], 1);
+    let held = started["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == taken)
+        .unwrap();
+    assert_eq!(held["status"], "running");
+    assert_eq!(held["worker"], "w1");
+}
+
+#[test]
 fn the_same_inputs_give_identical_outputs() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");

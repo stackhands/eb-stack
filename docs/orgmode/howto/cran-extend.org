@@ -3,7 +3,7 @@
 
 Turn a Comprehensive R Archive Network (CRAN) DESCRIPTION, CRAN JSON object, or package list into a
 ~Bundle~ easyconfig with ~exts_defaultclass = 'RPackage'~. Base-R
-packages (~methods~, ~utils~, ...) are dropped. ~R (>= x)~ becomes a
+packages (~methods~, ~utils~, and similar) are dropped. ~R (>= x)~ becomes a
 dependency on the EasyBuild ~R~ module. Packages already listed in
 ~R-bundle-CRAN~ ~exts_list~ are satisfied as provides.
 
@@ -87,7 +87,7 @@ Project one-offs can keep using ~R_LIBS_USER~ instead of a site bundle.
 
 A CRAN package routinely imports another by bare name, with no version at all.
 Nothing is wrong with that, but an ~exts_list~ entry needs one
-concrete version, so planning stops with
+exact version, so planning stops with
 
 #+begin_example
 processx is not in the robot, and ">=0" names no version to install as an extension. Give the ecosystem index with --package-index, or pin the dependency
@@ -145,7 +145,7 @@ version happens to be current, unrecorded, is worse than stopping.
 Inspect records ~RPackage~. Plan emits a ~Bundle~ with
 ~exts_defaultclass = 'RPackage'~ and the package, or its leftovers, in
 ~exts_list~. A single package whose imports the robot already carries
-still uses that shape, because a lone ~RPackage~ recipe has nowhere to
+still uses that shape; a lone ~RPackage~ recipe has nowhere to
 put a later leftover:
 
 #+begin_src python

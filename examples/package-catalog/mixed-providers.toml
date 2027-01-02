@@ -4,8 +4,8 @@
 #   eb-stack package plan ... --package-catalog examples/package-catalog/mixed-providers.toml
 #
 # Provider kinds:
-#   foreign (default)  — plan a robot hole from conda-forge or Spack.
-#   easybuild-bump     — retarget an existing .eb through the annual-bump
+#   foreign (default)  - plan a robot hole from conda-forge or Spack.
+#   easybuild-bump     - retarget an existing .eb through the annual-bump
 #                        pipeline. Prefer this when the dependency already has
 #                        an EasyBuild recipe at another generation; do not
 #                        substitute a foreign archive with a different artifact

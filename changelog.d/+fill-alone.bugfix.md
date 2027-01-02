@@ -1,0 +1,1 @@
+`stack fill` gives a task that runs alone as many cores as the node's memory allows. It tried the full width only, so a node with 1 GiB a core was `stuck` at a build that fits on fewer cores. A node that cannot hold such a task takes the other ready tasks.

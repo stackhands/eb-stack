@@ -9,7 +9,7 @@ use eb_stack::{
 };
 use std::path::{Path, PathBuf};
 
-mod common;
+use crate::common;
 
 fn find_eb(root: &Path, name: &str) -> PathBuf {
     // Prefer exact relative layout letter/name/file

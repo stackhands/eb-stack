@@ -25,7 +25,7 @@ that `CHANGELOG.md` already lists as fixed.
 - Keep credentials out of target TOML. Use the SSH agent, host configuration,
   scheduler credentials, or runtime credential facilities supplied by the
   deployment site.
-- A planned SBOM records the selected package intent. It does not prove that a
+- A planned SBOM records the selected package intent. It does not verify that a
   build is safe or that the installed filesystem contains only those
   components; use the campaign claim ladder and site provenance controls.
 

@@ -10,7 +10,7 @@ draft, a pre-release, a yanked release, or a per-package override.
 ~--overrides~ files apply after it.
 
 Why you'd use it: ~package bump --latest~ moves a recipe to the version
-this command picks. Run the report first when you want to see what was
+this command picks. Run the report first to see what was
 dropped.
 
 * A directory that lists no version

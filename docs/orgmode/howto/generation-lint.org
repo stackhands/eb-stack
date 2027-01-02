@@ -42,7 +42,7 @@ lines a pull request adds are checked. The rest of each changed file
 counts as already in the stack. To check whole easystack files
 instead, pass ~--easystack~. The EESSI version is the directory under
 ~software.eessi.io/~, or ~eessi-<V>-eb-~ in the file name. For a path
-that names neither, pass ~--eessi-version~.
+omitting both, pass ~--eessi-version~.
 
 * Two EESSI versions in one pull request
 
@@ -58,7 +58,7 @@ outside=0 mixed=1 versions=0 filename=0
 
 Each entry is in the right generation for its own version, so
 ~outside=0~. The ~mixed~ line lists each version with its easystacks.
-Splitting the pull request clears it. A path that names a version
+Splitting the pull request clears it. A path specifying a version
 other than ~--eessi-version~ is also a ~mixed~ finding.
 
 * A second version in one generation
@@ -114,7 +114,7 @@ These are warnings, so the batch still exits 0. Pass the same
 A ~2025b~ easystack name is ~eessi-2025.06-eb-5.4.1-2025b.yml~: the
 token after ~eb-<X.Y.Z>-~ is the generation the file is for. An entry
 on another generation its EESSI version still carries passes the first
-check, because the version does carry it, but it belongs in that
+check (the version does carry it), though it belongs in that
 generation's own file.
 
 #+begin_src bash

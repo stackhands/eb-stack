@@ -24,7 +24,8 @@ The model checker on that config must violate `ExclusiveAlone`.
 Each file in `formal/broken/` keeps one theorem.
 The broken file changes the definition that theorem talks about.
 `lean` on the broken file must fail.
-`cd formal && lean SolverChoice.lean` must succeed.
+`formal/ComparatorChallenges/SolverChoiceModel.lean` contains the definitions that `formal/SolverChoice.lean` imports, and `formal/ComparatorChallenges/SolverChoice.lean` states the same six theorems with separate proofs as a Comparator challenge.
+`cd formal && lake build SolverChoice` must succeed.
 Run the Temporal Logic of Actions checker from the repository root.
 
 ```sh
@@ -112,6 +113,8 @@ The model checker reports a violation of `KnownNoStat`.
 `formal/DepWalk-broken-bound.cfg` sets `AdmitPast` true.
 The model checker reports a violation of `VisitBound`.
 The counterexample reaches `visited` = 4 with `MaxEntries` = 3.
+`formal/ComparatorChallenges/DepWalkModel.lean` contains the definitions of `formal/DepWalk.lean`, and `formal/ComparatorChallenges/DepWalk.lean` states the same 11 theorems with separate proofs as a Comparator challenge.
+`cd formal && lake build DepWalk` must succeed.
 `formal/FileList.lean` covers `action_of` and `lstat_called` in `src/easyconfig_tree.rs`.
 `action_of` descends a directory.
 An unknown listing uses the `lstat` type.
@@ -184,10 +187,12 @@ The counterexample descends a symbolic link directory outside the roots.
 `formal/FileList-broken-linkfile.cfg` sets `DescendSymlinkFile` true.
 The model checker reports a violation of `SymlinkFileInside`.
 The counterexample descends a symbolic link to a file inside the roots.
+`formal/ComparatorChallenges/FileListModel.lean` contains the definitions of `formal/FileList.lean`, and `formal/ComparatorChallenges/FileList.lean` states the same 9 theorems with separate proofs as a Comparator challenge.
+`cd formal && lake build FileList` must succeed.
 `formal/lean-toolchain` pins `leanprover/lean4:v4.34.1`.
 `elan` reads that file when the working directory is `formal/`.
-`tests/formal_checks.rs` runs the schedule, solver, dependency-walk, file-list, directory-flush, lock-reopen, retry and fuzz-input checks.
-`tests/comparator.rs` runs the Comparator checks of the fuzz-input theorems.
+`tests/formal_checks.rs` runs the schedule, solver, dependency-walk, file-list, directory-flush, lock-reopen, retry, fuzz-input and progress checks.
+`tests/comparator.rs` runs the Comparator checks of the fuzz-input, retry, lock-reopen, progress, dependency-walk, file-list, directory-flush and solver theorems.
 
 ## Directory flush and campaign lock
 
@@ -204,6 +209,8 @@ Only a regular file is taken as a lock, and that check happens before the access
 `formal/DirFlush-broken-regular.cfg` violates `RegularFlushIsRefused`.
 `formal/DirFlush-broken-lock-regular.cfg` violates `RegularLockIsTaken`.
 `formal/DirFlush-broken-lock-fifo.cfg` violates `FifoLockReturns`.
+`formal/ComparatorChallenges/DirFlushModel.lean` contains the definitions that `formal/DirFlush.lean` imports, and `formal/ComparatorChallenges/DirFlush.lean` states the same five theorems with separate proofs as a Comparator challenge.
+`cd formal && lake build DirFlush` must succeed.
 
 ## Lock reopen
 
@@ -223,6 +230,8 @@ An absent lock is created with `O_CREAT` and `O_EXCL` at the requested mode.
 `formal/LockReopen-broken-proc.cfg` violates `RegularIsTaken`.
 `formal/LockReopen-broken-mode.cfg` violates `AbsentUsesRequestedMode`.
 `formal/LockReopen-broken-record.cfg` violates `RecordFollowsClassify`.
+`formal/ComparatorChallenges/LockReopenModel.lean` holds the definitions, and `formal/ComparatorChallenges/LockReopen.lean` states and proves the six theorems as a Comparator challenge.
+`cd formal && lake build LockReopen` must succeed.
 
 ## Schedule retry
 
@@ -331,7 +340,8 @@ The call is refused, and task 1 is left done.
 The model checker reports a violation of `FailedSameCallReturns`.
 The counterexample reports task 1 failed and retries that task.
 The call is recorded as returned, and task 1 is left failed with retry count 0.
-`cd formal && lean ScheduleRetry.lean` must succeed.
+`formal/ComparatorChallenges/ScheduleRetryModel.lean` holds the definitions, and `formal/ComparatorChallenges/ScheduleRetry.lean` states and proves the 12 theorems as a Comparator challenge.
+`cd formal && lake build ScheduleRetry` must succeed.
 `elan` reads `formal/lean-toolchain`, which pins `leanprover/lean4:v4.34.1`, and the first Lean run needs the network.
 `FORMAL_CHECKER_JAR=/path/to/tla2tools.jar pixi run -e dev formal` runs `java` on the Temporal Logic of Actions model.
 
@@ -376,3 +386,26 @@ The depth of that search is 2.
 `formal/PatchStrip-broken-resolve.cfg` violates `DotResolvesHere`.
 `formal/PatchStrip-broken-climb.cfg` violates `ClimbRefused`.
 `a_dot_component_counts_as_one_strip_level` in `src/patch_apply.rs` replays the cases of that theorem.
+
+## Stack progress
+
+`formal/StackProgress.lean` covers `RunState.progress` and `RunState.frontier` in `src/schedule.rs` and `run_stack_progress` in `src/schedule_run.rs`.
+`each_task_has_one_status` gives each task one status and the report one entry per task.
+`counts_sum_to_the_total` adds the six status counts to the number of tasks.
+`blocked_is_the_closure_of_failed` blocks every open task behind a failed task, directly or through other tasks, and stops at a done task.
+`ready_matches_next` marks a task ready exactly when `stack next` may hand it out.
+`overlapping_maps_take_one_status` reports done before running, and running before failed.
+`another_plan_is_refused` refuses a state whose `graph_sha256` differs from that of `schedule.json`.
+`formal/ComparatorChallenges/StackProgressModel.lean` holds the definitions, and `formal/ComparatorChallenges/StackProgress.lean` states and proves the six theorems as a Comparator challenge.
+`cd formal && lake build StackProgress` must succeed.
+`formal/StackProgress.tla` covers the same report on a chain of three tasks.
+The model checker on `formal/StackProgress.cfg` generated 768 states and found 512 distinct states from 256 initial states.
+The depth of that search is 2.
+`formal/StackProgress-broken-type.cfg` violates `TypeOK`.
+`formal/StackProgress-broken-one.cfg` violates `OneStatusEach`.
+`formal/StackProgress-broken-sum.cfg` violates `CountsSumToTotal`.
+`formal/StackProgress-broken-closure.cfg` violates `BlockedIsClosure`.
+`formal/StackProgress-broken-ready.cfg` violates `ReadyMatchesNext`.
+`formal/StackProgress-broken-plan.cfg` violates `OtherPlanRefused`.
+`formal/StackProgress-broken-write.cfg` violates `WritesNothing`.
+The `progress` target in `src/fuzz_harness.rs` replays the same checks on generated graphs.

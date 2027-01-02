@@ -1,0 +1,1 @@
+A `stuck` answer of `stack fill` has `required` when the node is too small for every ready task: the cores, the memory and the seconds of an allocation that starts the next task, and of one that builds the rest of the plan. The line on standard error has the same as `required=CORES:MIB:SECONDS,CORES:MIB:SECONDS`.

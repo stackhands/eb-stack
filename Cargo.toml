@@ -1,7 +1,13 @@
+[workspace]
+members = [".", "crates/sbom-det"]
+default-members = ["."]
+resolver = "2"
+
 [package]
 name = "eb_stack"
 version = "0.21.0"
 edition = "2021"
+autotests = false
 # Floor is 1.90: `ordered-float` 5.5.1 sets rust-version 1.90.
 # `uuid` 1.29.0 sets 1.89.0. Edition 2024 dependencies need Cargo 1.85.
 rust-version = "1.90"
@@ -25,6 +31,7 @@ exclude = [
     ".github/",
     ".pixi/",
     "assets/",
+    "crates/",
     "deliveries/",
     "docs/",
     "formal/",
@@ -87,6 +94,38 @@ exclude = [
 [[bin]]
 name = "eb-stack"
 path = "src/main.rs"
+
+[[test]]
+name = "formal_checks"
+path = "tests/formal_checks.rs"
+
+[[test]]
+name = "comparator"
+path = "tests/comparator.rs"
+
+[[test]]
+name = "mcp_v1"
+path = "tests/mcp_v1.rs"
+
+[[test]]
+name = "eb_robot_paths"
+path = "tests/eb_robot_paths.rs"
+
+[[test]]
+name = "it_ledger"
+path = "tests/it_ledger.rs"
+
+[[test]]
+name = "it_workflows"
+path = "tests/it_workflows.rs"
+
+[[test]]
+name = "it_stack_a"
+path = "tests/it_stack_a.rs"
+
+[[test]]
+name = "it_stack_b"
+path = "tests/it_stack_b.rs"
 
 # cargo-dist builds with --profile=dist
 [profile.dist]

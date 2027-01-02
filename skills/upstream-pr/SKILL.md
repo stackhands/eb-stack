@@ -18,15 +18,15 @@ to the project. Do not invent parallel paths.
 
 | Task | Required command | Forbidden substitutes |
 |------|------------------|----------------------|
-| Style + checksum gate | `eb --check-contrib path/to/*.eb` | hand-waving style, treating eb-stack lint as the host contribution check |
-| Prove GitHub integration | `eb --check-github --github-user=<user>` | assuming the token works |
+| Style + checksum check | `eb --check-contrib path/to/*.eb` | hand-waving style, treating eb-stack lint as the host contribution check |
+| Verify GitHub integration | `eb --check-github --github-user=<user>` | treating the token as valid without checking |
 | Build recipes from a PR | `eb --from-pr <N> --robot ...` | building only local copies while claiming "from PR" |
 | Post a test report | `eb --from-pr <N> --upload-test-report --github-user=<user>` | `gh pr comment`, hand-written SUCCESS, gist API glue, paste of log tails |
 | Open a PR (human) | `eb --new-pr` | random GitHub UI titles that break conventions |
 | Inject checksums | `eb --inject-checksums` on the EasyBuild host | inventing hashes |
 
 **Test reports:** the only maintainer-shaped evidence is the comment EasyBuild
-itself posts (`Test report by @user` + gist). Log proof:
+itself posts (`Test report by @user` + gist). Log confirmation:
 
 ```text
 Adding comment to easybuild-easyconfigs issue #<N>: 'Test report by @...
@@ -44,14 +44,14 @@ publicly by any other channel.
 - **Exception:** `eb --upload-test-report` may post the standard test-report
   comment and gist. That is the EB contribution workflow, not agent freestyle.
 - Still forbidden: editing title/body via API, "improving" wording, posting
-  prose that is not the EB test-report format, or dumping AI essay text into
+  prose that is not the EB test-report format, or dumping essay text into
   the PR (see "body is nearly empty and human" below).
 
 Canonical contribution docs: https://docs.easybuild.io/contributing/
 
 ## Canonical sequence (do this order)
 
-On the **configured EasyBuild host** (the site's build host, not the
+On the **configured EasyBuild host** (the site's compilation machine, not the
 laptop; not a random host without the foss generation installed):
 
 ```sh
@@ -59,10 +59,10 @@ laptop; not a random host without the foss generation installed):
 eb --check-github --github-user=HaoZeke
 
 # 1) Style + SHA256 on every easyconfig in the PR
-eb --check-contrib CapnProto-….eb quill-….eb … eOn-….eb
+eb --check-contrib CapnProto-*.eb quill-*.eb eOn-*.eb
 
 # 1b) The diff a maintainer will see, before the PR exists
-eb-stack recipe review CapnProto-….eb quill-….eb … eOn-….eb \
+eb-stack recipe review CapnProto-*.eb quill-*.eb eOn-*.eb \
    --easyconfigs-repo ~/src/easybuild-easyconfigs --strict
 
 # 2) Prefer an existing install prefix for the target generation
@@ -85,8 +85,8 @@ Notes on flags used in this site's campaigns:
 - Do **not** start a from-scratch foss generation unless the prefix is empty
   and Rocky 9 is intentional (hours, not minutes).
 
-eb-stack still owns planning (`package plan`, `recipe check`, fixtures). The
-**upstream** gate after recipes exist is always `eb`, not a reimplementation.
+eb-stack still handles planning (`package plan`, `recipe check`, fixtures). The
+**upstream** check after recipes exist is always `eb`, not a reimplementation.
 
 ### See the PR as a maintainer will (`recipe review`)
 
@@ -152,7 +152,7 @@ as gratuitous differences against the sibling.
    inlining its build.
 3. **Comment every deviation from the default easyblock path** with the reason,
    and cite tree precedent when one exists. The accepted readcon-core recipe
-   carries "same pattern as librsvg-2.61.0-GCCcore-14.3.0.eb with cargo-c" —
+   carries "same pattern as librsvg-2.61.0-GCCcore-14.3.0.eb with cargo-c":
    maintainers verify against precedent, not against your reasoning.
 4. **Disclose AI involvement** per the EasyBuild AI policy v1.0 (19 April 2026),
    <https://docs.easybuild.io/policies/ai/>. The contribution statement names
@@ -161,7 +161,7 @@ as gratuitous differences against the sibling.
    examples: "I used eb-stack with gpt-oss-120b to edit the easyconfig
    formatting; I checked the diff and the test report." #26437's
    "Build-eval facilitated by gpt-120b and eb-stack." names the tool and the
-   model and is thinner than the current policy because it does not state
+   model and is thinner than the current policy; it does not state
    extent. Non-disclosure is discovered, not forgiven.
 5. **Never re-add what develop already has.** Before adding any companion,
    check the robot tree at the target generation. A duplicate of an
@@ -181,19 +181,18 @@ as gratuitous differences against the sibling.
 - **The body is nearly empty and human.** Default template from
   `eb --new-pr`: the created-using line, optional one short factual line
   ("Backported from 2025b"), mandatory AI disclosure. That is the whole
-  body. **Test reports, not prose, prove the recipes build.**
+  body. **Test reports, not prose, verify that the recipes build.**
 
   **Banned in PR title, body, and review replies (agent-drafted or posted):**
-  - Architecture essays, feature marketing, "this PR adds a robust…" filler
+  - Architecture essays, feature marketing, "this PR adds a robust..." filler
   - Bullet novels of design rationale, claim ladders, or internal host paths
-  - LLM tells: "I'd be happy to", "happy to help", "in summary", "in
-    conclusion", "comprehensive", "leverages", "streamlines", "ensures",
-    "seamless", emoji, fake enthusiasm, apologetic padding
+  - Model prose tells: assistant openers, wrap-up phrases, marketing buzzwords,
+    emoji, fake enthusiasm, and apologetic padding
   - Process narration ("agent fixed", "campaign established", vault IDs,
-    internal hostnames, "as an AI")
+    internal hostnames, and tool self-references)
   - Invented reviewer-facing status that is not a real SUCCESS gist link
 
-  If a maintainer needs background, put it in chat or a vault note — not in
+  If a maintainer needs background, put it in chat or a vault note, not in
   the public PR. When asked to draft wording, match HaoZeke-short past PRs:
   dry, sparse, no sales pitch. Prefer leaving the body alone over expanding
   it.
@@ -209,18 +208,18 @@ as gratuitous differences against the sibling.
 
 ### Dependency toolchains on foss apps (#26480 / casparvl)
 
-On a **foss** (or other high-level) easyconfig, **do not hard-code** the
+On a **foss** (or other composite) easyconfig, **do not hard-code** the
 dependency toolchain as `('', ('GCCcore', 'X.Y.Z'))` for pure GCCcore libs.
 That is reserved for exceptional cases (e.g. defining `foss` itself).
 
-Robot walks the **same toolchain and all subtoolchains** (`foss` →
-`gfbf`/`gompi`/… → eventually `GCCcore`). Plain deps are enough:
+Robot walks the **same toolchain and all subtoolchains** (`foss` ->
+`gfbf`/`gompi`/... -> eventually `GCCcore`). Plain deps are enough:
 
 ```python
-# WRONG on foss/2026.1 — casparvl #26480
+# WRONG on foss/2026.1: casparvl #26480
 ('quill', '11.1.0', '', ('GCCcore', '15.2.0')),
 
-# RIGHT — robot finds quill-*-GCCcore-15.2.0.eb via subtoolchains
+# RIGHT: robot finds quill-*-GCCcore-15.2.0.eb via subtoolchains
 ('quill', '11.1.0'),
 ```
 
@@ -239,10 +238,10 @@ without 4-tuples.
   `testopts = 'test -C %(builddir)s/easybuild_obj'` (see xtb easyconfigs).
 - If a tiny FS/clock-sensitive subset fails, exclude with quoted `-E` and a
   one-line comment; do not disable the whole suite.
-- Do not ship `-Dwith_tests=false` / `QUILL_BUILD_TESTS=OFF` without a
+- Do not add `-Dwith_tests=false` / `QUILL_BUILD_TESTS=OFF` without a
   measured reason written as a short comment.
 - **If the package's own test build is broken for the product shape you
-  ship, do not EB-patch around it.** Fix the package upstream, cut a
+  package, do not EB-patch around it.** Fix the package upstream, cut a
   **minor** release, and point the easyconfig at that release. #26480
   rgpot: `with_rpc_client_only=true` + `with_tests=true` fails configure
   (`rgpot_bridge_dep` typo) and link (UnitsTest needs `rgpot_core`, not
@@ -252,8 +251,8 @@ without 4-tuples.
 
 - EasyBuild patches are for site/toolchain glue, not for fixing the
   software under test when you control the release.
-- Package bug → fix upstream → tag minor → bump `version` + `checksums`.
-- Never ship a broken `with_tests=true` behind a one-line meson patch
+- Package bug -> fix upstream -> tag minor -> bump `version` + `checksums`.
+- Never submit a broken `with_tests=true` behind a one-line meson patch
   "so the PR looks green."
 
 ### Do not invent RPATH with patchelf (#26480 readcon)
@@ -261,12 +260,12 @@ without 4-tuples.
 `patchelf --force-rpath --set-rpath '$ORIGIN'` overrides EasyBuild's RPATH
 policy (`--rpath` default True since EB 5) and discards whatever the
 toolchain wrote. It was only "working" because EB's sanity check looks for
-a literal `(RPATH)` section via `readelf -d` — inventing `$ORIGIN` faked
+a literal `(RPATH)` section via `readelf -d`: inventing `$ORIGIN` faked
 that section without fixing any real dependency.
 
 For cargo-c installs (readcon-core):
 
-1. Check `readelf -d lib….so | grep NEEDED`. If the only non-system deps
+1. Check `readelf -d lib*.so | grep NEEDED`. If the only non-system deps
    are `libgcc_s` / `libc`, modules + GCCcore already resolve them.
 2. cargo-c does **not** go through EB RPATH link wrappers, so the installed
    `.so` often has **no** RPATH section. EB then fails sanity with
@@ -274,7 +273,7 @@ For cargo-c installs (readcon-core):
 3. **Correct fix:** drop patchelf, set the documented easyconfig knob
    `check_readelf_rpath = False` with a one-line reason. Tree precedent:
    QEMU, table2asn, Dakota, HPCToolkit.
-4. Do **not** gate a fake `$ORIGIN` rewrite with `%(rpath_enabled)s` —
+4. Do **not** guard a fake `$ORIGIN` rewrite with `%(rpath_enabled)s`:
    that still clobbers policy when rpath is on.
 5. readcon-core stays a **required** eOn dep (`.con` I/O via
    `dependency('readcon-core')` in `client/meson.build`); the RPATH ding
@@ -304,13 +303,13 @@ EasyBuild concatenates `pretestopts` + `test_cmd` + `testopts` and runs them
 the shell eats them.
 
 ```python
-# BROKEN — shell pipe; test step fails before PRRTE/slots matter
+# BROKEN: shell pipe; test step fails before PRRTE/slots matter
 testopts = (
     "-L deterministic -j %(parallel)s --output-on-failure "
     "-E unit_test_message-r12|unit_test_new_drivers_mpi-r16"
 )
 
-# FIXED — quotes survive into the shell command
+# FIXED: quotes survive into the shell command
 testopts = (
     "-L deterministic -j %(parallel)s --output-on-failure "
     "-E 'unit_test_message-r12|unit_test_new_drivers_mpi-r16'"
@@ -329,7 +328,7 @@ slots" when `ctest -j N` launches concurrent `mpiexec`. Tree precedent
 pretestopts = 'export PRTE_MCA_rmaps_default_mapping_policy=:oversubscribe && '
 ```
 
-Do not gut the deterministic suite to hide slot exhaustion. Oversubscribe and
+Do not gut the deterministic suite to mask slot exhaustion. Oversubscribe and
 correct quoting are both required when both apply.
 
 OpenBLAS test threads: the OpenBLAS easyblock (easybuild-easyblocks develop,
@@ -337,8 +336,8 @@ OpenBLAS test threads: the OpenBLAS easyblock (easybuild-easyblocks develop,
 `export OMP_NUM_THREADS=N && export OPENBLAS_NUM_THREADS=N && `, with N the
 build's parallelism, in front of `make tests` and `make lapack-test`, and
 leaves out each variable that `pretestopts` names. Do not add either one to an
-OpenBLAS recipe to get that limit. A recipe that needs another value sets both,
-because an OpenMP build of OpenBLAS reads
+OpenBLAS recipe to get that limit. A recipe that needs another value sets both;
+an OpenMP build of OpenBLAS reads
 `OMP_NUM_THREADS` and a pthreads build (`USE_OPENMP=0`) reads
 `OPENBLAS_NUM_THREADS` first:
 
@@ -371,19 +370,19 @@ With only `OMP_NUM_THREADS=1` in `pretestopts`, the easyblock still exports
 | Path | When | Wall time |
 |------|------|-----------|
 | **Reuse site prefix** (eOn-style) | A prior SUCCESS gist or known `EASYBUILD_PREFIX` already has the foss/GCCcore generation | minutes for the PR packages only |
-| **Rocky 9 empty prefix** | Host cannot bootstrap (e.g. glibc 2.43 + binutils 2.45 gprofng), or no generation installed | hours (M4 → GCCcore → full foss → PR packages) |
+| **Rocky 9 empty prefix** | Host cannot bootstrap (e.g. glibc 2.43 + binutils 2.45 gprofng), or no generation installed | hours (M4 -> GCCcore -> full foss -> PR packages) |
 
 Find the prefix from a prior author test-report gist (`buildpath` /
 `installpath`). `eb --show-config` prints the *default* configuration, not
 what past runs used. An empty default installpath says nothing about what
 exists elsewhere on the host.
 
-Campaign proof:
+Campaign evidence:
 
-- #26480 eOn: reuse `~/scratch/eb-foss-2026.1` → SUCCESS 5/5 in ~9 min via
+- #26480 eOn: reuse `~/scratch/eb-foss-2026.1` -> SUCCESS 5/5 in ~9 min via
   `eb --from-pr 26480 --upload-test-report`.
 - #26437 QMCPACK: empty Rocky bootstrap wasted a day; same prefix + fixed
-  recipes → SUCCESS 2/2 in ~12 min via `eb --from-pr 26437 --upload-test-report`.
+  recipes -> SUCCESS 2/2 in ~12 min via `eb --from-pr 26437 --upload-test-report`.
 
 ### Host and container traps
 
@@ -460,6 +459,6 @@ layer supplies a different sysroot.
 
 ## Related
 
-- `skills/verify-recipe/SKILL.md` — the pre-build evidence a reviewer asks for
-- `skills/site-consume/SKILL.md` — building the PR at a site through `--from-pr` before it merges
-- `skills/easybuild-dos-donts/SKILL.md` — the short form of the rules here
+- `skills/verify-recipe/SKILL.md`: the pre-build evidence a reviewer asks for
+- `skills/site-consume/SKILL.md`: building the PR at a site through `--from-pr` before it merges
+- `skills/easybuild-dos-donts/SKILL.md`: the short form of the rules here

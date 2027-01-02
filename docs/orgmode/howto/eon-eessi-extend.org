@@ -161,7 +161,7 @@ which has four consequences for EasyBuild:
 | EasyBuild refuses to start | it will not run as root | ~--allow-use-as-root-and-accept-consequences~; files still belong to the real user |
 | sanity check: fake module unknown | Lmod as uid 0 skips a module directory without read and search for others; EESSI-extend's umask 077 makes it 0700 | ~--umask=022~ |
 | tar: ~Cannot change ownership to uid 1000~ | the namespace maps uid 0 alone, so restoring archive owners fails (~cargo-c~, ~CapnProto~) | ~export TAR_OPTIONS=--no-same-owner~ |
-| every run rebuilds everything | a prefix first created under umask 077 hides all later modules from Lmod | once, as the real user: ~find $EESSI_USER_INSTALL -type d ! -perm -o=rx -exec chmod o+rx {} +~ |
+| every run rebuilds everything | a prefix first created under umask 077 blocks Lmod from reading later modules | once, as the real user: ~find $EESSI_USER_INSTALL -type d ! -perm -o=rx -exec chmod o+rx {} +~ |
 
 A cancelled ~eb~ run also leaves its lock under ~software/.locks/~ in the prefix;
 remove it before the next run.

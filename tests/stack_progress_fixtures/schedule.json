@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "tasks": [
+    {
+      "id": "M:zlib/1.3.1",
+      "kind": "module",
+      "module": "zlib/1.3.1",
+      "text": "zlib-1.3.1.eb",
+      "modules": [
+        "zlib/1.3.1"
+      ],
+      "weight": 1,
+      "inodes": 10,
+      "needs": []
+    },
+    {
+      "id": "L1",
+      "kind": "line",
+      "module": "A/1",
+      "text": "A-1.eb",
+      "modules": [
+        "A/1"
+      ],
+      "weight": 1,
+      "inodes": 10,
+      "needs": [
+        "M:zlib/1.3.1"
+      ]
+    },
+    {
+      "id": "L2",
+      "kind": "line",
+      "module": "B/1",
+      "text": "B-1.eb",
+      "modules": [
+        "B/1"
+      ],
+      "weight": 1,
+      "inodes": 10,
+      "needs": [
+        "M:zlib/1.3.1"
+      ]
+    },
+    {
+      "id": "L3",
+      "kind": "line",
+      "module": "C/1",
+      "text": "C-1.eb",
+      "modules": [
+        "C/1"
+      ],
+      "weight": 1,
+      "inodes": 10,
+      "needs": [
+        "L1"
+      ]
+    },
+    {
+      "id": "L4",
+      "kind": "line",
+      "module": "D/1",
+      "text": "D-1.eb",
+      "modules": [
+        "D/1"
+      ],
+      "weight": 1,
+      "inodes": 10,
+      "needs": [
+        "L2"
+      ]
+    },
+    {
+      "id": "L5",
+      "kind": "line",
+      "module": "E/1",
+      "text": "E-1.eb",
+      "modules": [
+        "E/1"
+      ],
+      "weight": 1,
+      "inodes": 10,
+      "needs": [
+        "L4"
+      ]
+    },
+    {
+      "id": "L6",
+      "kind": "line",
+      "module": "F/1",
+      "text": "F-1.eb",
+      "modules": [
+        "F/1"
+      ],
+      "weight": 1,
+      "inodes": 10,
+      "needs": [
+        "M:zlib/1.3.1"
+      ]
+    }
+  ]
+}

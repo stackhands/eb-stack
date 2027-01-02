@@ -71,7 +71,7 @@ eb-stack stack provided \
 
 GROMACS drops out of the hits. The counts line is
 ~hits=2 unparsed=1 allowed=1 provided=3 toolchain=1 hooks=1 family=0 licensed=0~.
-The process still exits 1, because FFTW, Python, the unparsed line, the
+The process still exits 1; FFTW, Python, the unparsed line, the
 foss-2025b toolchain, and the ~--hooks~ flag remain. ~--allow~ does not
 waive those.
 

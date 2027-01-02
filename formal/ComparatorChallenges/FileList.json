@@ -1,0 +1,22 @@
+{
+  "challenge_module": "ComparatorChallenges.FileList",
+  "solution_module": "FileList",
+  "theorem_names": [
+    "unknown_dir_is_descended",
+    "unknown_file_is_recorded",
+    "unknown_symlink_dir_inside_is_descended",
+    "unknown_other_is_recorded",
+    "unknown_escaping_symlink_is_skipped",
+    "known_listing_needs_no_lstat",
+    "symlink_dir_inside_is_descended",
+    "escaping_symlink_is_skipped",
+    "symlink_file_inside_is_recorded"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

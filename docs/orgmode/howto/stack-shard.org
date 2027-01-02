@@ -94,7 +94,7 @@ in that file. ~--weights~ is ~Name/VersionFull~ or the easyconfig
 filename, a tab, then seconds. A module the file does not list weighs
 ~--default-weight~, which is 1. Build the prelude, then the shards.
 
-On an EESSI build host, shard with the dependency filter the build
+On an EESSI build node, shard with the dependency filter the build
 uses. EESSI-extend sets ~EASYBUILD_FILTER_DEPS~ to the packages EESSI
 takes from its compatibility layer, such as binutils, zlib and XZ, and
 ~stack shard~ reads that variable when ~--filter-deps~ is absent. When
@@ -220,7 +220,7 @@ eb-stack stack shard \
 each commit and ~prelude.local.list~ and ~shard-NN.local.list~, whose
 ~--from-commit~ lines read that directory instead of downloading the commit
 again. ~--build-robot-path~ is each robot path ~eb --show-config~ lists on
-the build host; the written lines pass those paths and then the directory as
+the build node; the written lines pass those paths and then the directory as
 ~--robot-paths~. A line that cannot run that way is copied as it stands.
 
 A line whose easyconfig is not on the robot path, and that EasyBuild

@@ -1,4 +1,4 @@
-# U3–U5 delivery report
+# U3-U5 delivery report
 
 Base: `da07561a0c430957c2d014f31855bbe973064197`
 
@@ -157,7 +157,7 @@ code-server	4.96.2	-	site-only
 
 ## Verification
 
-All final gates passed with Rust stable 1.99.1 (the checkout's default Rust
+All final checks passed with Rust stable 1.99.1 (the checkout's default Rust
 1.83 is below the declared Rust 1.88 minimum):
 
 ```sh

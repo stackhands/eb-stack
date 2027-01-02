@@ -15,7 +15,7 @@ E2xx, `EB_*`; see `fixtures/LINT_FIXTURES.md`), each finding an error or a
 warning, plus a `clean` flag that is false while any error or any `EB_FMT_*`
 formatting finding remains. It does
 not rely on `eb --check-contrib`, but merges it when `eb` is on `PATH`. This skill is the human and
-agent contract around those gates plus contribution practice.
+agent contract around those checks plus contribution practice.
 
 ## DO
 
@@ -23,7 +23,7 @@ agent contract around those gates plus contribution practice.
 
 1. **One toolchain generation per PR and per recipe closure.**
    Companions on `GCCcore-X.Y.Z` that belongs to the target generation are fine.
-   High-level deps (`foss` / `gfbf` / `gompi` / ...) must share that generation.
+   Composite deps (`foss`, `gfbf`, `gompi`, and peers) must share that generation.
 2. **Prefer plain dependency names on foss apps.** Robot walks subtoolchains.
    Write `('quill', '11.1.0')`, not a hard-coded GCCcore 4-tuple on foss (#26480).
 3. **Put staged software in its own easyconfig.** Companion recipes beat inline
@@ -64,7 +64,7 @@ per component, per `multi_deps` iteration, and with build-time values such as
 interchangeable, even when they print the same thing today.
 
 S1. **Keep EasyBuild templates.** If a line uses `%(name)s`, `%(version)s`,
-    `%(namelower)s`, `%(version_major_minor)s`, `%(pyshortver)s`, ... leave them.
+    `%(namelower)s`, `%(version_major_minor)s`, `%(pyshortver)s`, and similar, leave them.
     Never rewrite them to `{name}` / `{version}`. The templates are what keep
     the file consistent with the rest of the repository and what
     `--try-software-version` follows
@@ -113,7 +113,7 @@ S4. **Only add `f` when there is a `{...}` to fill in.** `f"--with-x=no"` is
     on `*.eb`, enabled in #20173).
 S5. **Put `f` on every piece of a split string.** Adjacent literals are joined
     by Python, but each piece needs its own `f` prefix. If one is missing, the
-    module ships a literal `{SHLIB_EXT}` and no CI check notices (eb-stack lint
+    module contains a literal `{SHLIB_EXT}` and no CI check notices (eb-stack lint
     reports it as `EB_FMT_MISSING_F`):
 
     ```python
@@ -131,7 +131,7 @@ S6. **Don't reuse the outer quote inside `{...}`.** `f'{'_'.join(v)}'` parses
 S7. **Inside `exts_list` and `components`, use `%(name)s` / `%(version)s`.**
     There they resolve to the extension's or component's own values. A Python
     `{name}` / `{version}` is always the parent's. For build-time paths, always
-    use `%(builddir)s` / `%(installdir)s`, because no Python variable holds them.
+    use `%(builddir)s` / `%(installdir)s`, since no Python variable holds them.
 S8. **Plain `{name}` / `{version}` in a new top-level line is tolerated, not
     preferred.** Merged easyconfigs contain lines such as
     `f'{name}-{version}-{local_commit}.tar.xz'`, including fixes by maintainers.
@@ -154,7 +154,7 @@ S11. **Name local variables `local_*` or `_*`, not both.** Micket, #24587: "we
 
 ### Applying review feedback
 
-R1. **Change what the comment is about and nothing else.** A comment on the
+R1. **Change only what the comment is about.** A comment on the
     `%` around `SHLIB_EXT` is not a request to rewrite the templates on the same
     line. Lines the lint reports clean that the review does not mention stay
     as they are.
@@ -187,8 +187,8 @@ R5. **Find where each comment applies before editing.** An inline comment
     the suggestion replaces exactly the lines the comment is on
     (<https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/incorporating-feedback-in-your-pull-request>).
     Do not guess the target from the comment's wording.
-R6. **A question about a removal asks you to keep the item.** "Not sure if we
-    want to remove X", "why was X dropped?" or "is X still needed?" on a line
+R6. **A question about a removal asks you to keep the item.** "Not sure whether
+    to remove X", "why was X dropped?" or "is X still needed?" on a line
     the PR removed means: put X back, unchanged. Only remove something when
     the reviewer says to.
 R7. **Leave working string-building alone.** `configopts += '...'` and
@@ -238,20 +238,20 @@ R11. **Moving something keeps it as it is.** When the review asks to move a
     command or value to another parameter (for example from `runtest` to
     `sanity_check_commands`), move it unchanged. Do not swap in a different
     command.
-R12. **A hedged request is still a request.** A concrete proposal with a
+R12. **A hedged request is still a request.** A specific proposal with a
     hedge ("I think", "probably", "if I am right") asks for the change. Add the
     real entry with a version from `eb_dep_versions` for the recipe's
     toolchain; a comment saying the dependency might be needed is not the
     change. If the tree has no easyconfig of it, say so instead of inventing
     a version.
-R13. **The final answer describes the diff, nothing else.** Before you
+R13. **The final answer describes only the diff.** Before you
     answer, call `eb_recipe_diff` and describe its hunks. Do not claim a
     change that has no hunk (a removal that was already absent, a value you
     meant to change), and revert any hunk you cannot justify from the review.
 R14. **Answer every review comment.** Each inline comment needs its own
     change, or a reason in the final answer why none is needed. A question
     ("should this also set `X=ON`?", "is this flag needed?") that proposes a
-    concrete value asks for it (R12). Pass every comment as `review_items`
+    specific value asks for it (R12). Pass every comment as `review_items`
     to `eb_recipe_lint` and `eb_recipe_diff` (`id`, `recipe`, the anchored
     `line_start`/`line_end` as the review showed them, the `suggestion` block
     or `null` for prose, `""` for an empty suggestion). `EB_REVIEW_ITEM_OPEN`
@@ -262,9 +262,9 @@ R14. **Answer every review comment.** Each inline comment needs its own
     say why in the final answer. Clean lint with an open item is not done.
 R15. **Scope is the review, not the lint report.** Use
     `review_scope: "file"` only for a PR-level comment about a style
-    everywhere ("use f-strings throughout"); it widens the `EB_FMT_*` scope
-    and nothing else. Errors the file already had on lines no comment is
-    about (`EB_PY_NO_USER_SITE`, `EB_LOCAL_VAR_NAMING`, ...) stay `info`
+    everywhere ("use f-strings throughout"); it widens only the `EB_FMT_*`
+    scope. Errors the file already had on lines no comment is
+    about (such as `EB_PY_NO_USER_SITE` and `EB_LOCAL_VAR_NAMING`) stay `info`
     even then: leave those lines alone. A path change the review asked for
     in `sanity_check_paths` is not a lost entry when the new path is on a
     review line; keep it.
@@ -310,11 +310,11 @@ R15. **Scope is the review, not the lint report.** Use
 5. **Don't reimplement EasyBuild** (hand SUCCESS comments, invented style
    checkers) as a substitute for `eb --upload-test-report` / `eb --check-contrib`.
 6. **Don't claim a 2026.1 recipe set from 2024a build evidence.**
-7. **Don't open or freestyle-edit PR title/body via API.** Human owns the
+7. **Don't open or freestyle-edit PR title/body via API.** The human operator controls that
    surface; only `eb --upload-test-report` posts the standard report.
 8. **Don't re-add packages that develop already has** at the target generation.
 9. **Don't put architecture essays or internal host paths** in the public PR.
-10. **Don't ship easyconfig patches for bugs in software you control.**
+10. **Don't add easyconfig patches for bugs in software you control.**
 11. **Don't bootstrap foss from scratch on bleeding-edge glibc** when Rocky 9
     or an existing prefix will do.
 12. **Don't treat `eb --show-config` defaults** as the prefix used by past
@@ -378,7 +378,7 @@ a sanity_check_paths entry lost since the file was first seen
 (EB_DEP_EMPTY_VERSION: look the version up with `eb_dep_versions`, never
 guess), and `name = [...],` at top level, whose trailing comma makes the value
 a one-element tuple (EB_PARAM_TUPLE_COMMA). Removing the whole sanity_check_paths is only a warning
-(EB_SANITY_PATHS_REMOVED), because a review may ask for exactly that. The
+(EB_SANITY_PATHS_REMOVED); a review may ask for exactly that. The
 other warnings (EB_SHLIB_HARDCODED, EB_DEP_DUPLICATE, EB_SANITY_CMD_*) need a
 change when the review asks for one. A comment anchored on that line, or a
 PR-level comment about the same thing, counts as asking, even when the line
@@ -438,13 +438,13 @@ eb --from-pr <N> --robot --upload-test-report --github-user="$GH_USER"
 
 ## Related
 
-- `skills/upstream-pr/SKILL.md` — full contribution sequence
-- `skills/verify-recipe/SKILL.md` — proving a recipe's claims against the real source
-- `skills/site-consume/SKILL.md` — building an upstream recipe at a site without forking it
-- `skills/eessi-extend/SKILL.md` — EESSI-extend testing and software-layer PRs (separate track)
-- `fixtures/maintainer_reject_26435/` — frozen reject surfaces (hard errors)
-- `fixtures/maintainer_fat_26480/` — frozen fat-build review surfaces (warnings)
-- `fixtures/lint_*/` — one fixture per string/template/CI rule (bad, good,
+- `skills/upstream-pr/SKILL.md`: full contribution sequence
+- `skills/verify-recipe/SKILL.md`: verifying a recipe's claims against the real source
+- `skills/site-consume/SKILL.md`: building an upstream recipe at a site without forking it
+- `skills/eessi-extend/SKILL.md`: EESSI-extend testing and software-layer PRs (separate track)
+- `fixtures/maintainer_reject_26435/`: frozen reject surfaces (hard errors)
+- `fixtures/maintainer_fat_26480/`: frozen fat-build review surfaces (warnings)
+- `fixtures/lint_*/`: one fixture per string/template/CI rule (bad, good,
   expected.json, README with precedent); `fixtures/LINT_FIXTURES.md` has the
   rule table, and `tests/lint_fixtures.rs` keeps eb-stack lint in line with it
-- `src/eb_maintainer.rs` — codes `EB_MAINT_*`
+- `src/eb_maintainer.rs`: codes `EB_MAINT_*`

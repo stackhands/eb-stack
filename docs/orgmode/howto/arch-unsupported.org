@@ -60,7 +60,7 @@ parse_failed=0 unsupported=1 flagged=0
 
 ~(required by nvtop-3.3.2-GCCcore-15.2.0.eb)~ means the plan did not
 name GDRCopy. The closure did. ~flagged=0~ is the cheap check staying
-quiet, because ~--installed~ was not passed.
+quiet when ~--installed~ was omitted.
 
 bwa-mem2 is the aarch64 entry:
 
@@ -110,11 +110,11 @@ works for ~--additional-arch~. A directory is every easystack under it.
 ~stack batch~ uses the same list before it writes a plan. A root that
 includes GDRCopy, or depends on it, exits 1 and does not write
 ~plan.json~. ~--arch~ limits that check to one family. With no
-~--arch~, every family in the list is checked, because the batch is a
+~--arch~, every family in the list is checked; the batch is a
 shared easystack.
 
 Software-layer pull request 1623 added waLBerla 7.2. The bot failed on
-aarch64 neoverse_v1, a64fx, and nvidia/grace because ~SIMDAlignment()~
+aarch64 neoverse_v1, a64fx, and nvidia/grace when ~SIMDAlignment()~
 was not constexpr under SVE. The from-commit pin a69e693 patches that,
 and the bot then succeeded on those targets. waLBerla is not in the
 list. The cheap check is what flags a shared entry before that first
@@ -125,14 +125,14 @@ not in that architecture's ~additional_arch~ easystack.
 
 What it does: ~--probe-sources~ resolves each planned easyconfig's
 ~source_urls~ and ~sources~ on every architecture family the command
-checks, then probes every concrete URL with HEAD and a ranged GET
+checks, then probes every resolved URL with HEAD and a ranged GET
 fallback (~Range: bytes=0-0~). The families are the ones ~--arch~ names,
 with a target such as ~aarch64/neoverse_v1~ counted as ~aarch64~. With
 no ~--arch~ they are ~x86_64~, ~aarch64~, and ~riscv64~. A file already
 reported as ~parse_failed~ on a family is not probed there, and a family
 ~--arch~ does not name is neither parsed nor probed.
 
-Why you'd use it: software-layer pull request 1670 failed because the
+Why you'd use it: software-layer pull request 1670 failed when the
 Kaleido wheel naming differed by architecture. The plan parsed and
 closed, then the bot burned a full round failing to fetch source files
 on non-x86 targets. The probe catches that before the bot run.
@@ -156,7 +156,7 @@ Kaleido-0.2.1-GCCcore-15.2.0.eb source kaleido-0.2.1-manylinux2014-riscv64.whl i
 parse_failed=0 unsupported=0 flagged=0 source_unreachable=0 source_arch_missing=2
 #+end_example
 
-How to read it: each line names the easyconfig, the concrete source file
+How to read it: each line names the easyconfig, the resolved source file
 for that architecture, the URL that was tried, and the HTTP status of
 the HEAD and the ranged GET. ~arch-missing~ means another probed family
 fetched this source slot and this family did not, so the recipe names
@@ -229,10 +229,10 @@ parse_failed=0 unsupported=0 flagged=0 source_unreachable=0 source_arch_missing=
 #+end_example
 
 How to read it: the x86_64 wheel is on the server, so the aarch64
-wheel is ~arch-missing~. riscv64 is not named and is not probed. The
+wheel is ~arch-missing~. Only x86_64 and aarch64 are probed; riscv64 stays out. The
 same command with ~--arch aarch64 --arch riscv64~ prints both wheels
 as ~unreachable~, with ~source_unreachable=2~ and
-~source_arch_missing=0~, because neither probed family fetched the
+~source_arch_missing=0~; neither probed family fetched the
 source slot. The x86_64 wheel is not consulted.
 
 See [[file:../reference/cli.org][the command-line reference]].

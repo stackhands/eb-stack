@@ -2,13 +2,13 @@
 #+OPTIONS: toc:t num:nil
 
 ~eb-stack~ separates deterministic package planning from empirical build
-evidence. This page states what the checked-in regression suites prove and
+evidence. This page states what the checked-in regression suites verify and
 where an operator must rely on residuals or a target campaign instead of a
 compatibility assumption.
 
 * Evidence boundaries
 
-| Evidence | What it proves | What it does not prove |
+| Evidence | What it verifies | What it does not verify |
 |-
 | Parser and package fixtures | Input facts survive normalization into the package plan and planned Software Bill of Materials (SBOM) | The selected package compiles |
 | Resolvo profile lock | One dependency selection satisfies the declared constraints, pins, exclusions, and EasyBuild hierarchy | The selected versions are ABI-compatible in a real build |
@@ -47,10 +47,9 @@ parity between the library and ~eb-stack package bump~ CLI paths.
 Run the public regression:
 
 #+begin_src bash
-cargo test --locked \
-  --test reproduce_real_prs \
-  --test bump_emit \
-  -- --nocapture
+cargo test --locked --test it_workflows -- --nocapture \
+  reproduce_real_prs:: \
+  bump_emit::
 #+end_src
 
 This is a fixed regression matrix, not a success-rate estimate for arbitrary
@@ -66,20 +65,19 @@ The conda-forge eOn and Spack QMCPACK fixtures exercise a different boundary:
 - per-profile Resolvo locks;
 - one conventional recipe per independently loadable variant;
 - stack-pin fallback and candidate exclusions;
-- packaging gates against frozen overlays and, when configured, a real robot.
+- packaging checks against frozen overlays and, when configured, a real robot.
 
 Run those deterministic suites:
 
 #+begin_src bash
-cargo test --locked \
-  --test foreign_ingest \
-  --test foreign_conditions \
-  --test profile_emission \
-  --test eon_core_rgpot \
-  --test eon_foss_2026_1 \
-  --test qmcpack_foss_2026_1 \
-  --test eon_packaging \
-  -- --nocapture
+cargo test --locked --test it_workflows -- --nocapture \
+  foreign_ingest:: \
+  foreign_conditions:: \
+  profile_emission:: \
+  eon_core_rgpot:: \
+  eon_foss_2026_1:: \
+  qmcpack_foss_2026_1:: \
+  eon_packaging::
 #+end_src
 
 These tests establish parser, solver, and emitter behavior. They do not replace
@@ -114,12 +112,11 @@ make no *builds* or *binary-verified* claim without a target campaign.
 Run the cross-source parser and profile regressions:
 
 #+begin_src bash
-cargo test --locked \
-  --test foreign_ingest \
-  --test foreign_conditions \
-  --test package_config \
-  --test profile_emission \
-  -- --nocapture
+cargo test --locked --test it_workflows -- --nocapture \
+  foreign_ingest:: \
+  foreign_conditions:: \
+  package_config:: \
+  profile_emission::
 #+end_src
 
 * Real-tree parser scale
@@ -132,7 +129,8 @@ nglview bumps against that live candidate universe:
 
 #+begin_src bash
 EB_EASYCONFIGS="$EB_EASYCONFIGS" \
-  cargo test --locked --test real_tree_scale -- --nocapture
+  EB_REQUIRE_EASYCONFIGS=1 \
+  cargo test --locked --test it_workflows -- --nocapture real_tree_scale::
 #+end_src
 
 Files outside the restricted EasyBuild DSL are reported as skipped paths with
@@ -158,7 +156,7 @@ compares each case's allowance with the committed counts and exits
 nonzero on a disagreement. The columns are case, pull request, score,
 allowance (hand-added lines still forgiven), and residual diff lines.
 
-Two rungs used on the scoreboard have no place in this function, because
+Two rungs used on the scoreboard have no place in this function;
 they are decided before any comparison: ~ERROR~ (no file was produced)
 and ~excluded~ (the file was never a scoreable bump, such as a toolchain
 meta-recipe or a backfill). An exclusion is recorded with its reason
@@ -193,7 +191,7 @@ checked-in fixtures always and over the robot tree when one is present.
 #+begin_src bash
 EB_EASYCONFIGS="$EB_EASYCONFIGS" \
   EB_REQUIRE_EASYCONFIGS=1 \
-  cargo test --locked --test repro_scoring -- --nocapture
+  cargo test --locked --test it_stack_b -- --nocapture repro_scoring::
 #+end_src
 
 * Limits that remain explicit
@@ -226,7 +224,7 @@ EB_EASYCONFIGS="$EB_EASYCONFIGS" \
 
 Unresolved dependencies and unsatisfiable locked pins fail the planning
 command. Build-compatible claims that fail configure, compile, link, test,
-install, or sanity become typed campaign findings. The lead owns the full repair
+install, or sanity become typed campaign findings. The lead drives the full repair
 loop; workers claim findings, repair the evidence-supported layer, record
 the resolution, and rerun the campaign.
 

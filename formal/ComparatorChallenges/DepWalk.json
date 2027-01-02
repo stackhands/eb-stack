@@ -1,0 +1,24 @@
+{
+  "challenge_module": "ComparatorChallenges.DepWalk",
+  "solution_module": "DepWalk",
+  "theorem_names": [
+    "unknown_dir_descends",
+    "unknown_file_is_kept",
+    "unknown_symlink_is_skipped",
+    "unknown_other_is_skipped",
+    "symlink_is_not_followed",
+    "known_dir_ignores_stated",
+    "known_file_ignores_stated",
+    "unknown_needs_stat",
+    "known_needs_no_stat",
+    "visit_admits_last",
+    "visit_refuses_at_cap"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ],
+  "enable_nanoda": false
+}

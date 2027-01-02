@@ -562,7 +562,7 @@ pull requests 1585 and 1728 on ~EESSI/software-layer~ at
 head text of that easystack for each pull request. The easyconfigs tree
 is the 109 modules the two closures reach, copied from
 develop ~981d2123dddccca9ce0b15f9eb2643e872332f5e~. The installed list is a
-comment, because this checkout has no mounted prefix. ~--installed~ is
+comment; this checkout has no mounted prefix. ~--installed~ is
 still required for the software-layer kind.
 ~prs/<N>.toml~ is the build set for pull request N. ~overlap.toml~ and
 ~overlap.md~ are the intersection.
@@ -941,8 +941,8 @@ None.
 #+end_src
 
 Changing ~cmakemake.py~ reaches ~CMakeMake~ and ~EB_GROMACS~. The three
-easyconfigs are ADIOS2, GROMACS, and zfp. ~make~ is absent, because
-~ConfigureMake~ was not the change. ~reverse=0~: ADIOS2 depends on zfp and
+easyconfigs are ADIOS2, GROMACS, and zfp. ~make~ is absent;
+~ConfigureMake~ was not changed. ~reverse=0~: ADIOS2 depends on zfp and
 is itself a ~CMakeMake~ hit, so it is already in the easyconfig table.
 The rebuild section is empty.
 
@@ -988,12 +988,12 @@ None.
 Changing ~easybuild/framework/easyblock.py~ reaches ~EasyBlock~,
 ~StopException~, and the subclasses in the recorded easyblocks tree:
 ~ConfigureMake~, ~CMakeMake~, and ~EB_GROMACS~. ~make~ is now in the
-table. ~reverse=0~ again, for the same reason as the CMakeMake run.
+table. ~reverse=0~ again; ADIOS2 is already listed in the easyconfig table.
 
 * The same document over MCP
 
-The Model Context Protocol (MCP) catalog has 77 tools. ~tools/list~ prints
-their names:
+The Model Context Protocol (MCP) catalog has 78 tools.
+~tools/list~ prints their names:
 
 #+begin_src bash
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
@@ -1040,6 +1040,7 @@ eb_stack_footprints
 eb_stack_schedule
 eb_stack_next
 eb_stack_fill
+eb_stack_progress
 eb_stack_admit
 eb_stack_arch
 eb_stack_files
@@ -1081,7 +1082,7 @@ eb_ledger_ingest_closure
 eb_ledger_move
 #+end_src
 
-That is 77 tools.
+That is 78 tools.
 ~eb_stack_sbom~ writes the CycloneDX file ~stack sbom~ writes.
 Its ~tools/list~ description reads: "Emit CycloneDX from an existing stack lock, reading dependency edges and source checksums from the easyconfigs the lock names. With backport_list, also write the modules whose reach class justifies a backport."
 ~eb_stack_sbom~ reads the Cbc lock. The server writes only inside its

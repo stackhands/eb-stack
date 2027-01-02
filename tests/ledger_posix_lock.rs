@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use std::fs::OpenOptions;
 use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};

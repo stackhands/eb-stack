@@ -285,7 +285,9 @@ fn solver_name_follows_the_target() {
 
 #[test]
 fn lean_solver_choice_follows_the_target() {
-    let model = read(&repo().join("formal/SolverChoice.lean"));
+    let model = read(&repo().join("formal/ComparatorChallenges/SolverChoiceModel.lean"))
+        + "\n"
+        + &read(&repo().join("formal/SolverChoice.lean"));
     assert!(
         !model.contains("solverHighs") && !model.contains("solverMicrolp"),
         "SolverChoice.lean still models solver features"
@@ -351,6 +353,7 @@ fn every_lean_theorem_has_a_broken_variant() {
         .chain(LOCKREOPEN_LEAN_BROKEN.iter())
         .chain(RETRY_LEAN_BROKEN.iter())
         .chain(FUZZ_LEAN_BROKEN.iter())
+        .chain(PROGRESS_LEAN_BROKEN.iter())
         .map(|name| name.to_string())
         .collect();
     expected.sort();
@@ -446,7 +449,7 @@ fn lean_accepts_the_solver_choice_and_rejects_each_broken_variant() {
         .arg("--version")
         .current_dir(&formal)));
     assert!(version.contains("version 4.34.1,"), "{version}");
-    let good = run_lean(&formal, "SolverChoice.lean");
+    let good = lake_build(&formal, "SolverChoice");
     assert!(good.status.success(), "{}", text(&good));
     for name in LEAN_BROKEN {
         let file = format!("broken/{name}.lean");
@@ -551,13 +554,30 @@ fn assert_broken_lean_variants(model_file: &str, names: &[&str]) {
     }
 }
 
-fn assert_lean_model(model_file: &str, names: &[&str]) {
+/// Build a Lake library that imports its `ComparatorChallenges` model.
+/// Lake builds share `formal/.lake`, so they run one at a time.
+fn lake_build(formal: &Path, library: &str) -> Output {
+    static LAKE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = LAKE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lake = std::env::var("LAKE").unwrap_or_else(|_| "lake".to_string());
+    run(Command::new(lake)
+        .args(["build", library])
+        .current_dir(formal))
+}
+
+fn assert_lake_model(library: &str, names: &[&str]) {
     let formal = repo().join("formal");
-    let good = run_lean(&formal, model_file);
+    let good = lake_build(&formal, library);
     assert!(good.status.success(), "{}", text(&good));
+    assert_broken_lean_rejected(&formal, names);
+}
+
+fn assert_broken_lean_rejected(formal: &Path, names: &[&str]) {
     for name in names {
         let file = format!("broken/{name}.lean");
-        let broken = run_lean(&formal, &file);
+        let broken = run_lean(formal, &file);
         let output = text(&broken);
         assert!(!broken.status.success(), "{file} was accepted:\n{output}");
         assert!(
@@ -668,7 +688,7 @@ fn lean_accepts_the_dependency_walk_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    assert_lean_model("DepWalk.lean", &DEPWALK_LEAN_BROKEN);
+    assert_lake_model("DepWalk", &DEPWALK_LEAN_BROKEN);
 }
 
 #[test]
@@ -758,7 +778,7 @@ fn lean_accepts_the_file_list_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    assert_lean_model("FileList.lean", &FILELIST_LEAN_BROKEN);
+    assert_lake_model("FileList", &FILELIST_LEAN_BROKEN);
 }
 
 #[test]
@@ -822,7 +842,7 @@ fn lean_accepts_the_directory_flush_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    assert_lean_model("DirFlush.lean", &DIRFLUSH_LEAN_BROKEN);
+    assert_lake_model("DirFlush", &DIRFLUSH_LEAN_BROKEN);
 }
 
 #[test]
@@ -882,7 +902,7 @@ fn lean_accepts_the_lock_reopen_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    assert_lean_model("LockReopen.lean", &LOCKREOPEN_LEAN_BROKEN);
+    assert_lake_model("LockReopen", &LOCKREOPEN_LEAN_BROKEN);
 }
 
 #[test]
@@ -961,7 +981,7 @@ fn lean_accepts_the_retry_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    assert_lean_model("ScheduleRetry.lean", &RETRY_LEAN_BROKEN);
+    assert_lake_model("ScheduleRetry", &RETRY_LEAN_BROKEN);
 }
 
 #[test]
@@ -999,33 +1019,12 @@ fn fuzz_inputs_model_keeps_its_invariants() {
     }
 }
 
-/// Build `formal/FuzzInputs.lean` with Lake, which resolves its import of
-/// `ComparatorChallenges.Model`.
-fn lake_build_fuzz_inputs(formal: &Path) -> Output {
-    let lake = std::env::var("LAKE").unwrap_or_else(|_| "lake".to_string());
-    run(Command::new(lake)
-        .args(["build", "FuzzInputs"])
-        .current_dir(formal))
-}
-
 #[test]
 fn lean_accepts_the_fuzz_inputs_and_rejects_each_broken_variant() {
     if !formal_requested() {
         return;
     }
-    let formal = repo().join("formal");
-    let good = lake_build_fuzz_inputs(&formal);
-    assert!(good.status.success(), "{}", text(&good));
-    for name in FUZZ_LEAN_BROKEN {
-        let file = format!("broken/{name}.lean");
-        let broken = run_lean(&formal, &file);
-        let output = text(&broken);
-        assert!(!broken.status.success(), "{file} was accepted:\n{output}");
-        assert!(
-            output.contains("is false"),
-            "{file} failed for another reason:\n{output}"
-        );
-    }
+    assert_lake_model("FuzzInputs", &FUZZ_LEAN_BROKEN);
 }
 
 #[test]
@@ -1115,4 +1114,72 @@ fn checker_rejects_each_broken_patch_strip_config() {
         return;
     }
     assert_broken_configs("PatchStrip.tla", &PATCH_STRIP_CHECKER_BROKEN);
+}
+
+const PROGRESS_LEAN_BROKEN: [&str; 6] = [
+    "each_task_has_one_status",
+    "counts_sum_to_the_total",
+    "blocked_is_the_closure_of_failed",
+    "ready_matches_next",
+    "overlapping_maps_take_one_status",
+    "another_plan_is_refused",
+];
+
+const PROGRESS_CHECKER_BROKEN: [(&str, &str); 7] = [
+    ("StackProgress-broken-type.cfg", "TypeOK"),
+    ("StackProgress-broken-one.cfg", "OneStatusEach"),
+    ("StackProgress-broken-sum.cfg", "CountsSumToTotal"),
+    ("StackProgress-broken-closure.cfg", "BlockedIsClosure"),
+    ("StackProgress-broken-ready.cfg", "ReadyMatchesNext"),
+    ("StackProgress-broken-plan.cfg", "OtherPlanRefused"),
+    ("StackProgress-broken-write.cfg", "WritesNothing"),
+];
+
+#[test]
+fn every_progress_theorem_has_a_broken_variant() {
+    assert_broken_lean_variants("StackProgress.lean", &PROGRESS_LEAN_BROKEN);
+}
+
+#[test]
+fn progress_model_keeps_its_invariants() {
+    let formal = repo().join("formal");
+    let model = read(&formal.join("StackProgress.tla"));
+    let good = read(&formal.join("StackProgress.cfg"));
+    for (config, invariant) in PROGRESS_CHECKER_BROKEN {
+        assert!(model.contains(&format!("{invariant} ==")), "{invariant}");
+        assert!(
+            good.contains(&format!("INVARIANT {invariant}")),
+            "{invariant}"
+        );
+        let broken = read(&formal.join(config));
+        assert!(broken.contains("INVARIANT TypeOK"), "{config}");
+        assert!(
+            broken.contains(&format!("INVARIANT {invariant}")),
+            "{config}"
+        );
+    }
+}
+
+#[test]
+fn lean_accepts_the_progress_and_rejects_each_broken_variant() {
+    if !formal_requested() {
+        return;
+    }
+    assert_lake_model("StackProgress", &PROGRESS_LEAN_BROKEN);
+}
+
+#[test]
+fn checker_accepts_the_progress_model() {
+    if !formal_requested() {
+        return;
+    }
+    assert_model("StackProgress.tla", "StackProgress.cfg", "progress-good");
+}
+
+#[test]
+fn checker_rejects_each_broken_progress_config() {
+    if !formal_requested() {
+        return;
+    }
+    assert_broken_configs("StackProgress.tla", &PROGRESS_CHECKER_BROKEN);
 }

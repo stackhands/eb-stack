@@ -88,7 +88,7 @@ when that module is not installed.
 the walk. It leaves ~exts_list~ in place. A filtered package that a bundle
 includes as an extension still marks that bundle must-rebuild.
 
-A missing easyblock class is a note. The module stays in the set, because
+A missing easyblock class is a note. The module stays in the set;
 it is already installed. A ~from-commit~ whose tree was not passed is a
 note, and the release tree is used for that pin.
 
@@ -97,10 +97,10 @@ note, and the release tree is used for that pin.
 ~--findings~ turns a scanner export into the changed list: every installed
 module it names. The rebuild set is then read twice per module. A
 backported patch that keeps the version replaces files under the same
-module path, so the cost is the must-rebuild and review rows. A new
+module path, so it affects only the must-rebuild and review rows. A new
 version is a new path. EasyBuild writes each dependency version into the
-dependent's module file and run path, so the cost is the module and every
-installed dependent, runtime and builddependency alike. The ratio between
+dependent's module file and run path, so a new version requires rebuilding
+the module and every installed dependent, runtime and builddependency alike. The ratio between
 the two is the case for backports over bumps, per module.
 
 The same run writes ~backport.md~. A module is listed there when the
